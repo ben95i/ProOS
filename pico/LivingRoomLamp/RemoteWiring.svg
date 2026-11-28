@@ -20,7 +20,7 @@
   <rect x="0" y="0" width="1100" height="800" fill="#ffffff"/>
 
   <text x="30" y="44" class="title">LivingRoomLamp: encoder + push button over a 3-pole (TRS) 3.5 mm cable</text>
-  <text x="30" y="70" class="small">The button pulls A and B low together through two Schottky diodes. At every detent A and B are both HIGH, and a turn changes one line at a time, so the firmware can tell the two apart.</text>
+  <text x="30" y="70" class="small">The button pulls A and B low together through two diodes. At every detent A and B are both HIGH, and a turn changes one line at a time, so the firmware can tell the two apart.</text>
 
   <!-- ===================== remote enclosure ===================== -->
   <rect x="30" y="100" width="410" height="390" rx="10" class="box"/>
@@ -54,10 +54,11 @@
   <line x1="190" y1="300" x2="470" y2="300" class="netB"/>
   <line x1="190" y1="430" x2="470" y2="430" class="netGnd"/>
 
-  <!-- BAT54C: D1 from A down to the shared cathode, D2 from B up to it -->
+  <!-- BAT54C (or two 1N4148): D1 from A down to the shared cathode, D2 from B up to it -->
   <rect x="268" y="180" width="64" height="110" rx="6" fill="none" stroke="#7c3aed" stroke-width="1.2" stroke-dasharray="4 3"/>
-  <text x="212" y="205" class="small" fill="#7c3aed">BAT54C</text>
-  <text x="212" y="220" class="small" fill="#7c3aed">SOT-23</text>
+  <text x="204" y="198" class="small" fill="#7c3aed">BAT54C</text>
+  <text x="204" y="212" class="small" fill="#7c3aed">or two</text>
+  <text x="204" y="226" class="small" fill="#7c3aed">1N4148</text>
   <line x1="300" y1="170" x2="300" y2="192" class="netA"/>
   <polygon points="289,192 311,192 300,212" fill="#333"/>
   <line x1="288" y1="213" x2="312" y2="213" class="sym" stroke-width="2.5"/>
@@ -103,31 +104,60 @@
 
   <!-- ===================== Pico W side ===================== -->
   <rect x="680" y="100" width="400" height="390" rx="10" class="box"/>
-  <text x="694" y="122" class="h">Lamp controller</text>
-  <line x1="680" y1="170" x2="960" y2="170" class="netA"/>
-  <line x1="680" y1="300" x2="960" y2="300" class="netB"/>
+  <text x="694" y="476" class="h">Lamp controller</text>
+  <line x1="680" y1="170" x2="790" y2="170" class="netA"/>
+  <line x1="840" y1="170" x2="960" y2="170" class="netA"/>
+  <line x1="680" y1="300" x2="790" y2="300" class="netB"/>
+  <line x1="840" y1="300" x2="960" y2="300" class="netB"/>
   <line x1="680" y1="430" x2="960" y2="430" class="netGnd"/>
 
-  <!-- pull-up on A -->
-  <circle cx="860" cy="170" r="4.5" class="dotA"/>
-  <line x1="860" y1="170" x2="860" y2="158" class="netA"/>
-  <rect x="851" y="122" width="18" height="36" class="part" stroke-width="1.8"/>
-  <line x1="860" y1="122" x2="860" y2="114" class="netPwr"/>
-  <line x1="846" y1="114" x2="874" y2="114" class="netPwr"/>
-  <text x="880" y="118" class="small" fill="#15803d" font-weight="bold">3V3</text>
-  <text x="876" y="145" class="lbl">10 kΩ</text>
+  <!-- pull-up on A, on the cable side of the series resistor -->
+  <circle cx="740" cy="170" r="4.5" class="dotA"/>
+  <line x1="740" y1="170" x2="740" y2="158" class="netA"/>
+  <rect x="731" y="122" width="18" height="36" class="part" stroke-width="1.8"/>
+  <line x1="740" y1="122" x2="740" y2="114" class="netPwr"/>
+  <line x1="726" y1="114" x2="754" y2="114" class="netPwr"/>
+  <text x="760" y="118" class="small" fill="#15803d" font-weight="bold">3V3</text>
+  <text x="756" y="145" class="lbl">10 kΩ</text>
 
-  <!-- pull-up on B -->
-  <circle cx="860" cy="300" r="4.5" class="dotB"/>
-  <line x1="860" y1="300" x2="860" y2="282" class="netB"/>
-  <rect x="851" y="242" width="18" height="40" class="part" stroke-width="1.8"/>
-  <line x1="860" y1="242" x2="860" y2="234" class="netPwr"/>
-  <line x1="846" y1="234" x2="874" y2="234" class="netPwr"/>
-  <text x="880" y="238" class="small" fill="#15803d" font-weight="bold">3V3</text>
-  <text x="876" y="267" class="lbl">10 kΩ</text>
+  <!-- filter on A: 1k in series, 10nF to GND at the pin -->
+  <rect x="790" y="162" width="50" height="16" class="part" stroke-width="1.8"/>
+  <text x="815" y="196" class="lbl" text-anchor="middle">1 kΩ</text>
+  <circle cx="895" cy="170" r="4.5" class="dotA"/>
+  <line x1="895" y1="170" x2="895" y2="188" class="netA"/>
+  <line x1="881" y1="188" x2="909" y2="188" class="sym" stroke-width="3"/>
+  <line x1="881" y1="196" x2="909" y2="196" class="sym" stroke-width="3"/>
+  <line x1="895" y1="196" x2="895" y2="210" class="netGnd"/>
+  <line x1="885" y1="210" x2="905" y2="210" class="sym"/>
+  <line x1="889" y1="215" x2="901" y2="215" class="sym"/>
+  <line x1="893" y1="220" x2="897" y2="220" class="sym"/>
+  <text x="915" y="197" class="lbl">10 nF</text>
 
-  <text x="694" y="372" class="small">Pull-ups at the Pico end: with the</text>
-  <text x="694" y="388" class="small">plug out both lines read HIGH (idle).</text>
+  <!-- pull-up on B, on the cable side of the series resistor -->
+  <circle cx="740" cy="300" r="4.5" class="dotB"/>
+  <line x1="740" y1="300" x2="740" y2="288" class="netB"/>
+  <rect x="731" y="252" width="18" height="36" class="part" stroke-width="1.8"/>
+  <line x1="740" y1="252" x2="740" y2="244" class="netPwr"/>
+  <line x1="726" y1="244" x2="754" y2="244" class="netPwr"/>
+  <text x="760" y="248" class="small" fill="#15803d" font-weight="bold">3V3</text>
+  <text x="756" y="275" class="lbl">10 kΩ</text>
+
+  <!-- filter on B: 1k in series, 10nF to GND at the pin -->
+  <rect x="790" y="292" width="50" height="16" class="part" stroke-width="1.8"/>
+  <text x="815" y="326" class="lbl" text-anchor="middle">1 kΩ</text>
+  <circle cx="895" cy="300" r="4.5" class="dotB"/>
+  <line x1="895" y1="300" x2="895" y2="318" class="netB"/>
+  <line x1="881" y1="318" x2="909" y2="318" class="sym" stroke-width="3"/>
+  <line x1="881" y1="326" x2="909" y2="326" class="sym" stroke-width="3"/>
+  <line x1="895" y1="326" x2="895" y2="340" class="netGnd"/>
+  <line x1="885" y1="340" x2="905" y2="340" class="sym"/>
+  <line x1="889" y1="345" x2="901" y2="345" class="sym"/>
+  <line x1="893" y1="350" x2="897" y2="350" class="sym"/>
+  <text x="915" y="327" class="lbl">10 nF</text>
+
+  <text x="694" y="380" class="small">Pull-ups on the cable side of the 1 kΩ:</text>
+  <text x="694" y="396" class="small">no DC through it, so a press reads LOW.</text>
+  <text x="694" y="412" class="small">Plug out: both lines HIGH (idle).</text>
 
   <!-- Pico W header -->
   <rect x="960" y="135" width="105" height="335" rx="8" class="part"/>
@@ -156,12 +186,12 @@
 
   <!-- ===================== parts and notes ===================== -->
   <text x="620" y="530" class="h">Parts and notes</text>
-  <text x="620" y="560" class="lbl">• BAT54C: two Schottky diodes with a shared cathode</text>
-  <text x="634" y="577" class="small">(~0.25 V drop: reads LOW). A 1N4148 pair also works, with less margin.</text>
-  <text x="620" y="602" class="lbl">• Two 10 kΩ pull-ups to 3V3, at the Pico end</text>
-  <text x="634" y="619" class="small">Leave the + pin of a KY-040 style board unconnected.</text>
-  <text x="620" y="644" class="lbl">• Optional filter: 1 kΩ in series + 10 nF to GND</text>
-  <text x="634" y="661" class="small">at GP14 and GP15. Use the same values on both lines.</text>
+  <text x="620" y="560" class="lbl">• Diodes: BAT54C (two Schottky, shared cathode)</text>
+  <text x="634" y="577" class="small">LOW ≈ 0.25 V. Two 1N4148 work too: LOW ≈ 0.6 V (limit 0.8 V).</text>
+  <text x="620" y="602" class="lbl">• Two 10 kΩ pull-ups to 3V3, on the cable side</text>
+  <text x="634" y="619" class="small">of the 1 kΩ. Leave a KY-040 board's + pin unconnected.</text>
+  <text x="620" y="644" class="lbl">• Filter: 1 kΩ in series + 10 nF to GND, per line</text>
+  <text x="634" y="661" class="small">Same values on both lines. Edges take ~100 µs, well inside 500 µs.</text>
   <text x="620" y="686" class="lbl">• Turning while the button is held is not counted;</text>
   <text x="634" y="703" class="small">a press between detents is ignored.</text>
   <text x="620" y="728" class="lbl">• GP3, the old button pin, is now free.</text>

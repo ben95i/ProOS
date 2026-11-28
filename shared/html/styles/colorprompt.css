@@ -4,15 +4,16 @@
  *  Color Selector Style
  */
 
-/* Placed as a .prompt_win: fixed, centred across the screen just under the top bar and
-   never taller than the space there, scrolling inside when it does not fit. Its content stands at the top,
-   so a scrolled window starts at its title. */
+/* Placed as a .prompt_win: fixed, centred across the screen, placed down the space
+   under the top bar by its own height and never taller than that space, scrolling
+   inside when it does not fit. Its content stands at the top, so a scrolled window
+   starts at its title. */
 #color-popup {
   display: none;
   position: fixed;
-  top: var(--prompt-clear-top);
+  top: var(--prompt-top);
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, var(--prompt-lift));
   margin-right: -50%;
   width: auto;
   height: auto;

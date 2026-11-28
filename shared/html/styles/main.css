@@ -56,6 +56,17 @@
   --prompt-clear-bottom: 5px;
   /* that space's height; 100% is the screen's height where it is used */
   --prompt-space-height: calc(100% - var(--prompt-clear-top) - var(--prompt-clear-bottom));
+  /* Where a window stands in that space, by its own height: the share of the room it
+     leaves free that goes above it. 0.5 centres it, so a short window stands in the
+     middle and one filling the space starts just under the bar; 0 puts every window
+     just under the bar. A window's top is the space's top plus that share of the
+     space, lifted by the same share of the window's height:
+     70px - -1 * 0.5 * (screen - 75px), lifted by 0.5 * window. Both are rounded down
+     to whole pixels, so a window filling the space starts on the bar's line rather
+     than a pixel under it. */
+  --prompt-place: 0.25;
+  --prompt-top: calc(var(--prompt-clear-top) - -1 * round(down, var(--prompt-place) * var(--prompt-space-height), 1px));
+  --prompt-lift: round(up, calc(-100% * var(--prompt-place)), 1px);
   /* the height of every prompt window's own buttons (Close, Refresh, Send …); the
      bookmark edit window's keep their own */
   --window-button-height: 70px;
@@ -416,9 +427,9 @@ input[type="checkbox"] {
 }
 
 /* Every prompt window: fixed, so it stays in view on a scrolled page, centred across
-   the screen with its top just under the top bar on every screen, so a smaller screen
-   only shortens a window sized by the screen's height and never moves one. Never
-   taller than the space under the bar: a window that does not fit scrolls inside, so
+   the screen and placed down the space under the top bar by its own height
+   (--prompt-top, --prompt-lift): a short window in the middle, a tall one nearer the
+   bar. Never taller than that space: a window that does not fit scrolls inside, so
    its top never passes under the bar. margin-right keeps a window
    sized by its content from shrinking to the half of the screen right of its left
    edge. */
@@ -427,10 +438,10 @@ input[type="checkbox"] {
   background-color: #000;
   border: 1px solid var(--border-color);
   position: fixed;
-  top: var(--prompt-clear-top);
+  top: var(--prompt-top);
   left: 50%;
   margin-right: -50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, var(--prompt-lift));
   max-height: var(--prompt-space-height);
   overflow-y: auto;
   color: #fff;

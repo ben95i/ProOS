@@ -178,7 +178,7 @@ C/C++ sources are compiled on the Pi at install time. `build()` compiles only wh
 | Folder | Board | Talks to | Role |
 | --- | --- | --- | --- |
 | `pico/BathroomLight/` | Pico W | HTTP :4000 | Bathroom light + C4002 mmWave sensor; API reference `.md` alongside |
-| `pico/LivingRoomLamp/` | Pico W | HTTP :4000 | Living room lamp (switched lamp + dimmable LED, rotary encoder in a remote box on a 3.5 mm TRS cable, its push button sharing the A and B lines through a BAT54C; wiring in `remote-wiring.svg`); derived from BathroomLight |
+| `pico/LivingRoomLamp/` | Pico W | HTTP :4000 | Living room lamp (switched lamp + dimmable LED, rotary encoder in a remote box on a 3.5 mm TRS cable, its push button sharing the A and B lines through two diodes (BAT54C or two 1N4148), with a 1 kΩ + 10 nF filter on each line at the Pico; wiring in `RemoteWiring.svg`); derived from BathroomLight |
 | `pico/SmartThermo/` | Pico W | HTTP :4000 | HVAC thermostat (furnace + central AC): W1 / Y1 / G relays, DHT22, ST7735R TFT display, every interlock and lockout from the HVAC control reference, watchdog; API reference `.md` alongside; derived from BathroomLight |
 | `automate/devices/InfraredRemoteHub/` | Arduino | serial | Sends IR codes to the stereo's preamp, DAC and sub amp |
 | `brpi/BedroomHub/` | AVR | brpi `/dev/ttyAMA0` | Bedroom hub #1: relays, temperature/humidity (DHT), two external serial ports |

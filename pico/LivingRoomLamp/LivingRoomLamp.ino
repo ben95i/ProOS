@@ -5,7 +5,7 @@
 //   - lamp #2: one 12-bit PWM LED with anti-logarithmic brightness and non-blocking fades,
 //     dimmed by the rotary encoder
 //   - the encoder and its button sit in a remote box on a 3.5 mm TRS cable, the button sharing
-//     the encoder's two lines (wiring in remote-wiring.svg)
+//     the encoder's two lines (wiring in RemoteWiring.svg)
 //   - HTTP command API on port 4000
 //   - rolling in-memory log returned over HTTP
 //
@@ -123,11 +123,13 @@ uint32_t buttonLastChangeMs = 0;             // when the raw button state last c
 
 // ---- rotary encoder and its push button, over one 3.5 mm TRS cable ----
 // The encoder's A contact is on the plug's tip, B on its ring, and its common on the sleeve.
-// The push button pulls A and B low together through a BAT54C (two Schottky diodes with a
-// shared cathode), so the three signals fit the cable's three conductors. The encoder rests at
-// each detent with both contacts open (A and B HIGH) and a turn changes one line at a time, so
-// both lines falling within BUTTON_TRANSIT_MAX_US of leaving the detent is the button, not a
-// turn. External 10k pull-ups at the Pico hold both lines HIGH, also with the plug out.
+// The push button pulls A and B low together through two diodes with a shared cathode (a
+// BAT54C, or two 1N4148), so the three signals fit the cable's three conductors. The encoder
+// rests at each detent with both contacts open (A and B HIGH) and a turn changes one line at a
+// time, so both lines falling within BUTTON_TRANSIT_MAX_US of leaving the detent is the button,
+// not a turn. External 10k pull-ups at the Pico hold both lines HIGH, also with the plug out.
+// Each line then has a 1k in series and 10nF to ground at the pin; the pull-ups sit on the
+// cable side of the 1k, so no current flows through it and a press still reads LOW.
 // A state holds both lines as B | (A << 1): 3 = both HIGH, 0 = both LOW.
 const uint8_t ENCODER_REST_STATE = 3;       // at a detent, button up
 const uint8_t ENCODER_BOTH_LOW_STATE = 0;   // halfway through a detent, or the button held

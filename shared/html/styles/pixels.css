@@ -4,7 +4,7 @@
 #pixels__prompt {
   /* on whole pixels, so its sliders leave no line behind (see #bthr__prompt) */
   left: round(50%, 1px);
-  transform: translateX(round(-50%, 1px));
+  transform: translate(round(-50%, 1px), var(--prompt-lift));
   /* the bathroom settings window's width */
   width: 302px;
   height: auto;

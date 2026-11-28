@@ -7,9 +7,9 @@
   /* Centred on whole pixels where the browser can round. On a half pixel (an odd window
      or screen width) a slider's fill, which is its thumb's wide box-shadow, can leave a
      light line along the slider. The Pixels and thermostat windows do the same; the
-     top, --prompt-clear-top, is a whole pixel already. */
+     top and lift (--prompt-top, --prompt-lift) are rounded already. */
   left: round(50%, 1px);
-  transform: translateX(round(-50%, 1px));
+  transform: translate(round(-50%, 1px), var(--prompt-lift));
   /* as wide as its three buttons (260px, face to wall) plus 20px padding and 1px
      border each side */
   width: 302px;
