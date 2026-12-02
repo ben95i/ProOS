@@ -149,11 +149,13 @@ function commandButtons(commands) {
   return listeners;
 }
 
-// The options window: the bar for a hidden command output window over the container for
-// the server's panels and the Archive password over them, or a Pi's one panel.
+// The options window: on the server, its title (the Server button's icon) over the bar
+// for a hidden command output window, over the container for the server's panels and
+// the Archive password over them; on a Pi, the bar over its one panel.
 export function serverOptionsTemplate(f) {
   return `
 <div class="svropt__prompt prompt_win">
+  ${f.isServer ? `<div class="btn-group-label svropt__title"><i class="fad fa-terminal"></i><span>Server Options</span></div>` : ''}
   <div class="svropt__running-row ${OUTPUT_HIDDEN_CLASS}" id="${RUNNING_BAR_ROW_ID}"></div>
   ${f.isServer ? `<div id="svropt-panel-container"></div>${archivePasswordTemplate()}` : piOptionsTemplate()}
 </div>`;
@@ -302,7 +304,9 @@ function openServerPanel(panelTemplate, afterDraw = null) {
     panelContainer.innerHTML = panelTemplate();
   }
   drawRunningBar();
-  classDisplay(OPTIONS_WINDOW_CLASS, "block");
+  // a column (server.css), so a panel that sizes itself by the window (the LAN Scanner)
+  // takes the height the running bar leaves
+  classDisplay(OPTIONS_WINDOW_CLASS, "flex");
   if (panelContainer && afterDraw) {
     afterDraw(panelContainer);
   }
@@ -548,8 +552,7 @@ function appendOutput(run, text) {
   }
 }
 
-// The command has ended: the bar over the options shows how it went, and a hidden one
-// that went well says so (a failure has already been reported).
+// The command has ended: the bar over the options shows how it went.
 function showCommandFinished(run) {
   if (run !== outputRun) {
     return;
@@ -557,9 +560,6 @@ function showCommandFinished(run) {
   run.finished = true;
   run.box.placeholder = OUTPUT_EMPTY_TEXT;
   drawRunningBar();
-  if (run.hidden && run.outcome === RUN_DONE) {
-    showPopup(`[server] ${run.title} finished.`);
-  }
 }
 
 // Close or Back: a finished command's window is closed; one still running is hidden,

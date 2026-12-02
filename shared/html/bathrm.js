@@ -171,12 +171,14 @@ function showMainMenu() {
 /////// Bathroom Settings Window ///////
 
 // bthr-light1_config answers
-// accent range~accent delay~accent mode~main range~main delay~main mode, as
-// "150~30~1~30~15~1"; field is each setting's place in it, key its name in the _set
+// accent range~accent delay~accent mode~main range~main delay~main mode~accent fade, as
+// "150~30~1~30~15~1~3"; field is each setting's place in it, key its name in the _set
 // command (bthr-light1_<key>_set_<n>). Delays are in seconds, ranges (how near someone
-// must come to turn the light on) in cm. group is the box the setting is drawn in, label
-// its name there, and name how a change or error names it in the heading.
-const BTHR_CONFIG_FIELDS = 6;
+// must come to turn the light on) in cm, and the fade time is 1-5 (BTHR_FADE_TIMES). kind
+// is how it is drawn: a slider for a range or delay, a row of dots for the fade. group is
+// the box the setting is drawn in, label its name there, and name how a change or error
+// names it in the heading.
+const BTHR_CONFIG_FIELDS = 7;
 const BTHR_GROUPS = [
   { id: 'main', title: 'Ambient Light' },
   { id: 'accent', title: 'Accent Lights' }
@@ -189,8 +191,24 @@ const BTHR_SETTINGS = [
   { key: 'accent_range', group: 'accent', field: 0, kind: 'range', label: 'Turns on within',
     name: 'Accent distance', min: 10, max: 305 },
   { key: 'accent_delay', group: 'accent', field: 1, kind: 'delay', label: 'Off delay',
-    name: 'Accent off delay', min: 1, max: 3600 }
+    name: 'Accent off delay', min: 1, max: 3600 },
+  { key: 'accent_fade', group: 'accent', field: 6, kind: 'fade', label: 'Fade time',
+    name: 'Accent fade time' }
 ];
+
+// The accent's fade times, one dot each, shortest first: code is what the light takes and
+// answers, label its name beside the dots and in the heading, and the comment how long a
+// fade from off to full takes (the firmware's LED0_FADE_STEP_MS). Picking one, even the one
+// set, makes the light fade to the opposite state and back.
+const BTHR_FADE_TIMES = [
+  { code: 1, label: 'Short' },      // about 1 s
+  { code: 2, label: 'Medium' },     // about 2 s
+  { code: 3, label: 'Long' },       // about 3 s
+  { code: 4, label: 'Very Long' },  // about 5 s
+  { code: 5, label: 'Extra Long' }  // about 15 s
+];
+// the fade time set, drawn larger in the theme colour (colorprompt.css, bathrm.css)
+const BTHR_DOT_ACTIVE_CLASS = 'active-swatch';
 
 // Every slider runs 0-BTHR_SLIDER_STEPS and maps to its setting on an exponential curve,
 // value = min * (max / min) ^ (position / steps), so each step changes the value by the same
@@ -361,8 +379,11 @@ function bthrGroupHTML(group) {
     </div>`;
 }
 
-// One setting in its group's box: a label and value over a slider.
+// One setting in its group's box: a label and value over a slider, or over the fade dots.
 function bthrSettingHTML(setting) {
+  if (setting.kind === 'fade') {
+    return bthrFadeHTML(setting);
+  }
   const settingId = bthrSettingId(setting);
   return `
     <div class="bthr__item" id="${settingId}">
@@ -377,7 +398,60 @@ function bthrSettingHTML(setting) {
     </div>`;
 }
 
-// finds a setting's elements and wires its slider
+// the id of one fade time's dot: bthrFadeDotId(setting, 3) -> 'bthr__set-accent_fade-dot-3'
+function bthrFadeDotId(setting, code) {
+  return `${bthrSettingId(setting)}-dot-${code}`;
+}
+
+// The fade time in its group's box: a label and value over one dot per fade time, in the
+// colour prompt's swatch style.
+function bthrFadeHTML(setting) {
+  const settingId = bthrSettingId(setting);
+  let dotsMarkup = '';
+  BTHR_FADE_TIMES.forEach(fadeTime => {
+    dotsMarkup += `
+        <div class="color-swatch" id="${bthrFadeDotId(setting, fadeTime.code)}" title="${fadeTime.label}"></div>`;
+  });
+  return `
+    <div class="bthr__item" id="${settingId}">
+      <div class="bthr__setting-head">
+        <span class="bthr__label">${setting.label}</span>
+        <span class="bthr__value" id="${settingId}-value">--</span>
+      </div>
+      <div class="bthr__dots">${dotsMarkup}
+      </div>
+    </div>`;
+}
+registerListeners(bthrFadeDotListeners());
+
+// one listener per fade dot
+function bthrFadeDotListeners() {
+  const listeners = {};
+  BTHR_SETTINGS.forEach(setting => {
+    if (setting.kind !== 'fade') {
+      return;
+    }
+    BTHR_FADE_TIMES.forEach(fadeTime => {
+      listeners[bthrFadeDotId(setting, fadeTime.code)] = () => {
+        bthrFadePicked(App.bathroomSettings, setting, fadeTime.code);
+      };
+    });
+  });
+  return listeners;
+}
+
+// A fade dot: marks it at once and sends it, which also shows the fade on the light; a
+// refusal puts the mark back (bthrSaveSetting).
+function bthrFadePicked(settingsWindow, setting, code) {
+  if (!settingsWindow) {
+    return;
+  }
+  bthrShowValue(settingsWindow, setting, code);
+  bthrSaveSetting(settingsWindow, setting, code);
+}
+
+// finds a setting's elements and wires its slider; the fade dots are wired by
+// bthrFadeDotListeners()
 function bthrBindSetting(settingsWindow, setting) {
   const settingId = bthrSettingId(setting);
   const settingControls = {
@@ -386,6 +460,9 @@ function bthrBindSetting(settingsWindow, setting) {
     value: document.getElementById(`${settingId}-value`)
   };
   settingsWindow.controls[setting.key] = settingControls;
+  if (setting.kind === 'fade') {
+    return;
+  }
   // the label follows the drag; the light hears only the release
   settingControls.slider.addEventListener('input', () => {
     bthrSliderMoved(settingsWindow, setting);
@@ -463,12 +540,15 @@ function bthrShowMessage(settingsWindow, text, isError = false, held = false) {
   settingsWindow.messageTimer = setTimeout(() => bthrRestoreTitle(settingsWindow), BTHR_MESSAGE_MS);
 }
 
-// greys the settings out until a read from the light lands
+// greys the settings out until a read from the light lands; the greyed box also takes no
+// presses, which is all that stops the fade dots
 function bthrSetReady(settingsWindow, ready) {
   BTHR_SETTINGS.forEach(setting => {
     const settingControls = settingsWindow.controls[setting.key];
     settingControls.box.classList.toggle(BTHR_DISABLED_CLASS, ready !== true);
-    settingControls.slider.disabled = ready !== true;
+    if (settingControls.slider) {
+      settingControls.slider.disabled = ready !== true;
+    }
   });
 }
 
@@ -505,12 +585,24 @@ async function bthrLoadConfig(settingsWindow) {
   }
 }
 
-// what a value reads as beside its slider
+// what a value reads as beside its slider or dots
 function bthrFormatValue(setting, value) {
   if (setting.kind === 'delay') {
     return bthrFormatDelay(value);
   }
+  if (setting.kind === 'fade') {
+    return bthrFormatFade(value);
+  }
   return bthrFormatDistance(value);
+}
+
+// 3 -> "Long", 5 -> "Extra Long"; a fade time the dots do not offer reads as its number
+function bthrFormatFade(code) {
+  const fadeTime = BTHR_FADE_TIMES.find(time => time.code === code);
+  if (!fadeTime) {
+    return String(code);
+  }
+  return fadeTime.label;
 }
 
 // Distances are cm on the light and the sliders; only the read-out is in feet, or in
@@ -585,11 +677,24 @@ function bthrSliderValue(settingsWindow, setting) {
   return bthrValueFromSlider(setting, position);
 }
 
-// puts a value on its slider and beside it
+// puts a value on its slider, or marks its fade dot, and shows it beside them
 function bthrShowValue(settingsWindow, setting, value) {
   const settingControls = settingsWindow.controls[setting.key];
-  settingControls.slider.value = bthrSliderFromValue(setting, value);
+  if (setting.kind === 'fade') {
+    bthrMarkFadeDot(setting, value);
+  } else {
+    settingControls.slider.value = bthrSliderFromValue(setting, value);
+  }
   settingControls.value.textContent = bthrFormatValue(setting, value);
+}
+
+// Draws the fade time set's dot larger in the theme colour; one the dots do not offer
+// leaves them all grey.
+function bthrMarkFadeDot(setting, code) {
+  BTHR_FADE_TIMES.forEach(fadeTime => {
+    const dot = document.getElementById(bthrFadeDotId(setting, fadeTime.code));
+    dot.classList.toggle(BTHR_DOT_ACTIVE_CLASS, fadeTime.code === code);
+  });
 }
 
 // while dragged: only the value beside the slider follows

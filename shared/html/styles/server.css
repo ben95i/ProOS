@@ -22,6 +22,11 @@
   --svropt-button-width: 135px;
   --svropt-button-height: 100px;
   --svropt-row-step: calc(var(--svropt-gap) - -1 * var(--svropt-wall));
+  /* a window's title capitals to what is under them */
+  --svropt-title-gap: 8px;
+  /* the options window's title band: the edge and the title's capitals (8.4px),
+     rounded to a whole pixel so the windows' heights are whole */
+  --svropt-title-height: 18px;
 }
 
 /*
@@ -31,13 +36,13 @@
 /* A command's output as it runs: its name over a Pico read-out's box (.pico-logbox,
    main.css), as the thermostat titles its status, and Close and Back under it, as
    the bathroom settings' log view. The size of the options window on its main panel
-   (three columns and four rows of option buttons, the panel's padding and the
-   window's 1px border: 458 x 466 px), worked out from the same measures so it follows
-   them; .prompt_win keeps it under the top bar on a short screen. */
+   (its title, three columns and four rows of option buttons, the panel's padding and
+   the window's 1px border: 458 x 482 px), worked out from the same measures so it
+   follows them; .prompt_win keeps it under the top bar on a short screen. */
 #svrout__prompt {
   width: calc(3 * var(--svropt-button-width) - -2 * var(--svropt-row-step) - -2 * var(--svropt-edge) - -1 * var(--svropt-wall) - -2px);
   max-width: 95vw;
-  height: calc(4 * var(--svropt-button-height) - -3 * var(--svropt-row-step) - -2 * var(--svropt-edge) - -1 * var(--svropt-wall) - -2px);
+  height: calc(4 * var(--svropt-button-height) - -3 * var(--svropt-row-step) - -2 * var(--svropt-edge) - -1 * var(--svropt-wall) - -2px - -1 * var(--svropt-title-height) - -1 * var(--svropt-title-gap) - var(--svropt-edge));
   padding: var(--svropt-edge);
 }
 
@@ -48,10 +53,10 @@
 }
 
 /* The command's name and icon over the box, as the bathroom settings title their log
-   (a .btn-group-label, groups.css): centred, with 8px under its capitals. */
+   (a .btn-group-label, groups.css): centred, with the title gap under its capitals. */
 #svrout__prompt .svrout__title {
   justify-content: center;
-  padding: 0 0 8px;
+  padding: 0 0 var(--svropt-title-gap);
 }
 
 /* the text gives back letter-spacing's trailing space, so it centres */
@@ -81,8 +86,10 @@
  *  Server Options Window
  */
 
+/* A column: the running bar over the panel. Shown as flex by server.js. */
 .svropt__prompt {
   display: none;
+  flex-direction: column;
   overflow-y: visible;
   width: auto;
   height: auto;
@@ -98,6 +105,24 @@
   padding-left: calc(var(--svropt-edge) - -1 * var(--svropt-wall));
   padding-right: var(--svropt-edge);
   padding-bottom: var(--svropt-edge);
+}
+
+/* The server's title over the panel, in the command output window's title style:
+   centred, the window's edge above its capitals and the title gap under them to the
+   first row's faces, which the panel's padding sets an edge down. Its band is the
+   title height, so the command output window can grow by the same. The window's class
+   beats .btn-group-label's padding (groups.css, loaded later). */
+.svropt__prompt .svropt__title {
+  flex-shrink: 0;
+  justify-content: center;
+  height: var(--svropt-title-height);
+  padding: var(--svropt-edge) 0 0;
+  margin-bottom: calc(var(--svropt-title-gap) - var(--svropt-edge));
+}
+
+/* the text gives back letter-spacing's trailing space, so it centres */
+.svropt__prompt .svropt__title span {
+  margin-right: -0.2em;
 }
 
 .svropt_button {

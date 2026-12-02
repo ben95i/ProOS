@@ -5,7 +5,7 @@
 //   - lamp #2: one 12-bit PWM LED with anti-logarithmic brightness and non-blocking fades,
 //     dimmed by the rotary encoder
 //   - the encoder and its button sit in a remote box on a 3.5 mm TRS cable, the button sharing
-//     the encoder's two lines (wiring in RemoteWiring.svg)
+//     the encoder's A line, told apart by its voltage on the ADC (wiring in RemoteWiring.svg)
 //   - HTTP command API on port 4000
 //   - rolling in-memory log returned over HTTP
 //
@@ -20,8 +20,9 @@
 // shared libraries
 #include <WiFi.h>
 #include <neotimer.h>
+#include <hardware/adc.h>
 #include <hardware/gpio.h>
-#include <hardware/timer.h>
+#include <pico/time.h>
 #include <stdarg.h>
 
 // local libraries
@@ -30,7 +31,7 @@
 // ---- GPIO pins ----
 const uint8_t LAMP1_POWER_PIN = 21;
 const uint8_t LAMP2_POWER_PIN = 4;
-const uint8_t ENCODER_PIN_A = 14; // TRS tip
+const uint8_t ENCODER_PIN_A = 26; // TRS tip: the A contact and the button, on ADC input 0 (physical pin 31)
 const uint8_t ENCODER_PIN_B = 15; // TRS ring
 const uint8_t CYW43_GPIO_PIN_OFFSET = 64; // arduino-pico numbers the Wi-Fi chip's GPIOs from 64
 const uint8_t REGULATOR_MODE_PIN = CYW43_GPIO_PIN_OFFSET + CYW43_WL_GPIO_SMPS_PIN; // RT6150 PS pin, HIGH = PWM mode
@@ -113,44 +114,82 @@ char httpBodyBuffer[HTTP_BODY_BUFFER_SIZE];
 uint16_t httpBodyLength = 0;
 bool httpReplyUsesBody = false; // true when the reply is in httpBodyBuffer instead of commandReplyOut
 
-// ---- power button (the encoder's push button) ----
-const uint8_t BUTTON_DEBOUNCE_MS = 75;
-const uint8_t BUTTON_PRESSED = LOW;      // the button pulls both encoder lines to ground
-const uint8_t BUTTON_RELEASED = HIGH;
-uint8_t buttonLastReading = BUTTON_RELEASED; // raw button state on the previous pass
-uint8_t buttonState = BUTTON_RELEASED;       // debounced state
-uint32_t buttonLastChangeMs = 0;             // when the raw button state last changed
-
-// ---- rotary encoder and its push button, over one 3.5 mm TRS cable ----
-// The encoder's A contact is on the plug's tip, B on its ring, and its common on the sleeve.
-// The push button pulls A and B low together through two diodes with a shared cathode (a
-// BAT54C, or two 1N4148), so the three signals fit the cable's three conductors. The encoder
-// rests at each detent with both contacts open (A and B HIGH) and a turn changes one line at a
-// time, so both lines falling within BUTTON_TRANSIT_MAX_US of leaving the detent is the button,
-// not a turn. External 10k pull-ups at the Pico hold both lines HIGH, also with the plug out.
-// Each line then has a 1k in series and 10nF to ground at the pin; the pull-ups sit on the
-// cable side of the 1k, so no current flows through it and a press still reads LOW.
-// A state holds both lines as B | (A << 1): 3 = both HIGH, 0 = both LOW.
-const uint8_t ENCODER_REST_STATE = 3;       // at a detent, button up
-const uint8_t ENCODER_BOTH_LOW_STATE = 0;   // halfway through a detent, or the button held
-const int8_t ENCODER_QUARTERS_PER_DETENT = 4;
-const uint32_t BUTTON_TRANSIT_MAX_US = 500; // a hand needs milliseconds to turn from a detent to halfway
-// Quarter step counted for each move from one state to the next, indexed (old << 2) | new:
-// +1 or -1, or 0 for no move or a skipped state. The same directions as the RotaryEncoder
-// library this replaces, so a turn dims the same way.
-const int8_t ENCODER_QUARTER_STEP_TABLE[16] = {
+// ---- remote: rotary encoder and push button over one 3.5 mm TRS cable ----
+// Wiring (RemoteWiring.svg): the encoder's common and the button's other side are on the
+// sleeve (ground), the B contact on the ring, read as a plain digital input. The tip carries
+// the A contact through ENCODER_A_SERIES_OHMS and the button through PUSH_BUTTON_SERIES_OHMS,
+// so against its 10k pull-up it sits at one of four levels, read by the ADC:
+//   level 0  A open,   button up    3.30 V      level 1  A closed, button up    2.36 V
+//   level 2  A open,   button down  1.80 V      level 3  A closed, button down  1.48 V
+// Bit 0 of the level is the A contact and bit 1 the button, so each is seen whatever the other
+// does. The levels are fractions of 3.3V, the ADC's reference too, and with 5% resistors the
+// closest two stay 367 counts apart. Each line has a 1k in series and 10nF at the pin.
+// A timer reads the tip and B every SAMPLE_US. A and B are taken once they read the same
+// ENCODER_STEADY_SAMPLES times in a row, the button once it reads the same BUTTON_STEADY_SAMPLES
+// times, so bounce, spikes and the tip passing through other levels on its way to a new one are
+// dropped. A press is counted the moment the button is taken as down, so at 10 ms.
+// The encoder clicks twice per cycle, resting with both contacts open, then both closed, so a
+// step is counted each time the contacts reach either, two quarter steps on from the last.
+const uint32_t TIP_PULL_UP_OHMS = 10000;        // tip to 3.3V at the Pico
+const uint32_t ENCODER_A_SERIES_OHMS = 25000;   // in the remote, between the A contact and the tip
+const uint32_t PUSH_BUTTON_SERIES_OHMS = 12000; // in the remote, between the button and the tip
+const uint32_t ADC_FULL_SCALE = 4095;           // 12-bit reading of 3.3V
+const uint8_t TIP_ADC_INPUT = ENCODER_PIN_A - ADC_BASE_PIN; // GP26 is ADC input 0
+const uint8_t TIP_LEVEL_A_CLOSED_BIT = 1;
+const uint8_t TIP_LEVEL_BUTTON_DOWN_SHIFT = 1;
+const uint8_t TIP_LEVEL_SHORTED = 4;            // a reading below every level, which tells nothing
+// 100us spaces successive samples about a quarter of the LED's 131us PWM period apart, so a
+// spike tied to the PWM switching cannot fill a filter.
+const int64_t SAMPLE_US = 100;
+const uint16_t ENCODER_STEADY_SAMPLES = 4;      // 0.4 ms; a fast turn holds each state for 2 ms or more
+const uint16_t BUTTON_STEADY_SAMPLES = 100;     // 10 ms, longer than the button's bounce
+const uint8_t CONTACTS_BOTH_OPEN = 3;           // contacts as B | (A << 1), each 1 while open
+const uint8_t CONTACTS_BOTH_CLOSED = 0;
+const int8_t QUARTERS_PER_STEP = 2;
+const long LEVELS_PER_STEP = 4;                 // brightness levels per step (one click)
+// Quarter step of each move between contact states, indexed (old << 2) | new: +1 or -1, or 0
+// for no move or both contacts moving at once. Positive is a turn to the left.
+const int8_t QUARTER_STEP_TABLE[16] = {
    0, -1,  1,  0,
    1,  0,  0, -1,
   -1,  0,  0,  1,
    0,  1, -1,  0,
 };
-const long ENCODER_LEVELS_PER_DETENT = 8; // brightness levels applied per detent
-uint8_t encoderState = ENCODER_REST_STATE; // state at the last edge (encoderISR only, after setup)
-int8_t encoderQuarterSteps = 0;            // quarter steps since the last detent (encoderISR only)
-uint32_t encoderLeftRestUs = 0;            // when the state last left the detent (encoderISR only)
-volatile long encoderDetentCount = 0;      // detents turned, written by encoderISR
-volatile bool encoderButtonHeld = false;   // raw button state, written by encoderISR
-long encoderLastPosition = 0;              // detent count already applied to the brightness
+
+// The tip's ADC count at levels 1-3 is full scale x R / (pull-up + R), R being what pulls it to
+// ground: the A contact's resistor, the button's, or both in parallel. Worked out in 64 bits,
+// as full scale x R overflows 32.
+const uint64_t TIP_LEVEL_3_OHMS = ((uint64_t)ENCODER_A_SERIES_OHMS * PUSH_BUTTON_SERIES_OHMS) / (ENCODER_A_SERIES_OHMS + PUSH_BUTTON_SERIES_OHMS); // 8108
+const uint32_t TIP_COUNT_LEVEL_1 = ((uint64_t)ADC_FULL_SCALE * ENCODER_A_SERIES_OHMS) / (TIP_PULL_UP_OHMS + ENCODER_A_SERIES_OHMS);     // 2925, 2.36 V
+const uint32_t TIP_COUNT_LEVEL_2 = ((uint64_t)ADC_FULL_SCALE * PUSH_BUTTON_SERIES_OHMS) / (TIP_PULL_UP_OHMS + PUSH_BUTTON_SERIES_OHMS); // 2233, 1.80 V
+const uint32_t TIP_COUNT_LEVEL_3 = ((uint64_t)ADC_FULL_SCALE * TIP_LEVEL_3_OHMS) / (TIP_PULL_UP_OHMS + TIP_LEVEL_3_OHMS);               // 1833, 1.48 V
+// thresholds halfway between neighbouring levels
+const uint32_t TIP_THRESHOLDS[3] = {
+  (ADC_FULL_SCALE + TIP_COUNT_LEVEL_1) / 2,     // 3510: below is level 1 or more
+  (TIP_COUNT_LEVEL_1 + TIP_COUNT_LEVEL_2) / 2,  // 2579: below is level 2 or more
+  (TIP_COUNT_LEVEL_2 + TIP_COUNT_LEVEL_3) / 2,  // 2033: below is level 3
+};
+const uint32_t TIP_SHORT_THRESHOLD = TIP_COUNT_LEVEL_3 / 2; // 916
+static_assert(TIP_COUNT_LEVEL_1 > TIP_COUNT_LEVEL_2, "the A contact's level must sit above the button's");
+static_assert(TIP_COUNT_LEVEL_2 > TIP_COUNT_LEVEL_3, "the button's level must sit above both together");
+
+// A value taken once it has been read the same a number of times in a row (takeSteadyRead).
+struct SteadyFilter {
+  uint8_t taken;          // the value taken
+  uint8_t pending;        // a different value being read
+  uint16_t pendingReads;  // how many times in a row it has been read
+};
+
+// Used by the sampling timer only, apart from the two volatile counts.
+repeating_timer_t sampleTimer;                     // runs sampleRemote()
+SteadyFilter contactsFilter = { CONTACTS_BOTH_OPEN, CONTACTS_BOTH_OPEN, 0 };
+SteadyFilter buttonFilter = { 0, 0, 0 };           // 1 while the button is down
+int8_t quarterSteps = 0;                           // quarter steps since the last step
+volatile long encoderSteps = 0;                    // steps turned
+volatile uint32_t buttonPresses = 0;               // presses counted
+// Used by the main loop only.
+long encoderStepsApplied = 0;                      // steps already applied to the brightness
+uint32_t buttonPressesApplied = 0;                 // presses already acted on
 
 // ---- lamp #1 (switched) ----
 const uint8_t LAMP1_PIN_ON = LOW;   // the output is active low
@@ -164,12 +203,20 @@ const uint8_t PWM_MAX_LEVEL = 255;               // API brightness range: 0 = of
 const uint16_t PWM_DUTY_MAX = 4095;              // 12-bit duty cycle: 0 = off, 4095 = always on
 // The PWM counter runs from the system clock through a whole-number divider, so every period is
 // exactly the same length (a fractional divider is dithered, which shimmers at low brightness).
-// At 125MHz: 1 = 30.5kHz, 2 = 15.3kHz, 4 = 7.6kHz. 2 is the divider BathroomLight uses. It is
-// 12x above the 1.28kHz resonance of this lamp's LC filter; the earlier 22kHz was 17x above.
+// At 125MHz: 1 = 30.5kHz, 2 = 15.3kHz, 4 = 7.6kHz. Each duty count lasts the divider x 8ns,
+// 32ns at 4, so the lowest levels' pulses are twice as long as BathroomLight's (divider 2).
 const uint32_t PWM_CLOCK_DIVIDER = 2;
 static_assert(PWM_CLOCK_DIVIDER >= 1 && PWM_CLOCK_DIVIDER <= 255, "the PWM clock divider must be 1-255");
 const uint32_t PWM_CLOCKS_PER_PERIOD = PWM_DUTY_MAX * PWM_CLOCK_DIVIDER; // system clocks in one PWM period
 const uint32_t PWM_FREQUENCY_HZ = F_CPU / PWM_CLOCKS_PER_PERIOD;
+// The TC4420 and the MOSFET switching the LEDs to 12V cannot end a pulse this short: held at
+// 128ns and 160ns pulses (levels 2 and 3 at 7.6kHz) the LEDs stayed fully on, at 224ns they
+// dimmed as they should. Every level's pulse is moved up to at least this, with a margin.
+const uint64_t LAMP2_MIN_PULSE_NS = 320;
+const uint64_t NS_PER_SECOND = 1000000000;
+const uint64_t PWM_COUNT_NS = (PWM_CLOCK_DIVIDER * NS_PER_SECOND) / F_CPU; // one duty count, 32ns at divider 4
+const uint32_t LAMP2_MIN_DUTY = (uint32_t)((LAMP2_MIN_PULSE_NS - 1) / PWM_COUNT_NS + 1); // rounded up: 10 at divider 4
+static_assert(PWM_COUNT_NS > 0, "the PWM duty count must last at least 1ns");
 const uint8_t LAMP2_FADE_STEP_MS = 8;            // per level, ~2s full range
 const uint16_t ACTIVITY_LED_BLINK_MS = 100;      // on-board LED lights this long for each command
 bool activityLedOn = false;                      // true while the on-board LED shows a command
@@ -179,8 +226,8 @@ int16_t lamp2Level = 0;                          // 0 = off, 255 = 100%
 int16_t lamp2TargetLevel = 0;                    // level the LED is at or heading to, a fade runs while they differ
 uint32_t lamp2LastStepMs = 0;                    // time of the last fade step
 // CIE 1931 lightness curve: converts a 0-255 brightness level to a 12-bit duty cycle so equal
-// level steps look like equal brightness steps. Every level has its own duty cycle, so level 1
-// is just visible and fades have no flat spots.
+// level steps look like equal brightness steps. Every level has its own duty cycle, so fades
+// have no flat spots; lamp2DutyForLevel() moves them up to LAMP2_MIN_DUTY.
 const uint16_t ANTI_LOGARITHMIC_TABLE[256] = {
       0,    2,    4,    5,    7,    9,   11,   12,   14,   16,   18,   20,   21,   23,   25,   27,
      28,   30,   32,   34,   36,   37,   39,   41,   43,   45,   47,   49,   52,   54,   56,   59,
@@ -367,11 +414,28 @@ int16_t clampPwmLevel(int16_t requestedLevel) {
   return clampedLevel;
 }
 
-// Sets lamp #2's brightness: the level is clamped, converted to a 12-bit duty cycle through
-// the anti-logarithmic table, and fully on or off levels use a plain digital output.
+// Returns the 12-bit duty cycle for a 0-255 level: 0 for off, otherwise the anti-logarithmic
+// table's value scaled into LAMP2_MIN_DUTY-4095, so no pulse is too short for the driver and
+// full on stays 4095. At divider 4, level 1 gives 12 (384ns) instead of 2, level 3 gives 15.
+uint16_t lamp2DutyForLevel(int16_t level) {
+  uint32_t tableDuty = ANTI_LOGARITHMIC_TABLE[level];
+  bool off = (tableDuty == 0);
+  if (off) {
+    return 0;
+  }
+  uint32_t dutyAboveMinimum = PWM_DUTY_MAX - LAMP2_MIN_DUTY;
+  uint32_t scaledProduct = tableDuty * dutyAboveMinimum;
+  uint32_t roundingHalf = PWM_DUTY_MAX / 2;
+  uint32_t scaledDuty = (scaledProduct + roundingHalf) / PWM_DUTY_MAX;
+  uint32_t dutyCycle = LAMP2_MIN_DUTY + scaledDuty;
+  return (uint16_t)dutyCycle;
+}
+
+// Sets lamp #2's brightness: the level is clamped, converted to a 12-bit duty cycle by
+// lamp2DutyForLevel(), and fully on or off levels use a plain digital output.
 void setLamp2(int16_t requestedLevel) {
   int16_t level = clampPwmLevel(requestedLevel);
-  uint16_t dutyCycle = ANTI_LOGARITHMIC_TABLE[level];
+  uint16_t dutyCycle = lamp2DutyForLevel(level);
   bool fullyOn = (dutyCycle == PWM_DUTY_MAX);
   bool fullyOff = (dutyCycle == 0);
   if (fullyOn) {
@@ -488,116 +552,128 @@ void setLamp2Directly(int16_t requestedLevel, LevelChangeSource source) {
   lamp2TargetLevel = lamp2Level;
 }
 
-// ==== power button and encoder ====
+// ==== remote: encoder and push button ====
 
-// Reads A and B in one register read, so both are sampled at the same instant, and returns
-// them as one state, B | (A << 1): A HIGH and B LOW gives 2.
-uint8_t readEncoderState() {
-  uint32_t allPins = gpio_get_all();
-  uint32_t pinA = (allPins >> ENCODER_PIN_A) & 1u;
-  uint32_t pinB = (allPins >> ENCODER_PIN_B) & 1u;
-  uint32_t pinABit = pinA << 1;
-  uint8_t state = (uint8_t)(pinABit | pinB);
-  return state;
+// Feeds one read through a filter: a value differing from the taken one is taken once it has
+// been read neededReads times in a row; any other read starts the count again. Returns true
+// when a new value was taken. With neededReads 4: 1 1 1 1 takes 1; 1 1 1 0 takes nothing.
+bool takeSteadyRead(SteadyFilter &filter, uint8_t read, uint16_t neededReads) {
+  bool sameAsTaken = (read == filter.taken);
+  if (sameAsTaken) {
+    filter.pendingReads = 0;
+    return false;
+  }
+  bool sameAsPending = (filter.pendingReads > 0) && (read == filter.pending);
+  if (sameAsPending) {
+    filter.pendingReads = filter.pendingReads + 1;
+  } else {
+    filter.pending = read;
+    filter.pendingReads = 1;
+  }
+  bool steady = (filter.pendingReads >= neededReads);
+  if (!steady) {
+    return false;
+  }
+  filter.taken = read;
+  filter.pendingReads = 0;
+  return true;
 }
 
-// Interrupt service routine for any edge on A or B. Counts a detent in encoderDetentCount when
-// the state comes back to rest four quarter steps from where it left, and sets
-// encoderButtonHeld while the button holds both lines low: both LOW reached within
-// BUTTON_TRANSIT_MAX_US of leaving rest. A press drops the quarter step its two edges may have
-// counted, and turns are not counted while it is held.
-void encoderISR() {
-  uint8_t newState = readEncoderState();
-  uint8_t oldState = encoderState;
-  bool stateChanged = (newState != oldState);
-  if (!stateChanged) {
-    // the other line's interrupt for edges already read
-    return;
+// Reads the tip on the ADC and returns its level, 0-3: the number of thresholds it is below,
+// e.g. 2233 is below two, level 2 (A open, button down). TIP_LEVEL_SHORTED for a short.
+uint8_t readTipLevel() {
+  uint16_t count = adc_read();
+  bool shorted = (count < TIP_SHORT_THRESHOLD);
+  if (shorted) {
+    return TIP_LEVEL_SHORTED;
   }
-  encoderState = newState;
-  uint32_t nowUs = time_us_32();
-  bool atRest = (newState == ENCODER_REST_STATE);
-  if (encoderButtonHeld) {
-    if (atRest) {
-      encoderButtonHeld = false;
-      encoderQuarterSteps = 0;
-    }
-    return;
-  }
-  bool leavingRest = (oldState == ENCODER_REST_STATE);
-  if (leavingRest) {
-    encoderLeftRestUs = nowUs;
-  }
-  bool bothLow = (newState == ENCODER_BOTH_LOW_STATE);
-  if (bothLow) {
-    uint32_t transitUs = nowUs - encoderLeftRestUs;
-    bool tooFastForAHand = (transitUs < BUTTON_TRANSIT_MAX_US);
-    if (tooFastForAHand) {
-      encoderButtonHeld = true;
-      encoderQuarterSteps = 0;
-      return;
+  uint8_t level = 0;
+  for (uint8_t index = 0; index < 3; index++) {
+    bool below = (count < TIP_THRESHOLDS[index]);
+    if (below) {
+      level = level + 1;
     }
   }
-  uint8_t oldStateBits = oldState << 2;
-  uint8_t tableIndex = oldStateBits | newState;
-  int8_t quarterStep = ENCODER_QUARTER_STEP_TABLE[tableIndex];
-  encoderQuarterSteps = encoderQuarterSteps + quarterStep;
+  return level;
+}
+
+// Counts the quarter step of a move between taken contact states and, back at both open or
+// both closed, a step in encoderSteps when the contacts got there two quarter steps on from the
+// last. A move of both contacts at once (a turn too fast for the filter) counts nothing.
+void countEncoderMove(uint8_t oldContacts, uint8_t newContacts) {
+  uint8_t oldContactsBits = oldContacts << 2;
+  uint8_t tableIndex = oldContactsBits | newContacts;
+  int8_t quarterStep = QUARTER_STEP_TABLE[tableIndex];
+  quarterSteps = quarterSteps + quarterStep;
+  bool atBothOpen = (newContacts == CONTACTS_BOTH_OPEN);
+  bool atBothClosed = (newContacts == CONTACTS_BOTH_CLOSED);
+  bool atRest = atBothOpen || atBothClosed;
   if (!atRest) {
     return;
   }
-  // a turn back to the detent it left, or a bounce, comes back with fewer than four
-  bool turnedForward = (encoderQuarterSteps >= ENCODER_QUARTERS_PER_DETENT);
-  bool turnedBackward = (encoderQuarterSteps <= -ENCODER_QUARTERS_PER_DETENT);
-  if (turnedForward) {
-    encoderDetentCount = encoderDetentCount + 1;
-  } else if (turnedBackward) {
-    encoderDetentCount = encoderDetentCount - 1;
+  // a turn back to where it started, or a bounce, comes back with fewer than two
+  bool turnedLeft = (quarterSteps >= QUARTERS_PER_STEP);
+  bool turnedRight = (quarterSteps <= -QUARTERS_PER_STEP);
+  if (turnedLeft) {
+    encoderSteps = encoderSteps + 1;
+  } else if (turnedRight) {
+    encoderSteps = encoderSteps - 1;
   }
-  encoderQuarterSteps = 0;
+  quarterSteps = 0;
 }
 
-// Reads the debounced power button, held while encoderISR sees both encoder lines pulled low;
-// each press toggles lamp #1. The debounce also hides a turn mistaken for a press while an
-// interrupt ran late, as the turn reaches the next detent within a few ms.
+// Timer callback, every SAMPLE_US: reads the tip and B, feeds the contacts and the button
+// through their filters, and counts a press each time the button is taken as down. Returns
+// true to keep the timer running.
+bool sampleRemote(repeating_timer_t *timer) {
+  (void)timer;
+  uint8_t tipLevel = readTipLevel();
+  bool shorted = (tipLevel == TIP_LEVEL_SHORTED);
+  if (shorted) {
+    return true;
+  }
+  uint8_t aClosedBit = tipLevel & TIP_LEVEL_A_CLOSED_BIT;
+  uint8_t aOpenBit = aClosedBit ^ 1;
+  uint8_t bOpenBit = (uint8_t)gpio_get(ENCODER_PIN_B);
+  uint8_t aOpenBits = aOpenBit << 1;
+  uint8_t contacts = aOpenBits | bOpenBit;
+  uint8_t oldContacts = contactsFilter.taken;
+  bool contactsMoved = takeSteadyRead(contactsFilter, contacts, ENCODER_STEADY_SAMPLES);
+  if (contactsMoved) {
+    countEncoderMove(oldContacts, contacts);
+  }
+  uint8_t buttonDownBit = tipLevel >> TIP_LEVEL_BUTTON_DOWN_SHIFT;
+  bool buttonMoved = takeSteadyRead(buttonFilter, buttonDownBit, BUTTON_STEADY_SAMPLES);
+  bool buttonPressed = buttonMoved && (buttonFilter.taken == 1);
+  if (buttonPressed) {
+    buttonPresses = buttonPresses + 1;
+  }
+  return true;
+}
+
+// Toggles lamp #1 once for each press the timer counted; called from the superloop.
 void readPowerButton() {
-  uint8_t reading = BUTTON_RELEASED;
-  if (encoderButtonHeld) {
-    reading = BUTTON_PRESSED;
-  }
-  bool readingChanged = (reading != buttonLastReading);
-  if (readingChanged) {
-    // restart the debounce time
-    buttonLastChangeMs = millis();
-  }
-  buttonLastReading = reading;
-  uint32_t msSinceChange = millis() - buttonLastChangeMs;
-  bool readingIsSteady = (msSinceChange > BUTTON_DEBOUNCE_MS);
-  if (!readingIsSteady) {
+  uint32_t presses = buttonPresses; // one 32-bit read, so the timer can't tear it
+  bool pressWaiting = (presses != buttonPressesApplied);
+  if (!pressWaiting) {
     return;
   }
-  bool stateChanged = (reading != buttonState);
-  if (!stateChanged) {
-    return;
-  }
-  buttonState = reading;
-  bool pressed = (buttonState == BUTTON_PRESSED);
-  if (pressed) {
-    setLamp1(!lamp1On, "button");
-  }
+  buttonPressesApplied = presses;
+  setLamp1(!lamp1On, "button");
 }
 
-// Applies the encoder movement since the last pass to lamp #2's brightness. A positive
-// position change (encoder turned left) lowers the brightness.
+// Applies the steps turned since the last pass to lamp #2's brightness, a turn to the left
+// lowering it; called from the superloop.
 void readEncoder() {
-  long encoderPosition = encoderDetentCount; // one 32-bit read, so encoderISR can't tear it
-  long positionChange = encoderPosition - encoderLastPosition;
-  bool encoderMoved = (positionChange != 0);
-  if (!encoderMoved) {
+  long steps = encoderSteps; // one 32-bit read, so the timer can't tear it
+  long stepChange = steps - encoderStepsApplied;
+  bool turned = (stepChange != 0);
+  if (!turned) {
     return;
   }
-  encoderLastPosition = encoderPosition;
+  encoderStepsApplied = steps;
   // worked out and limited as a long, so a large movement can't overflow the 16-bit level
-  long levelChange = positionChange * ENCODER_LEVELS_PER_DETENT;
+  long levelChange = stepChange * LEVELS_PER_STEP;
   long requestedLevel = (long)lamp2Level - levelChange;
   if (requestedLevel > PWM_MAX_LEVEL) {
     requestedLevel = PWM_MAX_LEVEL;
@@ -964,14 +1040,18 @@ void setup() {
   digitalWrite(LED_BUILTIN, HIGH);
   pinMode(LAMP1_POWER_PIN, OUTPUT);
   digitalWrite(LAMP1_POWER_PIN, LAMP1_PIN_OFF);
-  // the internal pull-ups back up the external 10k ones the cable needs
-  pinMode(ENCODER_PIN_A, INPUT_PULLUP);
+  // the tip is read by the ADC, which also turns off the pin's digital input and pulls
+  adc_init();
+  adc_gpio_init(ENCODER_PIN_A);
+  adc_select_input(TIP_ADC_INPUT);
+  // the internal pull-up backs up B's external 10k one
   pinMode(ENCODER_PIN_B, INPUT_PULLUP);
-  encoderState = readEncoderState();
-  // every RP2040 GPIO can raise an interrupt
-  attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_A), encoderISR, CHANGE);
-  attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_B), encoderISR, CHANGE);
   logMessage("WindowLamp started");
+  // a negative interval times each run from the start of the last, so the samples stay evenly spaced
+  bool sampleTimerStarted = add_repeating_timer_us(-SAMPLE_US, sampleRemote, nullptr, &sampleTimer);
+  if (!sampleTimerStarted) {
+    logMessage("remote sampling timer failed to start");
+  }
   connectWiFi();
   delay(STARTUP_SETTLE_MS);
   httpServer.begin();

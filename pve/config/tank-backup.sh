@@ -36,6 +36,13 @@
 ##                                              step % is - while the worker gives none;
 ##                                              overall % counts steps of the phase
 ##     @STEP_END|<n>|<ok, warn, failed or cancelled>|<detail>
+##     @FILE|<change>|<path>                    a backup step changed this on the backup drive:
+##                                              new, updated, deleted or attrs (attributes only);
+##                                              the path is relative to the share, a folder's
+##                                              ends in "/", a link's adds " -> <target>"; the
+##                                              first fileListMax of a step, a folder whose
+##                                              times or permissions alone changed left out
+##     @FILE_MORE|<count>                       at a step's end: changes past fileListMax, not listed
 ##     @POOL|<pool>|<outcome>                   attached, already, wrongpass, failed, done,
 ##                                              incomplete, skipped, detached, busy
 ##     @CANCEL|<epoch ms>                       bkp_cancel was run
@@ -57,7 +64,14 @@ pveBackupScript="/usr/bin/pve-backup.sh"
 ## stdbuf keeps rsync's progress flowing line by line into the filter
 rsyncBin="stdbuf -oL nice -n 19 ionice -c 3 rsync"
 ## --no-inc-recursive scans the whole tree first, so progress2's percent is of the whole share
+## each item rsync changes on the drive, deletions too, as "@@FILE|<%i itemize code>|<path>",
+## which RSYNC_FILTER turns into @FILE events (no spaces or glob characters: it is word-split)
+fileMarker="@@FILE|"
 rsyncOptions="-a --partial --delete --delete-excluded --no-inc-recursive --info=progress2 --stats"
+rsyncOptions+=" --out-format=${fileMarker}%i|%n%L"
+## the most @FILE lines one step writes, so a first backup of a whole share cannot fill
+## the RAM disk; the rest are only counted (@FILE_MORE)
+fileListMax=1000
 checksumOption=""
 ## the host's own pools, never imported or exported here
 protectedPools=" tank datastore rpool "
@@ -613,9 +627,51 @@ function LOG_LINE() {
   echo "$outputLine"
 }
 
-## Filters rsync --info=progress2 output for one step: its progress lines
+## Sets fileChange to the change an rsync itemize code (%i) stands for, or to nothing for
+## an item not listed (a folder whose times or permissions alone changed). No subshell,
+## as it runs once per file of a backup.
+##   ">f+++++++++" or "cd+++++++++" -> new       ">f.st......" or "cLc.t......" -> updated
+##   "*deleting  " -> deleted                    ".f...p....." -> attrs
+## Usage: FILE_CHANGE ">f.st......"; echo "$fileChange"
+fileChange=""
+function FILE_CHANGE() {
+  local itemCode="$1"
+  local updateType="${itemCode::1}"
+  local itemType="${itemCode:1:1}"
+  local attributeCodes="${itemCode:2}"
+  local itemMessage
+  fileChange=""
+  ## "*" and a message in place of the type and attributes: "*deleting  "
+  if [ "$updateType" == "*" ]; then
+    itemMessage="${itemCode:1}"
+    itemMessage="${itemMessage%%[[:space:]]*}"
+    if [ "$itemMessage" == "deleting" ]; then
+      fileChange="deleted"
+    else
+      fileChange="$itemMessage"
+    fi
+    return
+  fi
+  ## "." nothing transferred, its attributes changed
+  if [ "$updateType" == "." ]; then
+    if [ "$itemType" != "d" ]; then
+      fileChange="attrs"
+    fi
+    return
+  fi
+  ## a new item has "+" for every attribute
+  if [ "${attributeCodes::1}" == "+" ]; then
+    fileChange="new"
+    return
+  fi
+  fileChange="updated"
+}
+
+## Filters rsync output for one step: its progress lines
 ## ("  1,238,099,968  45%   10.39MB/s    0:01:53 (xfr#123, to-chk=456/7890)") become
-## @PROGRESS lines, everything else (the --stats block, errors) is logged.
+## @PROGRESS lines, its file lines ("@@FILE|>f.st......|Documents/notes.txt") @FILE lines,
+## the first fileListMax of them, the rest counted into one @FILE_MORE at the end, and
+## everything else (the --stats block, errors) is logged.
 ## Usage: <rsync output> | RSYNC_FILTER <step n> <step count>
 function RSYNC_FILTER() {
   local stepIndex="$1"
@@ -625,10 +681,35 @@ function RSYNC_FILTER() {
   local lastProgressTime=0
   local byteCount
   local transferred
+  local fileFields
+  local itemCode
+  local filePath
+  local listedCount=0
+  local unlistedCount=0
   local progressPattern='^[[:space:]]*([0-9,]+)[[:space:]]+([0-9]+)%[[:space:]]+([^[:space:]]+)[[:space:]]+([0-9]+:[0-9]{2}:[0-9]{2})'
   PROGRESS_DUE 0
   EMIT_PROGRESS "$stepIndex" "$stepCount" 0 0B - -
   while IFS= read -r outputLine; do
+    if [[ "$outputLine" == "$fileMarker"* ]]; then
+      fileFields="${outputLine#"$fileMarker"}"
+      ## the itemize code holds no "|"; the path may
+      itemCode="${fileFields%%|*}"
+      filePath="${fileFields#*|}"
+      FILE_CHANGE "$itemCode"
+      if [ -z "$fileChange" ]; then
+        continue
+      fi
+      if [ $listedCount -lt $fileListMax ]; then
+        listedCount=$(( listedCount + 1 ))
+        EVENT FILE "$fileChange" "$filePath"
+        continue
+      fi
+      if [ $unlistedCount -eq 0 ]; then
+        echo "  (only the first $fileListMax changes of a step are listed, the rest are counted)"
+      fi
+      unlistedCount=$(( unlistedCount + 1 ))
+      continue
+    fi
     if [[ "$outputLine" =~ $progressPattern ]]; then
       if PROGRESS_DUE "${BASH_REMATCH[2]}"; then
         byteCount="${BASH_REMATCH[1]//,/}"
@@ -642,6 +723,9 @@ function RSYNC_FILTER() {
     fi
     LOG_LINE "$outputLine"
   done
+  if [ $unlistedCount -gt 0 ]; then
+    EVENT FILE_MORE "$unlistedCount"
+  fi
 }
 
 ## Filters pve-backup.sh's output for a VM backup, whose steps it announces itself:

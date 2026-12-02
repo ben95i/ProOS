@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 800" width="1100" height="800" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 1100 800" width="1100" height="800" font-family="Helvetica, Arial, sans-serif">
   <title>LivingRoomLamp remote encoder over a 3.5 mm TRS cable</title>
   <style>
     .box { fill: none; stroke: #8a8f98; stroke-width: 1.5; stroke-dasharray: 7 5; }
@@ -15,12 +15,12 @@
     .lbl { font-size: 14px; fill: #222; }
     .small { font-size: 12.5px; fill: #444; }
     .pin { font-size: 14px; font-weight: bold; }
-    .mono { font-family: Menlo, Consolas, monospace; font-size: 13px; fill: #222; }
+    .mono { font-family: Menlo, Consolas, monospace; font-size: 13px; fill: #222; white-space: pre; }
   </style>
   <rect x="0" y="0" width="1100" height="800" fill="#ffffff"/>
 
   <text x="30" y="44" class="title">LivingRoomLamp: encoder + push button over a 3-pole (TRS) 3.5 mm cable</text>
-  <text x="30" y="70" class="small">The button pulls A and B low together through two diodes. At every detent A and B are both HIGH, and a turn changes one line at a time, so the firmware can tell the two apart.</text>
+  <text x="30" y="70" class="small">The A contact and the button each pull the tip to their own voltage through a resistor, and the ADC on GP26 tells the four mixes apart. B is a plain digital line.</text>
 
   <!-- ===================== remote enclosure ===================== -->
   <rect x="30" y="100" width="410" height="390" rx="10" class="box"/>
@@ -29,61 +29,48 @@
   <!-- encoder body with its two quadrature contacts to the common -->
   <rect x="50" y="135" width="140" height="335" rx="8" class="part"/>
   <text x="62" y="155" class="lbl" font-weight="bold">EC11 encoder</text>
-  <!-- contact A -->
   <circle cx="150" cy="190" r="3.5" class="sym"/>
   <circle cx="105" cy="190" r="3.5" class="sym"/>
   <line x1="146" y1="188" x2="110" y2="172" class="sym"/>
   <path d="M153.5 190 H170 V170 H190" class="netA"/>
-  <!-- contact B -->
   <circle cx="150" cy="320" r="3.5" class="sym"/>
   <circle cx="105" cy="320" r="3.5" class="sym"/>
   <line x1="146" y1="318" x2="110" y2="302" class="sym"/>
   <path d="M153.5 320 H170 V300 H190" class="netB"/>
-  <!-- common bus -->
   <path d="M101.5 190 H85 V430 H190 M101.5 320 H85" class="netGnd"/>
   <circle cx="85" cy="320" r="4" class="dotGnd"/>
   <text x="62" y="222" class="small">A–C contact</text>
   <text x="62" y="352" class="small">B–C contact</text>
-  <text x="62" y="455" class="small">open = HIGH at detents</text>
+  <text x="62" y="448" class="small">detents rest with both</text>
+  <text x="62" y="463" class="small">open or both closed</text>
   <text x="196" y="163" class="pin" fill="#1c64d6">A</text>
   <text x="196" y="293" class="pin" fill="#c2410c">B</text>
   <text x="196" y="423" class="pin" fill="#333">C</text>
 
-  <!-- wires to the cable -->
-  <line x1="190" y1="170" x2="470" y2="170" class="netA"/>
+  <!-- A contact through Ra to the tip -->
+  <line x1="190" y1="170" x2="225" y2="170" class="netA"/>
+  <rect x="225" y="162" width="50" height="16" class="part" stroke-width="1.8"/>
+  <text x="250" y="152" class="lbl" text-anchor="middle" font-weight="bold">Ra 25 kΩ</text>
+  <line x1="275" y1="170" x2="470" y2="170" class="netA"/>
   <line x1="190" y1="300" x2="470" y2="300" class="netB"/>
   <line x1="190" y1="430" x2="470" y2="430" class="netGnd"/>
 
-  <!-- BAT54C (or two 1N4148): D1 from A down to the shared cathode, D2 from B up to it -->
-  <rect x="268" y="180" width="64" height="110" rx="6" fill="none" stroke="#7c3aed" stroke-width="1.2" stroke-dasharray="4 3"/>
-  <text x="204" y="198" class="small" fill="#7c3aed">BAT54C</text>
-  <text x="204" y="212" class="small" fill="#7c3aed">or two</text>
-  <text x="204" y="226" class="small" fill="#7c3aed">1N4148</text>
-  <line x1="300" y1="170" x2="300" y2="192" class="netA"/>
-  <polygon points="289,192 311,192 300,212" fill="#333"/>
-  <line x1="288" y1="213" x2="312" y2="213" class="sym" stroke-width="2.5"/>
-  <line x1="300" y1="213" x2="300" y2="257" class="netSw"/>
-  <line x1="288" y1="257" x2="312" y2="257" class="sym" stroke-width="2.5"/>
-  <polygon points="289,278 311,278 300,258" fill="#333"/>
-  <line x1="300" y1="278" x2="300" y2="300" class="netB"/>
-  <text x="314" y="200" class="small">1 (A1)</text>
-  <text x="314" y="288" class="small">2 (A2)</text>
-  <text x="312" y="228" class="small">3 (K)</text>
-  <circle cx="300" cy="170" r="4.5" class="dotA"/>
-  <circle cx="300" cy="300" r="4.5" class="dotB"/>
-  <circle cx="300" cy="235" r="4.5" class="dotSw"/>
-
-  <!-- push switch: from the cathode node, hopping over B, down to the sleeve -->
-  <path d="M300 235 H385 V292 A8 8 0 0 1 385 308 V350" class="netSw"/>
-  <circle cx="385" cy="353.5" r="3.5" class="sym"/>
-  <circle cx="385" cy="392.5" r="3.5" class="sym"/>
-  <line x1="372" y1="345" x2="372" y2="401" class="sym" stroke-width="2.5"/>
-  <line x1="372" y1="373" x2="356" y2="373" class="sym"/>
-  <line x1="356" y1="364" x2="356" y2="382" class="sym"/>
-  <path d="M385 396 V430" class="netGnd"/>
-  <circle cx="385" cy="430" r="4.5" class="dotGnd"/>
-  <text x="396" y="368" class="lbl" font-weight="bold">SW</text>
-  <text x="396" y="385" class="small">push</text>
+  <!-- button through Rb from the tip, hopping over B, to the sleeve -->
+  <circle cx="340" cy="170" r="4.5" class="dotA"/>
+  <line x1="340" y1="170" x2="340" y2="200" class="netSw"/>
+  <rect x="332" y="200" width="16" height="50" class="part" stroke-width="1.8"/>
+  <text x="356" y="222" class="lbl" font-weight="bold">Rb</text>
+  <text x="356" y="239" class="lbl">12 kΩ</text>
+  <path d="M340 250 V292 A8 8 0 0 1 340 308 V350" class="netSw"/>
+  <circle cx="340" cy="353.5" r="3.5" class="sym"/>
+  <circle cx="340" cy="392.5" r="3.5" class="sym"/>
+  <line x1="327" y1="345" x2="327" y2="401" class="sym" stroke-width="2.5"/>
+  <line x1="327" y1="373" x2="311" y2="373" class="sym"/>
+  <line x1="311" y1="364" x2="311" y2="382" class="sym"/>
+  <path d="M340 396 V430" class="netGnd"/>
+  <circle cx="340" cy="430" r="4.5" class="dotGnd"/>
+  <text x="351" y="368" class="lbl" font-weight="bold">SW</text>
+  <text x="351" y="385" class="small">push</text>
 
   <!-- ===================== TRS plug and jack ===================== -->
   <rect x="470" y="100" width="190" height="390" rx="10" class="box"/>
@@ -98,8 +85,8 @@
   <text x="565" y="160" class="lbl" text-anchor="middle" font-weight="bold">Tip (L)</text>
   <text x="565" y="290" class="lbl" text-anchor="middle" font-weight="bold">Ring (R)</text>
   <text x="565" y="420" class="lbl" text-anchor="middle" font-weight="bold">Sleeve</text>
-  <text x="565" y="194" class="small" text-anchor="middle">A</text>
-  <text x="565" y="324" class="small" text-anchor="middle">B</text>
+  <text x="565" y="194" class="small" text-anchor="middle">A + button (analog)</text>
+  <text x="565" y="324" class="small" text-anchor="middle">B (digital)</text>
   <text x="565" y="454" class="small" text-anchor="middle">C + SW → GND</text>
 
   <!-- ===================== Pico W side ===================== -->
@@ -111,7 +98,7 @@
   <line x1="840" y1="300" x2="960" y2="300" class="netB"/>
   <line x1="680" y1="430" x2="960" y2="430" class="netGnd"/>
 
-  <!-- pull-up on A, on the cable side of the series resistor -->
+  <!-- tip: pull-up on the cable side, then 1k and 10nF -->
   <circle cx="740" cy="170" r="4.5" class="dotA"/>
   <line x1="740" y1="170" x2="740" y2="158" class="netA"/>
   <rect x="731" y="122" width="18" height="36" class="part" stroke-width="1.8"/>
@@ -119,8 +106,6 @@
   <line x1="726" y1="114" x2="754" y2="114" class="netPwr"/>
   <text x="760" y="118" class="small" fill="#15803d" font-weight="bold">3V3</text>
   <text x="756" y="145" class="lbl">10 kΩ</text>
-
-  <!-- filter on A: 1k in series, 10nF to GND at the pin -->
   <rect x="790" y="162" width="50" height="16" class="part" stroke-width="1.8"/>
   <text x="815" y="196" class="lbl" text-anchor="middle">1 kΩ</text>
   <circle cx="895" cy="170" r="4.5" class="dotA"/>
@@ -133,7 +118,7 @@
   <line x1="893" y1="220" x2="897" y2="220" class="sym"/>
   <text x="915" y="197" class="lbl">10 nF</text>
 
-  <!-- pull-up on B, on the cable side of the series resistor -->
+  <!-- ring: pull-up on the cable side, then 1k and 10nF -->
   <circle cx="740" cy="300" r="4.5" class="dotB"/>
   <line x1="740" y1="300" x2="740" y2="288" class="netB"/>
   <rect x="731" y="252" width="18" height="36" class="part" stroke-width="1.8"/>
@@ -141,8 +126,6 @@
   <line x1="726" y1="244" x2="754" y2="244" class="netPwr"/>
   <text x="760" y="248" class="small" fill="#15803d" font-weight="bold">3V3</text>
   <text x="756" y="275" class="lbl">10 kΩ</text>
-
-  <!-- filter on B: 1k in series, 10nF to GND at the pin -->
   <rect x="790" y="292" width="50" height="16" class="part" stroke-width="1.8"/>
   <text x="815" y="326" class="lbl" text-anchor="middle">1 kΩ</text>
   <circle cx="895" cy="300" r="4.5" class="dotB"/>
@@ -156,45 +139,45 @@
   <text x="915" y="327" class="lbl">10 nF</text>
 
   <text x="694" y="380" class="small">Pull-ups on the cable side of the 1 kΩ:</text>
-  <text x="694" y="396" class="small">no DC through it, so a press reads LOW.</text>
-  <text x="694" y="412" class="small">Plug out: both lines HIGH (idle).</text>
+  <text x="694" y="396" class="small">no DC through it, so the levels hold.</text>
+  <text x="694" y="412" class="small">Plug out: tip 3.3 V, both contacts open.</text>
 
   <!-- Pico W header -->
   <rect x="960" y="135" width="105" height="335" rx="8" class="part"/>
   <text x="1012" y="155" class="lbl" font-weight="bold" text-anchor="middle">Pico W</text>
-  <text x="968" y="175" class="pin" fill="#1c64d6">GP14</text>
-  <text x="968" y="192" class="small">pin 19</text>
+  <text x="968" y="175" class="pin" fill="#1c64d6">GP26</text>
+  <text x="968" y="192" class="small">ADC0, pin 31</text>
+  <text x="968" y="240" class="small" fill="#15803d" font-weight="bold">3V3(OUT)</text>
+  <text x="968" y="256" class="small">pin 36</text>
   <text x="968" y="305" class="pin" fill="#c2410c">GP15</text>
   <text x="968" y="322" class="small">pin 20</text>
   <text x="968" y="435" class="pin" fill="#333">GND</text>
-  <text x="968" y="452" class="small">pin 18</text>
-  <text x="968" y="240" class="small" fill="#15803d" font-weight="bold">3V3(OUT)</text>
-  <text x="968" y="256" class="small">pin 36</text>
+  <text x="968" y="452" class="small">pin 33 (AGND)</text>
 
-  <!-- ===================== how the lines read ===================== -->
-  <text x="30" y="530" class="h">What the firmware sees (A, B)</text>
+  <!-- ===================== tip voltages ===================== -->
+  <text x="30" y="530" class="h">What the ADC reads on the tip (GP26)</text>
   <rect x="30" y="542" width="560" height="196" rx="6" fill="#f6f7f9" stroke="#d0d4da"/>
-  <text x="46" y="566" class="mono" font-weight="bold">A  B   meaning</text>
+  <text x="46" y="566" class="mono" font-weight="bold">A contact  button   tip      ADC count</text>
   <line x1="40" y1="575" x2="580" y2="575" stroke="#d0d4da"/>
-  <text x="46" y="597" class="mono">H  H   at a detent, button up</text>
-  <text x="46" y="621" class="mono">L  H   turning: a quarter step</text>
-  <text x="46" y="637" class="mono">H  L</text>
-  <text x="46" y="661" class="mono">L  L   reached ≥ 500 µs after leaving the detent:</text>
-  <text x="46" y="677" class="mono">       halfway through a turn</text>
-  <text x="46" y="701" class="mono">L  L   reached &lt; 500 µs after leaving the detent:</text>
-  <text x="46" y="717" class="mono">       button pressed, held until back to H H</text>
+  <text x="46" y="597" class="mono">open       up       3.30 V   4095</text>
+  <text x="46" y="621" class="mono">closed     up       2.36 V   2925   (25k)</text>
+  <text x="46" y="645" class="mono">open       down     1.80 V   2233   (12k)</text>
+  <text x="46" y="669" class="mono">closed     down     1.48 V   1833   (25k ∥ 12k)</text>
+  <text x="46" y="697" class="small">Thresholds sit halfway between levels: 3510, 2579, 2033. With 5% resistors</text>
+  <text x="46" y="713" class="small">the closest two levels stay 0.30 V (367 counts) apart. Below 916 is a short.</text>
+  <text x="46" y="729" class="small">All are fractions of 3V3, the ADC's own reference, so supply changes cancel.</text>
 
   <!-- ===================== parts and notes ===================== -->
   <text x="620" y="530" class="h">Parts and notes</text>
-  <text x="620" y="560" class="lbl">• Diodes: BAT54C (two Schottky, shared cathode)</text>
-  <text x="634" y="577" class="small">LOW ≈ 0.25 V. Two 1N4148 work too: LOW ≈ 0.6 V (limit 0.8 V).</text>
-  <text x="620" y="602" class="lbl">• Two 10 kΩ pull-ups to 3V3, on the cable side</text>
-  <text x="634" y="619" class="small">of the 1 kΩ. Leave a KY-040 board's + pin unconnected.</text>
-  <text x="620" y="644" class="lbl">• Filter: 1 kΩ in series + 10 nF to GND, per line</text>
-  <text x="634" y="661" class="small">Same values on both lines. Edges take ~100 µs, well inside 500 µs.</text>
-  <text x="620" y="686" class="lbl">• Turning while the button is held is not counted;</text>
-  <text x="634" y="703" class="small">a press between detents is ignored.</text>
-  <text x="620" y="728" class="lbl">• GP3, the old button pin, is now free.</text>
+  <text x="620" y="560" class="lbl">• Ra 25 kΩ in series with the A contact,</text>
+  <text x="634" y="577" class="small">Rb 12 kΩ in series with the button, both in the remote.</text>
+  <text x="620" y="602" class="lbl">• No diodes. B stays a plain digital line.</text>
+  <text x="634" y="619" class="small">A moves from GP14 to GP26, the first ADC input.</text>
+  <text x="620" y="644" class="lbl">• 1 kΩ + 10 nF at both pins</text>
+  <text x="634" y="661" class="small">The tip is analog now: fit the 10 nF there to keep noise off it.</text>
+  <text x="620" y="686" class="lbl">• The button is seen at every detent,</text>
+  <text x="634" y="703" class="small">open or closed, and while turning. A press acts at once.</text>
+  <text x="620" y="728" class="lbl">• GP3 and GP14 are now free.</text>
 
-  <text x="30" y="775" class="small">Firmware: encoderISR() in LivingRoomLamp.ino reads both pins in one register read (gpio_get_all) and times the move from the detent to both LOW.</text>
+  <text x="30" y="775" class="small">Firmware: sampleRemote() reads the tip on the ADC and B every 100 µs; the contacts count after 0.4 ms steady, and a press after 10 ms down.</text>
 </svg>

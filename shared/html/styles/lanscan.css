@@ -6,9 +6,12 @@
    thermostat window. Rules resizing shared classes win by loading after them. */
 
 /* The panel, the size the scanner's own window was: most of the screen's height, the
-   list taking what the group and buttons leave; never taller than the space between the
-   top bar and the screen's edge, as the options window (a .prompt_win) is no taller,
-   nor wider than the screen. */
+   list taking what the group and buttons leave; never wider than the screen. It
+   shrinks, list first, to the height the options window (a .prompt_win, a column)
+   has under the running bar, so the buttons always show whole: the window is no
+   taller than the space between the top bar and the screen's edge. dvh is the screen
+   as it shows now; vh on iOS is the screen with Safari's toolbars hidden, which made
+   the panel taller than the window. */
 #lanscan__prompt {
   --lanscan-gap: 10px;     /* the thermostat window's gap */
   --lanscan-wall: 5px;     /* a .button's walls */
@@ -20,10 +23,20 @@
      the window 492px: even, so the centred window lands on whole pixels */
   width: 490px;
   max-width: calc(96vw - 2px);
+  flex: 0 1 auto;
+  min-height: 0;
   height: calc(79vh - 2px);
-  max-height: calc(100vh - var(--prompt-clear-top) - var(--prompt-clear-bottom) - 2px);
+  height: calc(79dvh - 2px);
   padding: var(--lanscan-gap);
   color: #fff;
+}
+
+/* the options window's panel container while it holds the scanner: a column in the
+   window's column, so the panel can shrink to the window's height */
+#svropt-panel-container:has(> #lanscan__prompt) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 /* the group, flat with the settings windows' thin grey edge */

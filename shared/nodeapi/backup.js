@@ -8,8 +8,9 @@
 //   bkpstatus.save.txt  every backup pool's state
 //   bkplog.save.txt     the current job's log, begun afresh by each job: plain text
 //                       lines and "@" event lines (@JOB, @PHASE, @STEP, @PROGRESS,
-//                       @STEP_END, @POOL, @CANCEL, @REFUSED, @DONE; their fields are
-//                       listed at the top of tank-backup.sh)
+//                       @STEP_END, @FILE, @FILE_MORE, @POOL, @CANCEL, @REFUSED, @DONE;
+//                       their fields are listed at the top of tank-backup.sh). A backup
+//                       lists at most 1000 changed files per step, so it stays small
 // None of it touches another command's output file.
 //
 // Mounted with one line in server.js:

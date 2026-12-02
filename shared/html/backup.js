@@ -75,6 +75,15 @@ const POOL_STATE_TEXT = {
   connected: 'Connected, locked',
   absent: 'Not connected'
 };
+// a file a backup changed on the drive (@FILE): its change on screen, padded to one width
+// so the paths line up in the log
+const FILE_CHANGE_TEXT = {
+  new: 'new',
+  updated: 'updated',
+  deleted: 'deleted',
+  attrs: 'attrs'
+};
+const FILE_CHANGE_WIDTH = 8;
 // a step's result (@STEP_END) as an icon
 const STEP_RESULT_ICONS = {
   ok: 'fas fa-check',
@@ -323,6 +332,18 @@ function readLogLine(job, line) {
       addJobLine(job, endText);
       break;
     }
+    case 'FILE': {
+      // '@FILE|updated|Documents/notes.txt' -> '  updated Documents/notes.txt'; the path
+      // is the rest of the line, as it may hold a "|"
+      const changeText = FILE_CHANGE_TEXT[fields[1]] || fields[1];
+      const paddedChange = changeText.padEnd(FILE_CHANGE_WIDTH);
+      const filePath = fields.slice(2).join('|');
+      addJobLine(job, `  ${paddedChange}${filePath}`);
+      break;
+    }
+    case 'FILE_MORE':
+      addJobLine(job, `  ... and ${fields[1]} more change(s), not listed`);
+      break;
     case 'POOL': {
       // kept per phase: a backup's own eject phase reports the same drives again
       if (phase !== null) {

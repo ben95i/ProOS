@@ -450,9 +450,11 @@ async function lrXmit(arg1, arg2 = '') {
 //           the level it is at, or is fading to, while it is on, and the
 //           level it will come on at while it is off.
 //   main:   LED1, on / off only.
-// An LED's "_state" is 1 or 0, and reports where a fade is heading from the
-// moment it starts. "bthr-light1on" / "off" and "_states" (accent~main) act
-// on both. The setting names hold no "_set", which would split them early.
+// The accent's "_fade" is its fade time, 1-5 (about 1, 2, 3, 5 and 15 s from
+// off to full); setting it makes the light fade to the opposite state and
+// back to show it. An LED's "_state" is 1 or 0, and reports where a fade is
+// heading from the moment it starts. "bthr-light1on" / "off" and "_states"
+// (accent~main) act on both. The setting names hold no "_set", which would split them early.
 const BTHR_PICO_CODES = {
     "bthr-light1on":                 ["18", "1",  callPico],     // accent~main states after
     "bthr-light1off":                ["18", "0",  callPico],
@@ -468,6 +470,8 @@ const BTHR_PICO_CODES = {
     "bthr-light1_accent_range_set":  ["5",  null, callPico],     // 1-490 cm
     "bthr-light1_accent_delay":      ["8",  "7",  callPico],
     "bthr-light1_accent_delay_set":  ["7",  null, callPico],     // 1-9999 s
+    "bthr-light1_accent_fade":       ["8",  "19", callPico],
+    "bthr-light1_accent_fade_set":   ["19", null, callPico],     // 1-5, then shows the fade
     "bthr-light1_main_state":        ["14", "2",  callPico],
     "bthr-light1_mainon":            ["14", "1",  callPico],     // the state after
     "bthr-light1_mainoff":           ["14", "0",  callPico],

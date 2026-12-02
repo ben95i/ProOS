@@ -1,7 +1,7 @@
 // =====================================================================================
 // BathroomLight.ino
 // Raspberry Pi Pico W (arduino-pico core) bathroom light controller:
-//   - LED0: a 12-bit PWM LED (pwmLED0) with anti-logarithmic brightness and non-blocking fades
+//   - LED0: a 13-bit PWM LED (pwmLED0) with anti-logarithmic brightness and smooth non-blocking fades
 //   - LED1: an on/off LED
 //   - a light mode per LED: always off, motion activated (a DFRobot C4002 mmWave presence
 //     sensor switches the LED on and off) or always on
@@ -107,6 +107,7 @@ const uint16_t COMMAND_SET_LED1_RANGE = 15;     // LED1, value: trigger distance
 const uint16_t COMMAND_SET_LED1_OFF_DELAY = 16; // LED1, value: seconds
 const uint16_t COMMAND_SET_LED1_MODE = 17;      // LED1, value: light mode below
 const uint16_t COMMAND_ALL_LEDS = 18;           // both LEDs, value: all-LEDs action below
+const uint16_t COMMAND_SET_LED0_FADE_TIME = 19; // LED0, value: fade time 1-5, shown with a fade preview
 
 // LED0 light actions (value of COMMAND_LIGHT)
 const uint16_t LIGHT_ACTION_FADE_OFF = 0;
@@ -290,6 +291,9 @@ const uint16_t OFF_DELAY_MIN_S = 1;               // shortest off delay accepted
 const uint16_t OFF_DELAY_MAX_S = 9999;            // longest off delay accepted
 const uint8_t LED0_ON_LEVEL_DEFAULT = 255;         // LED0 comes on at full brightness
 const uint8_t LED0_ON_LEVEL_MIN = 1;               // an on level of 0 would never light LED0
+const uint8_t LED0_FADE_TIME_MIN = 1;              // the shortest fade time setting
+const uint8_t LED0_FADE_TIME_MAX = 5;              // the longest fade time setting
+const uint8_t LED0_FADE_TIME_DEFAULT = 3;          // about 3 s from off to full
 const uint32_t SETTINGS_SAVE_INTERVAL_MS = 420000; // minimum time between EEPROM writes, 7 minutes
 const uint16_t SETTINGS_EEPROM_SIZE = 256;         // emulated EEPROM size in bytes
 const uint16_t SETTINGS_EEPROM_ADDRESS = 0;
@@ -303,7 +307,7 @@ const uint32_t FNV_PRIME = 16777619u;
 struct Settings {
   uint32_t firmwareId;                 // ID of the firmware build that saved this block
   uint16_t magic;
-  uint8_t reserved;                    // always 0, keeps the 16-bit fields aligned without padding
+  uint8_t led0FadeTime;                // 1-5, how long LED0's fades take, shortest to longest (LED0_FADE_STEP_MS)
   uint8_t lightMode[LED_COUNT];        // LIGHT_MODE_ALWAYS_OFF / LIGHT_MODE_MOTION / LIGHT_MODE_ALWAYS_ON
   uint8_t led0OnLevel;                 // 1-255, the level motion and always on fade LED0 in to
   uint16_t triggerRangeCm[LED_COUNT];  // detections up to this distance turn the LED on
@@ -321,29 +325,61 @@ uint32_t settingsLastSaveMs = 0;  // time of the last EEPROM write (boot counts 
 // ---- LED lights ----
 bool led1On = false;                            // LED1 switches on and off at once, it has no fade
 const uint8_t PWM_MAX_LEVEL = 255;             // API brightness range: 0 = off, 255 = 100%
-const uint16_t PWM_DUTY_MAX = 4095;              // 12-bit duty cycle: 0 = off, 4095 = always on
+const uint16_t PWM_DUTY_MAX = 8191;              // 13-bit duty cycle: 0 = off, 8191 = always on
 // The PWM counter runs from the system clock through a whole-number divider, so every period is
 // exactly the same length (a fractional divider is dithered, which shimmers at low brightness).
-// At 125MHz: 1 = 30.5kHz, 2 = 15.3kHz, 4 = 7.6kHz. 2 doubles the shortest pulse (level 1 = 32ns)
-// so the TC4420 and MOSFET switch the lowest levels more evenly, while staying near-silent.
-const uint32_t PWM_CLOCK_DIVIDER = 2;
+// At 125MHz with 8191 counts: 1 = 15.3kHz, 2 = 7.6kHz. Each duty count lasts the divider x 8ns.
+// Divider 1 keeps the 15.3kHz that 4095 counts at divider 2 gave, with twice the duty steps, so
+// a slow fade's dim end moves in steps half the size (2.5% of the light at the dimmest, not 5%).
+const uint32_t PWM_CLOCK_DIVIDER = 1;
 static_assert(PWM_CLOCK_DIVIDER >= 1 && PWM_CLOCK_DIVIDER <= 255, "the PWM clock divider must be 1-255");
 const uint32_t PWM_CLOCKS_PER_PERIOD = PWM_DUTY_MAX * PWM_CLOCK_DIVIDER; // system clocks in one PWM period
 const uint32_t PWM_FREQUENCY_HZ = F_CPU / PWM_CLOCKS_PER_PERIOD;
-const uint8_t PWM_LED0_FADE_STEP_MS = 8;         // per level for normal fades, ~2s full range
-const uint8_t PWM_LED0_MOTION_FADE_STEP_MS = 20; // per level for motion fade-in, ~5s full range
+// The TC4420 and the MOSFET switching the LEDs to 12V cannot end a pulse this short: on the
+// LivingRoomLamp's identical driver, held at 128ns and 160ns pulses the LEDs stayed fully on,
+// at 224ns they dimmed as they should. Every level's pulse is moved up to at least this, with
+// a margin.
+const uint64_t LED0_MIN_PULSE_NS = 320;
+const uint64_t NS_PER_SECOND = 1000000000;
+const uint64_t PWM_COUNT_NS = (PWM_CLOCK_DIVIDER * NS_PER_SECOND) / F_CPU; // one duty count, 8ns at divider 1
+const uint32_t LED0_MIN_DUTY = (uint32_t)((LED0_MIN_PULSE_NS - 1) / PWM_COUNT_NS + 1); // rounded up: 40 at divider 1
+static_assert(PWM_COUNT_NS > 0, "the PWM duty count must last at least 1ns");
+// Milliseconds per level of every LED0 fade, one per fade time setting (1-5): about 1, 2, 3, 5
+// and 15 s from off to full. A fade between two other levels takes its share of that.
+const uint8_t LED0_FADE_STEP_MS[] = { 4, 8, 12, 20, 59 };
+const uint8_t LED0_FADE_TIME_COUNT = sizeof(LED0_FADE_STEP_MS) / sizeof(LED0_FADE_STEP_MS[0]);
+static_assert(LED0_FADE_TIME_COUNT == LED0_FADE_TIME_MAX - LED0_FADE_TIME_MIN + 1, "one step time per fade time");
 const uint16_t ACTIVITY_LED_BLINK_MS = 100;      // on-board LED lights this long for each command
 bool activityLedOn = false;                      // true while the on-board LED shows a command
 uint32_t activityLedOnMs = 0;                    // when the on-board LED was last lit
-static_assert(PWM_LED0_FADE_STEP_MS > 0, "fade step time must not be zero");
-static_assert(PWM_LED0_MOTION_FADE_STEP_MS > 0, "fade step time must not be zero");
-int16_t pwmLED0Level = 0;                        // 0 = off, 255 = 100%
-int16_t pwmLED0TargetLevel = 0;                  // level the LED is at or heading to, a fade runs while they differ
-uint8_t pwmLED0FadeStepMs = PWM_LED0_FADE_STEP_MS; // step time of the active fade
-uint32_t pwmLED0LastStepMs = 0;                  // time of the last fade step
-// CIE 1931 lightness curve: converts a 0-255 brightness level to a 12-bit duty cycle so equal
-// level steps look like equal brightness steps. Every level has its own duty cycle, so level 1
-// is just visible and fades have no flat spots.
+// A fade moves LED0 through positions between the whole levels, 256 to a level, so its light
+// changes by a duty count at a time rather than a whole level at a time.
+const int32_t LED0_POSITION_SCALE = 256;
+int32_t pwmLED0Position = 0;                     // where LED0 is, in 1/256 levels: 0 = off, 65280 = level 255
+int16_t pwmLED0Level = 0;                        // the nearest whole level, at least 1 while lit: 0 = off, 255 = 100%
+uint16_t pwmLED0Duty = 0;                        // the duty cycle last written to the output
+int16_t pwmLED0TargetLevel = 0;                  // level the LED is at or heading to, a fade runs until it is there
+int32_t pwmLED0FadeStartPosition = 0;            // where the running fade began
+uint32_t pwmLED0FadeStartMs = 0;                 // when the running fade began
+uint32_t pwmLED0FadeDurationMs = 0;              // how long the running fade takes from start to target
+// A fade preview shows a new fade time: LED0 fades to the opposite of where it is (off when it
+// is on, the on level when it is off), holds there, then fades back. Any other change to LED0
+// ends it at once and takes over from wherever the preview had got to.
+enum FadePreviewPhase {
+  FADE_PREVIEW_IDLE,     // no preview running
+  FADE_PREVIEW_OUT,      // fading to the opposite level
+  FADE_PREVIEW_HOLD,     // holding there for FADE_PREVIEW_HOLD_MS
+  FADE_PREVIEW_BACK      // fading back to fadePreviewReturnLevel
+};
+const uint16_t FADE_PREVIEW_HOLD_MS = 600;       // pause between the preview's two fades
+FadePreviewPhase fadePreviewPhase = FADE_PREVIEW_IDLE;
+int16_t fadePreviewReturnLevel = 0;              // the level LED0 was at or heading to when the preview began
+uint32_t fadePreviewHoldStartMs = 0;             // when the preview reached the opposite level
+// CIE 1931 lightness curve: converts a 0-255 brightness level to a 12-bit value (0-4095) so
+// equal level steps look like equal brightness steps. Every level has its own value, so fades
+// have no flat spots; pwmLED0DutyForPosition() reads between levels and scales the value into
+// the PWM's LED0_MIN_DUTY-8191.
+const uint32_t ANTI_LOGARITHMIC_TABLE_MAX = 4095; // the table's full on
 const uint16_t ANTI_LOGARITHMIC_TABLE[256] = {
       0,    2,    4,    5,    7,    9,   11,   12,   14,   16,   18,   20,   21,   23,   25,   27,
      28,   30,   32,   34,   36,   37,   39,   41,   43,   45,   47,   49,   52,   54,   56,   59,
@@ -490,7 +526,9 @@ bool offDelayValid(uint16_t delaySeconds) {
 
 // Returns true when every setting value is within its allowed range.
 bool settingValuesInRange(const Settings &candidate) {
-  bool valuesInRange = (candidate.reserved == 0);
+  bool fadeTimeAtLeastMinimum = (candidate.led0FadeTime >= LED0_FADE_TIME_MIN);
+  bool fadeTimeWithinLimit = (candidate.led0FadeTime <= LED0_FADE_TIME_MAX);
+  bool valuesInRange = fadeTimeAtLeastMinimum && fadeTimeWithinLimit;
   for (uint8_t led = 0; led < LED_COUNT; led++) {
     bool rangeValid = triggerRangeValid(candidate.triggerRangeCm[led]);
     bool delayValid = offDelayValid(candidate.offDelaySeconds[led]);
@@ -533,7 +571,7 @@ bool settingsAreValid(const Settings &candidate) {
 void applyDefaultSettings(Settings &target) {
   target.firmwareId = calculateFirmwareId();
   target.magic = SETTINGS_MAGIC;
-  target.reserved = 0;
+  target.led0FadeTime = LED0_FADE_TIME_DEFAULT;
   target.led0OnLevel = LED0_ON_LEVEL_DEFAULT;
   for (uint8_t led = 0; led < LED_COUNT; led++) {
     target.lightMode[led] = LIGHT_MODE_DEFAULT[led];
@@ -563,9 +601,9 @@ void loadSettings() {
   EEPROM.get(SETTINGS_EEPROM_ADDRESS, settings);
   bool storedSettingsValid = settingsAreValid(settings);
   if (storedSettingsValid) {
-    logMessage("restored LED0 %ucm %us mode %u on level %u, LED1 %ucm %us mode %u",
+    logMessage("restored LED0 %ucm %us mode %u level %u fade %u, LED1 %ucm %us mode %u",
                settings.triggerRangeCm[LED0], settings.offDelaySeconds[LED0], settings.lightMode[LED0],
-               settings.led0OnLevel,
+               settings.led0OnLevel, settings.led0FadeTime,
                settings.triggerRangeCm[LED1], settings.offDelaySeconds[LED1], settings.lightMode[LED1]);
   } else {
     applyDefaultSettings(settings);
@@ -670,61 +708,206 @@ int16_t clampPwmLevel(int16_t requestedLevel) {
   return clampedLevel;
 }
 
-// Sets pwmLED0's brightness: the level is clamped, converted to a 12-bit duty cycle through
-// the anti-logarithmic table, and fully on or off levels use a plain digital output.
+// Returns the 13-bit duty cycle for a position in 1/256 levels (0-65280): 0 for off, otherwise
+// the anti-logarithmic table read between the two levels the position falls between, scaled
+// into LED0_MIN_DUTY-8191, so a fade passes through every duty count on its way instead of
+// jumping a level at a time, no pulse is too short for the driver, and full on stays 8191.
+// Position 256 (level 1) gives 44 (352ns), position 384 (level 1.5) 46, level 2 48.
+uint16_t pwmLED0DutyForPosition(int32_t position) {
+  bool off = (position <= 0);
+  if (off) {
+    return 0;
+  }
+  int32_t lowerLevel = position / LED0_POSITION_SCALE;
+  int32_t fraction = position % LED0_POSITION_SCALE;
+  int32_t upperLevel = lowerLevel + 1;
+  if (upperLevel > PWM_MAX_LEVEL) {
+    upperLevel = PWM_MAX_LEVEL;
+  }
+  uint32_t lowerTableValue = ANTI_LOGARITHMIC_TABLE[lowerLevel];
+  uint32_t upperTableValue = ANTI_LOGARITHMIC_TABLE[upperLevel];
+  uint32_t tableStep = upperTableValue - lowerTableValue;
+  uint32_t fractionOfStep = tableStep * (uint32_t)fraction;
+  uint32_t scaledLowerValue = lowerTableValue * LED0_POSITION_SCALE;
+  uint64_t fineTableValue = scaledLowerValue + fractionOfStep; // table counts x 256
+  uint64_t fineTableMax = (uint64_t)ANTI_LOGARITHMIC_TABLE_MAX * LED0_POSITION_SCALE;
+  uint64_t dutyAboveMinimum = PWM_DUTY_MAX - LED0_MIN_DUTY;
+  uint64_t scaledProduct = fineTableValue * dutyAboveMinimum;
+  uint64_t roundingHalf = fineTableMax / 2;
+  uint64_t scaledDuty = (scaledProduct + roundingHalf) / fineTableMax;
+  uint32_t dutyCycle = LED0_MIN_DUTY + (uint32_t)scaledDuty;
+  return (uint16_t)dutyCycle;
+}
+
+// Sets pwmLED0 to a position in 1/256 levels (0-65280): the duty cycle from
+// pwmLED0DutyForPosition(), with fully on and off as a plain digital output. The output is
+// written only when the duty cycle changes, as a slow fade stays on one for several loops.
+// pwmLED0Level follows as the nearest whole level, at least 1 while LED0 is lit at all.
+void setPwmLED0Position(int32_t position) {
+  uint16_t dutyCycle = pwmLED0DutyForPosition(position);
+  bool dutyChanged = (dutyCycle != pwmLED0Duty);
+  if (dutyChanged) {
+    bool fullyOn = (dutyCycle == PWM_DUTY_MAX);
+    bool fullyOff = (dutyCycle == 0);
+    if (fullyOn) {
+      digitalWrite(PWM_LED0_POWER_PIN, HIGH);
+    } else if (fullyOff) {
+      digitalWrite(PWM_LED0_POWER_PIN, LOW);
+    } else {
+      analogWrite(PWM_LED0_POWER_PIN, dutyCycle);
+    }
+    pwmLED0Duty = dutyCycle;
+  }
+  pwmLED0Position = position;
+  int32_t roundingHalf = LED0_POSITION_SCALE / 2;
+  int32_t nearestLevel = (position + roundingHalf) / LED0_POSITION_SCALE;
+  bool lit = (position > 0);
+  if (lit && nearestLevel == 0) {
+    nearestLevel = 1;
+  }
+  pwmLED0Level = (int16_t)nearestLevel;
+}
+
+// Sets pwmLED0 straight to a whole level, clamped to 0-255.
 void setPwmLED0(int16_t requestedLevel) {
   int16_t level = clampPwmLevel(requestedLevel);
-  uint16_t dutyCycle = ANTI_LOGARITHMIC_TABLE[level];
-  bool fullyOn = (dutyCycle == PWM_DUTY_MAX);
-  bool fullyOff = (dutyCycle == 0);
-  if (fullyOn) {
-    digitalWrite(PWM_LED0_POWER_PIN, HIGH);
-  } else if (fullyOff) {
-    digitalWrite(PWM_LED0_POWER_PIN, LOW);
-  } else {
-    analogWrite(PWM_LED0_POWER_PIN, dutyCycle);
-  }
-  pwmLED0Level = level;
+  int32_t position = (int32_t)level * LED0_POSITION_SCALE;
+  setPwmLED0Position(position);
 }
 
-// Starts a non-blocking fade from the current level to the target level. stepMs sets the
-// speed, in milliseconds per level. A new fade replaces any fade already in progress.
-void startFadePwmLED0(int16_t requestedTarget, uint8_t stepMs) {
+// Returns true while a fade is running: LED0 is not yet at its target level.
+bool pwmLED0FadeRunning() {
+  int32_t targetPosition = (int32_t)pwmLED0TargetLevel * LED0_POSITION_SCALE;
+  bool fadeRunning = (pwmLED0Position != targetPosition);
+  return fadeRunning;
+}
+
+// Returns the milliseconds per level of LED0's fades at the fade time setting: 12 at 3.
+uint8_t led0FadeStepMs() {
+  uint8_t stepIndex = settings.led0FadeTime - LED0_FADE_TIME_MIN;
+  return LED0_FADE_STEP_MS[stepIndex];
+}
+
+// Returns how long a fade from off to full takes at a fade time setting, in tenths of a
+// second: 31 (3.1 s) at 3.
+uint32_t led0FullFadeTenths(uint8_t fadeTime) {
+  uint8_t stepIndex = fadeTime - LED0_FADE_TIME_MIN;
+  uint32_t stepMs = LED0_FADE_STEP_MS[stepIndex];
+  uint32_t fullFadeMs = stepMs * PWM_MAX_LEVEL;
+  uint32_t roundingHalf = MS_PER_TENTH_SECOND / 2;
+  uint32_t fullFadeTenths = (fullFadeMs + roundingHalf) / MS_PER_TENTH_SECOND;
+  return fullFadeTenths;
+}
+
+// Starts a non-blocking fade from where LED0 is to the target level, at the speed of the fade
+// time setting: its duration is the distance in levels times the setting's milliseconds per
+// level, so 255 to 0 at fade time 3 takes 3060 ms and 128 to 0 half that. A new fade replaces
+// any fade already in progress, from wherever it had got to; a fade preview calls this
+// directly, every other fade goes through startFadePwmLED0().
+void beginPwmLED0Fade(int16_t requestedTarget) {
   pwmLED0TargetLevel = clampPwmLevel(requestedTarget);
-  pwmLED0FadeStepMs = stepMs;
-  pwmLED0LastStepMs = millis();
+  int32_t targetPosition = (int32_t)pwmLED0TargetLevel * LED0_POSITION_SCALE;
+  int32_t positionDifference = targetPosition - pwmLED0Position;
+  uint32_t distance = (uint32_t)abs(positionDifference);
+  uint32_t stepMs = led0FadeStepMs();
+  uint32_t distanceTimesStep = distance * stepMs;
+  pwmLED0FadeDurationMs = distanceTimesStep / LED0_POSITION_SCALE;
+  pwmLED0FadeStartPosition = pwmLED0Position;
+  pwmLED0FadeStartMs = millis();
 }
 
-// Advances an active fade (the level differs from the target); called from the superloop. Steps
-// missed while the loop was busy (e.g. serving a slow client) are applied together, so the fade
-// keeps its overall duration.
+// Ends a running fade preview where it is, so the change that called this takes over LED0.
+void endFadePreview() {
+  fadePreviewPhase = FADE_PREVIEW_IDLE;
+}
+
+// Starts a fade of LED0 to the target level (see beginPwmLED0Fade), ending any fade preview.
+void startFadePwmLED0(int16_t requestedTarget) {
+  endFadePreview();
+  beginPwmLED0Fade(requestedTarget);
+}
+
+// Returns the level LED0 is at or heading to, leaving out a fade preview: while one runs, the
+// level it returns to. Every on state and brightness reply reads this, so a preview never
+// shows as LED0 turning on or off.
+int16_t led0SettledLevel() {
+  bool previewRunning = (fadePreviewPhase != FADE_PREVIEW_IDLE);
+  if (previewRunning) {
+    return fadePreviewReturnLevel;
+  }
+  return pwmLED0TargetLevel;
+}
+
+// Moves a running fade on; called from the superloop. LED0's position follows the time since
+// the fade began in a straight line, which the lightness curve turns into an even change in
+// how bright it looks, and every pass of the loop updates it, so the light changes by a duty
+// count at a time however slow the fade. Time lost while the loop was busy (serving a slow
+// client) is caught up on the next pass, so the fade keeps its overall duration.
 void updatePwmLED0Fade() {
-  bool fadeInProgress = (pwmLED0Level != pwmLED0TargetLevel);
-  if (!fadeInProgress) {
+  bool fadeRunning = pwmLED0FadeRunning();
+  if (!fadeRunning) {
     return;
   }
-  uint32_t msSinceLastStep = millis() - pwmLED0LastStepMs;
-  bool stepIsDue = (msSinceLastStep >= pwmLED0FadeStepMs);
-  if (!stepIsDue) {
+  int32_t targetPosition = (int32_t)pwmLED0TargetLevel * LED0_POSITION_SCALE;
+  uint32_t msSinceStart = millis() - pwmLED0FadeStartMs;
+  bool fadeFinished = (msSinceStart >= pwmLED0FadeDurationMs);
+  if (fadeFinished) {
+    setPwmLED0Position(targetPosition);
     return;
   }
-  uint32_t stepsDue = msSinceLastStep / pwmLED0FadeStepMs;
-  uint32_t msAccountedFor = stepsDue * pwmLED0FadeStepMs;
-  pwmLED0LastStepMs = pwmLED0LastStepMs + msAccountedFor;
-  int16_t levelDifference = pwmLED0TargetLevel - pwmLED0Level;
-  int16_t stepsRemaining = abs(levelDifference);
-  if (stepsDue > (uint32_t)stepsRemaining) {
-    stepsDue = stepsRemaining;
+  int64_t fadeDistance = targetPosition - pwmLED0FadeStartPosition; // negative while fading down
+  int64_t distanceTimesElapsed = fadeDistance * (int64_t)msSinceStart;
+  int64_t distanceTravelled = distanceTimesElapsed / (int64_t)pwmLED0FadeDurationMs;
+  int32_t position = pwmLED0FadeStartPosition + (int32_t)distanceTravelled;
+  setPwmLED0Position(position);
+}
+
+// Starts a fade preview of the fade time setting (see FadePreviewPhase): LED0 fades off when it
+// is on or fading on, else in to its on level, holds, then fades back. It runs in every light
+// mode, as it always ends where it began. A preview started while one runs keeps the first
+// one's return level, so a run of new fade times still ends where LED0 was.
+void startFadePreview() {
+  int16_t returnLevel = led0SettledLevel();
+  bool led0OnOrFadingOn = (returnLevel > 0);
+  int16_t oppositeLevel = settings.led0OnLevel;
+  if (led0OnOrFadingOn) {
+    oppositeLevel = 0;
   }
-  int16_t stepsToApply = (int16_t)stepsDue;
-  bool fadingUp = (pwmLED0TargetLevel > pwmLED0Level);
-  int16_t nextLevel = 0;
-  if (fadingUp) {
-    nextLevel = pwmLED0Level + stepsToApply;
-  } else {
-    nextLevel = pwmLED0Level - stepsToApply;
+  fadePreviewReturnLevel = returnLevel;
+  fadePreviewPhase = FADE_PREVIEW_OUT;
+  beginPwmLED0Fade(oppositeLevel);
+  logMessage("fade preview: LED0 fading to %d, then back to %d", oppositeLevel, returnLevel);
+}
+
+// Moves a fade preview on once each part ends: the fade out into the hold, the hold into the
+// fade back, the fade back into no preview; called from the superloop after updatePwmLED0Fade().
+void updateFadePreview() {
+  bool fadeFinished = !pwmLED0FadeRunning();
+  switch (fadePreviewPhase) {
+    case FADE_PREVIEW_OUT:
+      if (fadeFinished) {
+        fadePreviewPhase = FADE_PREVIEW_HOLD;
+        fadePreviewHoldStartMs = millis();
+      }
+      break;
+    case FADE_PREVIEW_HOLD: {
+      uint32_t msHeld = millis() - fadePreviewHoldStartMs;
+      bool holdFinished = (msHeld >= FADE_PREVIEW_HOLD_MS);
+      if (holdFinished) {
+        fadePreviewPhase = FADE_PREVIEW_BACK;
+        beginPwmLED0Fade(fadePreviewReturnLevel);
+      }
+      break;
+    }
+    case FADE_PREVIEW_BACK:
+      if (fadeFinished) {
+        fadePreviewPhase = FADE_PREVIEW_IDLE;
+        logMessage("fade preview: LED0 back at %d", pwmLED0Level);
+      }
+      break;
+    default:
+      break;
   }
-  setPwmLED0(nextLevel);
 }
 
 // Switches LED1 on (true) or off (false) at once.
@@ -737,11 +920,12 @@ void setLED1(bool turnOn) {
   led1On = turnOn;
 }
 
-// Returns true while an LED is on or on its way on: LED0 while its fade target is above 0,
-// LED1 while it is switched on.
+// Returns true while an LED is on or on its way on: LED0 while its fade target is above 0 (the
+// level a fade preview returns to while one runs), LED1 while it is switched on.
 bool ledIsOnOrFadingOn(uint8_t led) {
   if (led == LED0) {
-    bool led0OnOrFadingOn = (pwmLED0TargetLevel > 0);
+    int16_t settledLevel = led0SettledLevel();
+    bool led0OnOrFadingOn = (settledLevel > 0);
     return led0OnOrFadingOn;
   }
   return led1On;
@@ -758,20 +942,20 @@ int16_t ledOnState(uint8_t led) {
   return onState;
 }
 
-// Turns an LED on: LED0 fades in to pwmLevel at fadeStepMs per level, LED1 switches on at once
-// and ignores both values. turnLedOn(LED0, settings.led0OnLevel, PWM_LED0_MOTION_FADE_STEP_MS)
-void turnLedOn(uint8_t led, int16_t pwmLevel, uint8_t fadeStepMs) {
+// Turns an LED on: LED0 fades in to pwmLevel at its fade time, LED1 switches on at once and
+// ignores the level. turnLedOn(LED0, settings.led0OnLevel)
+void turnLedOn(uint8_t led, int16_t pwmLevel) {
   if (led == LED0) {
-    startFadePwmLED0(pwmLevel, fadeStepMs);
+    startFadePwmLED0(pwmLevel);
   } else {
     setLED1(true);
   }
 }
 
-// Turns an LED off: LED0 fades off at fadeStepMs per level, LED1 switches off at once.
-void turnLedOff(uint8_t led, uint8_t fadeStepMs) {
+// Turns an LED off: LED0 fades off at its fade time, LED1 switches off at once.
+void turnLedOff(uint8_t led) {
   if (led == LED0) {
-    startFadePwmLED0(0, fadeStepMs);
+    startFadePwmLED0(0);
   } else {
     setLED1(false);
   }
@@ -853,10 +1037,10 @@ void applyLightMode(uint8_t led) {
   bool needsTurningOff = !wantsLedOn && ledOnOrFadingOn;
   const char *modeName = lightModeName(settings.lightMode[led]);
   if (needsTurningOn) {
-    turnLedOn(led, settings.led0OnLevel, PWM_LED0_FADE_STEP_MS);
+    turnLedOn(led, settings.led0OnLevel);
     logLedTurningOn(led, modeName);
   } else if (needsTurningOff) {
-    turnLedOff(led, PWM_LED0_FADE_STEP_MS);
+    turnLedOff(led);
     logLedTurningOff(led, modeName);
   }
 }
@@ -1190,7 +1374,7 @@ void handleZoneDetection(uint8_t led, const RadarTarget &motion, const RadarTarg
     logMessage("motion at %ucm: %s already on", arrivalDistanceCm, ledName);
     return;
   }
-  turnLedOn(led, settings.led0OnLevel, PWM_LED0_MOTION_FADE_STEP_MS);
+  turnLedOn(led, settings.led0OnLevel);
   char reason[LOG_TEXT_LENGTH];
   snprintf(reason, sizeof(reason), "motion at %ucm", arrivalDistanceCm);
   logLedTurningOn(led, reason);
@@ -1349,7 +1533,7 @@ void updateZoneOccupancy(uint8_t led) {
   snprintf(reason, sizeof(reason), "nothing within %ucm for %us",
            holdRangeCm, settings.offDelaySeconds[led]);
   if (turnOff) {
-    turnLedOff(led, PWM_LED0_FADE_STEP_MS);
+    turnLedOff(led);
     logLedTurningOff(led, reason);
   } else {
     const char *ledName = LED_NAMES[led];
@@ -1459,11 +1643,17 @@ void appendZoneStatus(uint32_t nowMs, uint8_t led) {
                   holdRangeCm, (unsigned long)secondsSinceDetection, (unsigned long)secondsUntilVacant);
 }
 
-// Appends each LED's zone and output: LED0's levels, LED1's on or off.
+// Appends each LED's zone and output: LED0's levels (and a fade preview while one runs), LED1's
+// on or off.
 void appendOccupancyStatus(uint32_t nowMs) {
   appendZoneStatus(nowMs, LED0);
-  appendBodyField("LED0:", "level %d, target %d, on level %d\n",
-                  pwmLED0Level, pwmLED0TargetLevel, settings.led0OnLevel);
+  const char *previewNote = "";
+  bool previewRunning = (fadePreviewPhase != FADE_PREVIEW_IDLE);
+  if (previewRunning) {
+    previewNote = ", fade preview";
+  }
+  appendBodyField("LED0:", "level %d, target %d, on level %d%s\n",
+                  pwmLED0Level, pwmLED0TargetLevel, settings.led0OnLevel, previewNote);
   appendZoneStatus(nowMs, LED1);
   const char *led1StateName = "off";
   if (led1On) {
@@ -1486,6 +1676,11 @@ void appendLedSettingsStatus(uint8_t led) {
 void appendSettingsStatus(uint32_t nowMs) {
   appendBody("settings:\n");
   appendLedSettingsStatus(LED0);
+  uint32_t fullFadeTenths = led0FullFadeTenths(settings.led0FadeTime);
+  uint32_t fullFadeWholeSeconds = fullFadeTenths / TENTHS_PER_SECOND;
+  uint32_t fullFadeRemainderTenths = fullFadeTenths % TENTHS_PER_SECOND;
+  appendBodyField("  LED0 fade:", "time %u, %lu.%lu s from off to full\n", settings.led0FadeTime,
+                  (unsigned long)fullFadeWholeSeconds, (unsigned long)fullFadeRemainderTenths);
   appendLedSettingsStatus(LED1);
   uint16_t sensorRangeCm = calculateSensorRangeCm();
   appendBodyField("  detect range:", "%u-%u cm (sent to the sensor)\n", RADAR_RANGE_CLOSEST_CM, sensorRangeCm);
@@ -1664,7 +1859,7 @@ void turnLedOffByCommand(uint8_t led) {
     changeLedLightMode(led, LIGHT_MODE_ALWAYS_OFF);
     return;
   }
-  turnLedOff(led, PWM_LED0_FADE_STEP_MS);
+  turnLedOff(led);
   logLedTurningOff(led, "http");
   clearZoneByCommand(led);
 }
@@ -1674,7 +1869,7 @@ void turnLedOffByCommand(uint8_t led) {
 void turnLedOnByCommand(uint8_t led) {
   bool mayTurnOn = commandMayTurnLedOn(led);
   if (mayTurnOn) {
-    turnLedOn(led, PWM_MAX_LEVEL, PWM_LED0_FADE_STEP_MS);
+    turnLedOn(led, PWM_MAX_LEVEL);
     logLedTurningOn(led, "http");
   } else {
     const char *ledName = LED_NAMES[led];
@@ -1684,12 +1879,13 @@ void turnLedOnByCommand(uint8_t led) {
 }
 
 // Replies with LED0's brightness (command 2, action 2): the level it is on at or fading to
-// while it is on, and the on level it will come on at next while it is off.
+// while it is on, and the on level it will come on at next while it is off. A fade preview
+// leaves it out (led0SettledLevel).
 void replyWithBrightness() {
   bool led0OnOrFadingOn = ledIsOnOrFadingOn(LED0);
   int16_t brightness = settings.led0OnLevel;
   if (led0OnOrFadingOn) {
-    brightness = pwmLED0TargetLevel;
+    brightness = led0SettledLevel();
   }
   replyWithNumber(brightness);
 }
@@ -1698,14 +1894,18 @@ void replyWithBrightness() {
 // state, read whether LED0 is on. The fades reply with the level LED0 ends at.
 void runLightCommand(uint16_t action) {
   switch (action) {
-    case LIGHT_ACTION_FADE_OFF:
+    case LIGHT_ACTION_FADE_OFF: {
       turnLedOffByCommand(LED0);
-      replyWithNumber(pwmLED0TargetLevel);
+      int16_t endLevel = led0SettledLevel();
+      replyWithNumber(endLevel);
       break;
-    case LIGHT_ACTION_FADE_ON:
+    }
+    case LIGHT_ACTION_FADE_ON: {
       turnLedOnByCommand(LED0);
-      replyWithNumber(pwmLED0TargetLevel);
+      int16_t endLevel = led0SettledLevel();
+      replyWithNumber(endLevel);
       break;
+    }
     case LIGHT_ACTION_READ_LEVEL:
       replyWithBrightness();
       break;
@@ -1767,8 +1967,8 @@ void runAllLedsCommand(uint16_t action) {
 
 // Direct level control of LED0 (command 3). A non-zero level becomes the on level, the level
 // motion and always on fade in to, saved with the settings (at most every 7 minutes, see
-// saveSettingsWhenDue). LED0 jumps to the level (cancelling any fade) when its light
-// mode allows it; otherwise it is left as it is:
+// saveSettingsWhenDue). LED0 jumps to the level (cancelling any fade, a fade preview too)
+// when its light mode allows it; otherwise it is left as it is:
 //   - always off mode, or motion activated with its zone empty and LED0 off: the level is only
 //     kept for the next time LED0 comes on, and the reply is that kept level
 //   - always on mode: a level of 0 is ignored, and the reply is the level LED0 stays at
@@ -1793,9 +1993,11 @@ void setPwmLED0Directly(uint16_t requestedLevel) {
   }
   if (keptOn) {
     logMessage("http: LED0 stays on (always on mode)");
-    replyWithNumber(pwmLED0TargetLevel);
+    int16_t keptLevel = led0SettledLevel();
+    replyWithNumber(keptLevel);
     return;
   }
+  endFadePreview();
   setPwmLED0(level);
   pwmLED0TargetLevel = pwmLED0Level;
   logMessage("http: LED0 set to %d", pwmLED0Level);
@@ -1847,6 +2049,21 @@ void setLedOffDelay(uint8_t led, uint16_t requestedSeconds) {
   completeLedSettingChange(led, "offDelay", settings.offDelaySeconds[led], "s");
 }
 
+// Sets LED0's fade time (command 19): 1 (about 1 s from off to full) to 5 (about 15 s), used by
+// every LED0 fade from then on, then shows it with a fade preview (startFadePreview). The fade
+// time already set is taken again, so it previews again. Other values are rejected (400 ERR).
+void setLed0FadeTime(uint16_t requestedTime) {
+  bool atLeastMinimum = (requestedTime >= LED0_FADE_TIME_MIN);
+  bool withinLimit = (requestedTime <= LED0_FADE_TIME_MAX);
+  bool valid = atLeastMinimum && withinLimit;
+  if (!valid) {
+    return;
+  }
+  settings.led0FadeTime = (uint8_t)requestedTime;
+  completeLedSettingChange(LED0, "fadeTime", settings.led0FadeTime, "");
+  startFadePreview();
+}
+
 // Sets an LED's light mode (command 13 for LED0, 17 for LED1): 0 = always off, 1 = motion
 // activated, 2 = always on, through changeLedLightMode (a new mode empties the LED's zone and
 // takes the LED straight to what the mode calls for); other values are rejected (400 ERR).
@@ -1860,15 +2077,16 @@ void setLedLightMode(uint8_t led, uint16_t requestedMode) {
 }
 
 // Reads settings (command 8): 0 replies
-// "LED0 range~LED0 delay~LED0 mode~LED1 range~LED1 delay~LED1 mode" ("150~30~1~30~15~1"),
-// a setting's command number (5, 7, 13, 15, 16 or 17) replies with that setting. Unknown
-// selectors leave the reply empty (400 ERR).
+// "LED0 range~LED0 delay~LED0 mode~LED1 range~LED1 delay~LED1 mode~LED0 fade time"
+// ("150~30~1~30~15~1~3"), a setting's command number (5, 7, 13, 15, 16, 17 or 19) replies with
+// that setting. Unknown selectors leave the reply empty (400 ERR).
 void replyWithSettings(uint16_t selector) {
   switch (selector) {
     case READ_ALL_SETTINGS:
-      snprintf(commandReplyOut, sizeof(commandReplyOut), "%d~%d~%d~%d~%d~%d",
+      snprintf(commandReplyOut, sizeof(commandReplyOut), "%d~%d~%d~%d~%d~%d~%d",
                settings.triggerRangeCm[LED0], settings.offDelaySeconds[LED0], settings.lightMode[LED0],
-               settings.triggerRangeCm[LED1], settings.offDelaySeconds[LED1], settings.lightMode[LED1]);
+               settings.triggerRangeCm[LED1], settings.offDelaySeconds[LED1], settings.lightMode[LED1],
+               settings.led0FadeTime);
       break;
     case COMMAND_SET_LED0_RANGE:
       replyWithNumber(settings.triggerRangeCm[LED0]);
@@ -1887,6 +2105,9 @@ void replyWithSettings(uint16_t selector) {
       break;
     case COMMAND_SET_LED1_MODE:
       replyWithNumber(settings.lightMode[LED1]);
+      break;
+    case COMMAND_SET_LED0_FADE_TIME:
+      replyWithNumber(settings.led0FadeTime);
       break;
     default:
       break;
@@ -1975,6 +2196,9 @@ void runCommand(uint16_t command, uint16_t value) {
       break;
     case COMMAND_ALL_LEDS:
       runAllLedsCommand(value);
+      break;
+    case COMMAND_SET_LED0_FADE_TIME:
+      setLed0FadeTime(value);
       break;
     default:
       replyWithNumber(0);
@@ -2174,7 +2398,7 @@ void serviceHttpClient() {
 // sensor and starts networking.
 void setup() {
   forceRegulatorPwmMode();
-  // initialise 12-bit PWM
+  // initialise 13-bit PWM
   pinMode(PWM_LED0_POWER_PIN, OUTPUT);
   analogWriteFreq(PWM_FREQUENCY_HZ);
   analogWriteRange(PWM_DUTY_MAX);
@@ -2203,6 +2427,7 @@ void loop() {
   readRadar();
   updateOccupancy();
   updatePwmLED0Fade();
+  updateFadePreview();
   updateActivityLed();
   serviceHttpClient();
   saveSettingsWhenDue();

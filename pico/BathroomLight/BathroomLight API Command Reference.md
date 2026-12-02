@@ -53,9 +53,9 @@ Each LED has its own mode, saved to EEPROM, so each comes back in the same mode 
 
 | Mode | LED0 / LED1 set with | What the LED does | Its zone | Commands that can't override it |
 | --- | --- | --- | --- | --- |
-| 0 · always off | `?13,0,0~` / `?17,0,0~` | Turns off (LED0 fades, about 2 s) and stays off | Still tracked; never switches the LED | On commands and set level never turn it on; a new LED0 level is kept for later |
+| 0 · always off | `?13,0,0~` / `?17,0,0~` | Turns off (LED0 fades at its fade time) and stays off | Still tracked; never switches the LED | On commands and set level never turn it on; a new LED0 level is kept for later |
 | 1 · motion activated | `?13,0,1~` / `?17,0,1~` | Turns on when someone arrives in its zone, off after its off delay | Switches the LED | While its zone is empty and the LED is off, on commands are ignored and set level only keeps the level |
-| 2 · always on | `?13,0,2~` / `?17,0,2~` | Turns on (LED0 fades in to its on level, about 2 s) and stays on | Still tracked; never switches the LED | `?3,0,0~` is ignored; set level still changes LED0's brightness. An off command switches the LED to always off (see *On and off commands by mode*) |
+| 2 · always on | `?13,0,2~` / `?17,0,2~` | Turns on (LED0 fades in to its on level at its fade time) and stays on | Still tracked; never switches the LED | `?3,0,0~` is ignored; set level still changes LED0's brightness. An off command switches the LED to always off (see *On and off commands by mode*) |
 
 - On switching, the LED's zone is emptied, ending its off delay countdown, and the LED goes straight to what the new mode calls for. So switching to motion activated turns it off, and the next motion within its trigger distance turns it on again (within about 0.1 s for someone already moving there; someone standing still stays in the dark until they move).
 - Sending the mode that is already active changes nothing.
@@ -67,19 +67,19 @@ Every command, in short form; anything not listed replies 0. The on and off comm
 
 | Request | Value range | What it does | Reply |
 | --- | --- | --- | --- |
-| `?2,0,0~` | — | Fades LED0 off (about 2 s from full); in always on mode it switches LED0 to always off first | the level LED0 ends at |
-| `?2,0,1~` | — | Fades LED0 on to 255 (about 2 s) when its mode allows | the level LED0 ends at (0 when it stays off) |
+| `?2,0,0~` | — | Fades LED0 off (at its fade time); in always on mode it switches LED0 to always off first | the level LED0 ends at |
+| `?2,0,1~` | — | Fades LED0 on to 255 (at its fade time) when its mode allows | the level LED0 ends at (0 when it stays off) |
 | `?2,0,2~` | — | Reads LED0's brightness: the level it is on at (or fading to), and while it is off the on level it will come on at | 1–255, never 0 |
 | `?2,0,3~` | — | Reads what the sensor last reported | 0 none, 1 static presence, 2 motion |
 | `?2,0,4~` | — | Reads whether LED0 is on (on or fading on) or off (off or fading off) | 1 on, 0 off |
 | `?3,0,N~` | 0–255 (higher = 255) | Sets LED0's brightness; a non-zero N becomes the on level | the level set, or the kept on level when LED0 stays off |
 | `?5,0,N~` | 1–490 cm | Sets LED0's trigger distance | the new value |
 | `?7,0,N~` | 1–9999 s | Sets LED0's off delay | the new value |
-| `?8,0,0~` | — | Reads all settings | `LED0 distance~LED0 delay~LED0 mode~LED1 distance~LED1 delay~LED1 mode`, e.g. `150~30~1~30~15~1` |
-| `?8,0,N~` | 5, 7, 13, 15, 16 or 17 | Reads the setting that command N sets | the value |
+| `?8,0,0~` | — | Reads all settings | `LED0 distance~LED0 delay~LED0 mode~LED1 distance~LED1 delay~LED1 mode~LED0 fade time`, e.g. `150~30~1~30~15~1~3` |
+| `?8,0,N~` | 5, 7, 13, 15, 16, 17 or 19 | Reads the setting that command N sets | the value |
 | `?9,0,N~` | 0 = all, 1–60 = newest N | Reads the rolling log | log lines |
 | `?10,0,N~` | 0 or 1 | Shows sensor, zone and LED status; 1 also reads the sensor's configuration back | status text |
-| `?12,0,1~` | 1 only | Resets all settings, both modes included, to the defaults | `150~30~1~30~15~1` |
+| `?12,0,1~` | 1 only | Resets all settings, both modes included, to the defaults | `150~30~1~30~15~1~3` |
 | `?13,0,N~` | 0, 1 or 2 | Sets LED0's light mode: 0 always off, 1 motion activated, 2 always on | the new mode |
 | `?14,0,0~` | — | **New.** Turns LED1 off; in always on mode it switches LED1 to always off first | LED1's state: 1 on, 0 off |
 | `?14,0,1~` | — | **New.** Turns LED1 on when its mode allows | LED1's state |
@@ -90,13 +90,15 @@ Every command, in short form; anything not listed replies 0. The on and off comm
 | `?18,0,0~` | — | **New.** All off: sends each LED its own off command | `LED0~LED1` states, e.g. `0~0` |
 | `?18,0,1~` | — | **New.** All on: sends each LED its own on command (LED0 to 255) | `LED0~LED1` states |
 | `?18,0,2~` | — | **New.** Reads both LEDs' states | `LED0~LED1`, e.g. `1~0`: LED0 on, LED1 off |
+| `?19,0,N~` | 1–5 | **New.** Sets LED0's fade time, then shows it with a fade preview (see *Fade time*) | the new value |
 
 Changed from the single-LED firmware, for clients to update:
 
 - **Commands 4 and 6 are gone** (each replies 0 and changes nothing), and `?8,0,4~` and `?8,0,6~` reply 400 ERR. Command 6 was presenceHoldsLight, now always on (see *Zones*).
 - **Command 5** was the farthest detection distance; it is now LED0's trigger distance, 1–490 cm.
 - **Command 7** was motionTimeout, 6–9999 s including the sensor's 5 s hold; it is now LED0's off delay, 1–9999 s, counted from the last detection inside LED0's zone.
-- **`?8,0,0~` and `?12,0,1~`** reply with six fields (above) instead of `min~max~presence~timeout~mode`; presenceHoldsLight is no longer among them.
+- **`?8,0,0~` and `?12,0,1~`** reply with seven fields (above) instead of `min~max~presence~timeout~mode`; presenceHoldsLight is no longer among them, and LED0's fade time is the last.
+- **LED0's fades** all run at its fade time (command 19). Motion fades in no longer take a slower 5 s of their own and commands no longer a fixed 2 s; the default, 3, takes about 3 s from off to full for both.
 
 ## On and off commands by mode
 
@@ -112,7 +114,7 @@ The mode decides whether a command may turn an LED on or off; a brightness sent 
 | `?14,0,0~` | LED1 off; replies 0 | LED1 off; replies 0 | LED1 off and empties LED1's zone; replies 0 (see below) | Switches LED1 to always off (saved), which empties its zone and switches it off; replies 0 |
 
 - **All on and all off** (`?18,0,1~`, `?18,0,0~`) apply these rules to each LED on its own: with both in motion activated mode and someone standing 4 ft away, all on lights LED0 but leaves LED1 off, since nobody is in LED1's zone. Put LED1 in always on mode to keep it lit.
-- **Command 3 jumps, command 2 fades.** `?3,0,N~` sets LED0's level at once and cancels any fade; `?2,0,0~` and `?2,0,1~` fade at 8 ms per level. LED1 always switches at once.
+- **Command 3 jumps, command 2 fades.** `?3,0,N~` sets LED0's level at once and cancels any fade, a fade preview too; `?2,0,0~` and `?2,0,1~` fade at LED0's fade time. LED1 always switches at once.
 - **Off in always on mode** (`?2,0,0~`, `?14,0,0~`, `?18,0,0~`): the LED's mode becomes always off and is saved to EEPROM, as `?13,0,0~` / `?17,0,0~` would, so it stays off, through motion and a power cut, until its mode is set again. `?3,0,0~` still leaves an always on LED0 as it is. Off in motion activated mode keeps the mode (below).
 - **Turned off while someone is in the zone** (motion activated): an off command (`?2,0,0~`, `?14,0,0~`, or `?18,0,0~` for both) turns the LED off (LED0 fades, LED1 switches) and empties its zone at once, ending its off delay countdown, so the next motion within its trigger distance turns it on again; someone still moving there brings it straight back on. `?3,0,0~` turns LED0 off but leaves its zone as it is, so LED0 stays off while the zone is occupied, because motion only turns it on when someone arrives in an empty zone; after the zone has been empty for the off delay, the next arrival turns it on again.
 - **Zone empty, LED0 on** in motion activated mode only happens briefly, while LED0 fades off after its off delay; a level sent then is kept for next time and the fade carries on.
@@ -120,9 +122,29 @@ The mode decides whether a command may turn an LED on or off; a brightness sent 
 - **Reading the LEDs:** `?2,0,2~` always returns LED0's brightness, never 0. `?2,0,4~`, `?14,0,2~` and `?18,0,2~` return 1 or 0 for on or off; LED0 counts as on from the moment a fade on starts and as off from the moment a fade off starts. The live level during a fade is on the status page (`?10,0,0~`).
 - Every change and every ignored request is logged, for example `http: LED0 on level set to 100, stays off (motion activated, zone empty)` or `http: LED1 off, lightMode set to 0 (always off)`.
 
+## Fade time
+
+Every LED0 fade, on or off, by motion, a command or a mode change, runs at LED0's fade time, set with `?19,0,N~` and saved with the other settings. The time is per level, so a fade between two other levels takes its share: from 128 to off takes about half as long as from full.
+
+Fades are smooth at every fade time. A fade follows the clock in a straight line through the levels, which the brightness curve turns into an even change in how bright LED0 looks, and passes through the positions between whole levels too (256 to a level), so the output moves one PWM duty count at a time, updated on every pass of the firmware's loop, rather than a whole level at a time. Even at fade time 5 no change is bigger than 2.5% of the light (about 0.1 on the 0–100 lightness scale, well under what the eye can tell apart) or held longer than 30 ms. The one step that remains is the first light out of off: the shortest pulse the driver can end (320 ns) is about 0.5% of full, so a fade starts there. A fade that is replaced part way, by another command or motion, carries on from wherever it had got to.
+
+| Fade time | Per level | Off to full | Automate's name |
+| --- | --- | --- | --- |
+| 1 | 4 ms | about 1 s | Short |
+| 2 | 8 ms | about 2 s | Medium |
+| 3 (default) | 12 ms | about 3 s | Long |
+| 4 | 20 ms | about 5 s | Very Long |
+| 5 | 59 ms | about 15 s | Extra Long |
+
+Setting the fade time, even to the one already set, runs a **fade preview** so you can see it: from where LED0 is (or is heading), it fades off when it is on, or in to its on level when it is off, holds there for 0.6 s, then fades back. It runs in every light mode, as it always ends where it began.
+
+- While the preview runs, LED0 reads as it was before it: `?2,0,2~`, `?2,0,4~` and `?18,0,2~` answer the level and state it returns to, so a room status never shows it turning on or off.
+- Any other change to LED0 ends the preview at once and takes over from wherever it had got to: motion turning LED0 on, its off delay running out, an on or off command, a mode that changes it, or `?3,0,N~`. A new fade time sent during a preview starts a new one that still returns to where LED0 was before the first.
+- The status page adds `fade preview` to the LED0 line while one runs, and the log shows its start and end.
+
 ## Settings
 
-Seven settings are stored in EEPROM and survive a reboot; each takes effect as soon as it is set.
+Eight settings are stored in EEPROM and survive a reboot; each takes effect as soon as it is set.
 
 | Setting | Set | Read | Range | Default | Effect |
 | --- | --- | --- | --- | --- | --- |
@@ -130,6 +152,7 @@ Seven settings are stored in EEPROM and survive a reboot; each takes effect as s
 | LED0 off delay (s) | `?7,0,N~` | `?8,0,7~` | 1–9999 | 30 | Time from the last detection inside LED0's zone to LED0 turning off |
 | LED0 light mode | `?13,0,N~` | `?8,0,13~` | 0, 1 or 2 | 1 | 0 always off, 1 motion activated, 2 always on |
 | LED0 on level | `?3,0,N~` (N > 0) | `?2,0,2~` while LED0 is off | 1–255 | 255 | The level motion and always on mode fade LED0 in to (see *Light modes*) |
+| LED0 fade time | `?19,0,N~` | `?8,0,19~` | 1–5 | 3 (about 3 s) | How long LED0's fades take (see *Fade time*) |
 | LED1 trigger distance (cm) | `?15,0,N~` | `?8,0,15~` | 1–490 | 30 (about 12 in) | Motion up to this distance turns LED1 on |
 | LED1 off delay (s) | `?16,0,N~` | `?8,0,16~` | 1–9999 | 15 | Time from the last detection inside LED1's zone to LED1 turning off |
 | LED1 light mode | `?17,0,N~` | `?8,0,17~` | 0, 1 or 2 | 1 | 0 always off, 1 motion activated, 2 always on |
@@ -137,7 +160,7 @@ Seven settings are stored in EEPROM and survive a reboot; each takes effect as s
 - A set replies with the new value; an out-of-range value replies 400 ERR and changes nothing.
 - The two trigger distances are independent: either may be the larger. The sensor detects out to the larger one.
 - The sensor places targets in 20 cm gates (`resolution` on `?10,0,1~` shows what it holds), so a trigger distance is only as fine as that.
-- `?12,0,1~` resets all seven to the defaults (the on level to 255, without changing a lit LED0's level), sends the default range (0–150 cm) to the sensor, switches both LEDs to motion activated and replies `150~30~1~30~15~1`. Any other value replies 400 ERR, so a mistyped request can't wipe the settings.
+- `?12,0,1~` resets all eight to the defaults (the on level to 255, without changing a lit LED0's level), sends the default range (0–150 cm) to the sensor, switches both LEDs to motion activated and replies `150~30~1~30~15~1~3`. Any other value replies 400 ERR, so a mistyped request can't wipe the settings.
 - **Saving:** changes, the on level included, are written at most once every 7 minutes, to limit flash wear: dragging the accent slider sets the on level many times but costs one write. Boot counts as a write, so the first save is at least 7 minutes after power-up. Several changes in one window cost one write, and nothing is written if a setting was changed back. A reboot before the write loses the pending change; the status page shows `EEPROM: pending, writes in Ns` meanwhile.
 - **Upgrading:** settings are never carried over to new firmware. Each build stamps its settings with an ID from its compile date and time, so on the first boot after an upload the EEPROM is wiped and the defaults above are stored; the log shows `no settings from this firmware: EEPROM wiped, using defaults`. Missing or damaged settings are wiped the same way. Re-uploading a sketch the IDE didn't recompile keeps the old stamp, and so keeps the settings.
 
@@ -157,6 +180,7 @@ LED1 zone:           occupied (held within 150 cm), last detection 0s ago, vacan
 LED1:                on
 settings:
   LED0:              mode 1 (motion activated), within 150 cm, off delay 30 s
+  LED0 fade:         time 3, 3.1 s from off to full
   LED1:              mode 1 (motion activated), within 30 cm, off delay 15 s
   detect range:      0-150 cm (sent to the sensor)
   EEPROM:            saved
@@ -175,9 +199,9 @@ fixed configuration:
 | target | The sensor's last state: none (0), static presence (1) or motion (2) |
 | presence / motion target | Each target the zones are checked against: its distance, its energy (0 = none), and the motion target's speed |
 | LED0 zone · LED1 zone | `vacant` with the LED's trigger distance, or `occupied` with its hold distance, the time since the last detection within it and the countdown to vacant; tracked in every mode |
-| LED0 | Current level, the level a fade is heading to, and the on level |
+| LED0 | Current level, the level a fade is heading to, and the on level; `fade preview` while one runs |
 | LED1 | `on` or `off` |
-| settings | The stored settings, each LED's on one line, the range sent to the sensor, and `EEPROM: saved` or `pending, writes in Ns` |
+| settings | The stored settings, each LED's on one line and LED0's fade time with how long a fade from off to full takes, the range sent to the sensor, and `EEPROM: saved` or `pending, writes in Ns` |
 
 `?9,0,0~` returns the rolling log (newest 60 entries, oldest first; `?9,0,N~` for the newest N), stamped with uptime. Walking up to the sink and back out looks like this:
 
@@ -188,6 +212,9 @@ fixed configuration:
 +0d 00:11:20  nothing within 150cm for 30s: LED0 fading off
 +0d 00:11:35  always on: LED1 on
 +0d 00:11:35  http: LED1 lightMode set to 2
++0d 00:12:10  http: LED0 fadeTime set to 4
++0d 00:12:10  fade preview: LED0 fading to 0, then back to 255
++0d 00:12:21  fade preview: LED0 back at 255
 ```
 
 ## Examples
@@ -218,9 +245,10 @@ curl "http://BathroomLight.home:4000/?17,0,2~"   # LED1 always on
 # LED0 brightness: in motion mode with nobody in its zone this only sets the next on level
 curl "http://BathroomLight.home:4000/?3,0,80~"
 curl "http://BathroomLight.home:4000/?2,0,2~"    # brightness, also while off
+curl "http://BathroomLight.home:4000/?19,0,4~"   # fade time 4 (about 5 s), shown with a preview
 
 # settings and diagnostics
-curl "http://BathroomLight.home:4000/?8,0,0~"    # LED0 distance~delay~mode~LED1 distance~delay~mode
+curl "http://BathroomLight.home:4000/?8,0,0~"    # LED0 distance~delay~mode~LED1 distance~delay~mode~LED0 fade time
 curl "http://BathroomLight.home:4000/?10,0,0~"   # status
 curl "http://BathroomLight.home:4000/?9,0,20~"   # newest 20 log lines
 ```
@@ -231,15 +259,14 @@ From the node API: `callPico('BathroomLight', 18, 2)` returns `1~0`; `callPico('
 
 | Item | Value |
 | --- | --- |
-| LED0 motion fade-in | 20 ms per level, about 5 s from off to full |
-| LED0 command fades, mode-change fades, off-delay fade-off | 8 ms per level, about 2 s full range |
+| LED0 fades (motion, commands, mode changes, off delay) | The fade time: 4–59 ms per level, about 1–15 s from off to full; 12 ms (about 3 s) by default. Each fade moves in 1/256 levels, a duty count at a time (see *Fade time*) |
 | LED1 | Switches at once in every case |
 | Sensor report period | 100 ms; an LED reacts within about 0.1 s of motion in its zone |
 | Sensor resolution | 20 cm gates, out to 4.9 m |
 | Off delays | Counted from the last detection inside the LED's zone; plus the sensor's 5 s hold when you leave its view altogether |
-| LED0 PWM | 12-bit (0–4095) at 15 262 Hz on GP19 (physical pin 25), driving a TC4420 and MOSFET |
+| LED0 PWM | 13-bit (0–8191) at 15 260 Hz (8 ns counts, clock divider 1) on GP19 (physical pin 25), driving a TC4420 and MOSFET; no pulse is shorter than 320 ns, which the driver cannot end (shorter ones left the LEDs fully on) |
 | LED1 output | On/off on GP18 (physical pin 24); GP18 shares GP19's PWM slice but stays a plain GPIO |
-| Brightness curve | CIE 1931 lightness: level 128 looks about half as bright; level 1 is just visible |
+| Brightness curve | CIE 1931 lightness: level 128 looks about half as bright; level 1 is a 352 ns pulse, just above the 320 ns minimum |
 | On-board LED | Lit during start-up, then a 100 ms blink for every command |
 | EEPROM writes | At most one every 7 minutes |
 

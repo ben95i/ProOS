@@ -108,6 +108,29 @@
   height: 44px;
 }
 
+/* The fade time's five dots, the colour prompt's swatches (.color-swatch, colorprompt.css)
+   spread over the box: grey, the one set larger in the sliders' fill colour. */
+.bthr__dots {
+  --bthr-dot-size: 36px;
+  /* 36px to 44px, so the dot set grows a whole 4px on each side */
+  --bthr-dot-lift: calc(44 / 36);
+  display: grid;
+  grid-template-columns: repeat(5, var(--bthr-dot-size));
+  justify-content: space-between;
+  align-items: center;
+  /* room for the dot set's 4px growth, so the row stands as tall as a slider (44px) */
+  padding: 4px;
+}
+
+.bthr__dots .color-swatch {
+  background-color: var(--border-color);
+}
+
+.bthr__dots .color-swatch.active-swatch {
+  transform: scale(var(--bthr-dot-lift));
+  background-color: var(--main-75-white);
+}
+
 /* centred under the boxes */
 /* 18px above the buttons, as below them: a button's 8px margin plus the window's
    10px padding */

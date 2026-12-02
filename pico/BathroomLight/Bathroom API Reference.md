@@ -96,15 +96,17 @@ So in Automatic, `bthr-light1on` from across the room lights the accent (5 ft re
 | --- | --- | --- | --- | --- | --- |
 | Accent trigger distance (cm) | `bthr-light1_accent_range` | `bthr-light1_accent_range_set_<N>` | 1–490 | 150 | Motion this close turns the accent on |
 | Accent off delay (s) | `bthr-light1_accent_delay` | `bthr-light1_accent_delay_set_<N>` | 1–9999 | 30 | Time with nobody within the accent's distance before it turns off |
+| Accent fade time | `bthr-light1_accent_fade` | `bthr-light1_accent_fade_set_<N>` | 1–5 | 3 | How long every accent fade takes: about 1, 2, 3, 5 or 15 s from off to full (Short, Medium, Long, Very Long and Extra Long in the Settings window). Setting it (even to the time already set) shows the fade: the accent fades off if on, or in to its on level if off, holds 0.6 s, then fades back |
 | Main trigger distance (cm) | `bthr-light1_main_range` | `bthr-light1_main_range_set_<N>` | 1–490 | 30 | Motion this close turns the main light on |
 | Main off delay (s) | `bthr-light1_main_delay` | `bthr-light1_main_delay_set_<N>` | 1–9999 | 15 | Time with nobody within the main light's distance before it turns off |
 
 | Command | What it does | Reply |
 | --- | --- | --- |
-| `bthr-light1_config` | Reads every setting and both modes | `"accent range~accent delay~accent mode~main range~main delay~main mode"`, e.g. `"150~30~1~30~15~1"` |
+| `bthr-light1_config` | Reads every setting and both modes | `"accent range~accent delay~accent mode~main range~main delay~main mode~accent fade"`, e.g. `"150~30~1~30~15~1~3"` |
 | `bthr-light1_reset` | Puts every setting back to its default and both modes to Automatic | As `bthr-light1_config` |
 
-- Fill a settings form from the one `bthr-light1_config` read: `const [accentRange, accentDelay, accentMode, mainRange, mainDelay, mainMode] = reply.split('~');`.
+- Fill a settings form from the one `bthr-light1_config` read: `const [accentRange, accentDelay, accentMode, mainRange, mainDelay, mainMode, accentFade] = reply.split('~');`.
+- While the fade is shown, the accent's state, brightness and the room status read as they were before it, and any other change to the accent (motion, a command, a mode) ends the preview and takes over.
 - A value outside its range is refused by the light and returns `commonAPIRequest: invalid response`; nothing changes. The two distances are independent.
 - `bthr-light1_reset` needs no confirmation from the light, so ask the user before sending it.
 
