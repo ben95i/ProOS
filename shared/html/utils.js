@@ -922,8 +922,28 @@ export function dragGripElement(fixed = false) {
   return makeElement('span', className, '<i class="fad fa-grip-lines"></i>');
 }
 
+const DRAG_SCROLL_EDGE = 50;   // px from the scroll box's top or bottom where it starts to scroll
+const DRAG_SCROLL_MAX = 1000;  // px per second at that edge's outer end and past it
+const DRAG_SCROLL_STEP_MS = 50; // longest frame counted, so a stalled tab does not jump
+
+// the nearest box above an element that scrolls up and down, or the page itself
+function verticalScroller(element) {
+  let box = element.parentElement;
+  while (box && box !== document.body && box !== document.documentElement) {
+    const overflowY = getComputedStyle(box).overflowY;
+    const scrolls = overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay';
+    if (scrolls && box.scrollHeight > box.clientHeight) {
+      return box;
+    }
+    box = box.parentElement;
+  }
+  return document.scrollingElement || document.documentElement;
+}
+
 // Pointer drag re-ordering: the row moves in the DOM while dragged, and the caller
-// reads the order back when onDrop fires. options: rowClass, onDrop
+// reads the order back when onDrop fires. Held near the top or bottom of the box the rows
+// scroll in, or past it, the box scrolls that way, faster the further out the pointer is,
+// as an iOS list does. options: rowClass, onDrop
 export class DragSort {
 
   // no drag until start() takes one
@@ -931,6 +951,7 @@ export class DragSort {
     this.rowClass = options.rowClass;
     this.onDrop = options.onDrop;
     this.drag = null;
+    this.scrollFrame = null; // the edge scroll's next frame, while it runs
   }
 
   // starts a drag from a pointerdown on a grip; true when it did
@@ -944,13 +965,24 @@ export class DragSort {
       return false;
     }
     event.preventDefault();
+    const scroller = verticalScroller(row);
+    // startY is where the press was in the scrolled content, so scrolling moves the row too
+    const contentY = event.clientY + scroller.scrollTop;
     this.drag = {
       row: row,
       grip: grip,
       pointer: event.pointerId,
-      startY: event.clientY,
-      offset: 0
+      scroller: scroller,
+      anchor: scroller.style.overflowAnchor, // put back when the drag ends
+      clientY: event.clientY, // the pointer's last place on screen
+      startY: contentY,
+      offset: 0,
+      frameTime: null,        // the edge scroll's last frame
+      scrollCarry: 0          // the part of a pixel the edge scroll still owes
     };
+    // Chrome's scroll anchoring would undo the edge scroll each time the row moves above
+    // the rows in view
+    scroller.style.overflowAnchor = 'none';
     row.classList.add("drag-row--active");
     grip.setPointerCapture(event.pointerId);
     return true;
@@ -979,7 +1011,18 @@ export class DragSort {
       return;
     }
     event.preventDefault();
-    drag.offset = event.clientY - drag.startY;
+    drag.clientY = event.clientY;
+    this.follow();
+    this.startEdgeScroll();
+  }
+
+  // Places the dragged row under the pointer's spot in the content, swapping it past each
+  // neighbour whose mid-point it crosses. At the last place it can take it stops, so it never
+  // hangs past the rows and the edge scroll ends with them.
+  follow() {
+    const drag = this.drag;
+    const contentY = drag.clientY + drag.scroller.scrollTop;
+    drag.offset = contentY - drag.startY;
     let stepped = true;
     while (stepped) {
       const forward = drag.offset > 0;
@@ -996,9 +1039,75 @@ export class DragSort {
           drag.startY -= reach;
           drag.offset += reach;
         }
+      } else if (other === null) {
+        drag.offset = 0;
       }
     }
     drag.row.style.transform = `translateY(${drag.offset}px)`;
+  }
+
+  // The edge scroll's speed in px per second for where the pointer is: 0 away from the edges,
+  // rising to DRAG_SCROLL_MAX across the DRAG_SCROLL_EDGE band, negative for up. 0 too when
+  // the box cannot go further that way.
+  edgeSpeed() {
+    const drag = this.drag;
+    const scroller = drag.scroller;
+    // the part of the box on screen
+    let boxTop = 0;
+    let boxBottom = window.innerHeight;
+    if (scroller !== document.scrollingElement && scroller !== document.documentElement) {
+      const rect = scroller.getBoundingClientRect();
+      boxTop = Math.max(rect.top, 0);
+      boxBottom = Math.min(rect.bottom, window.innerHeight);
+    }
+    const scrollMax = scroller.scrollHeight - scroller.clientHeight;
+    const intoBottom = drag.clientY - (boxBottom - DRAG_SCROLL_EDGE);
+    const intoTop = (boxTop + DRAG_SCROLL_EDGE) - drag.clientY;
+    if (intoBottom > 0 && scroller.scrollTop < scrollMax) {
+      const share = Math.min(intoBottom / DRAG_SCROLL_EDGE, 1);
+      return share * DRAG_SCROLL_MAX;
+    }
+    if (intoTop > 0 && scroller.scrollTop > 0) {
+      const share = Math.min(intoTop / DRAG_SCROLL_EDGE, 1);
+      return -1 * share * DRAG_SCROLL_MAX;
+    }
+    return 0;
+  }
+
+  // runs the edge scroll while the pointer is at an edge, as the pointer can rest there
+  startEdgeScroll() {
+    if (this.scrollFrame !== null || this.edgeSpeed() === 0) {
+      return;
+    }
+    this.drag.frameTime = null;
+    this.drag.scrollCarry = 0;
+    this.scrollFrame = requestAnimationFrame((time) => this.edgeScrollStep(time));
+  }
+
+  // One frame of the edge scroll: scrolls by the speed times the frame's length, moves the row
+  // with it, and asks for the next frame until the pointer leaves the edge or the box ends.
+  edgeScrollStep(time) {
+    this.scrollFrame = null;
+    const drag = this.drag;
+    if (!drag) {
+      return;
+    }
+    const speed = this.edgeSpeed();
+    if (speed === 0) {
+      return;
+    }
+    // the first frame only takes the time
+    if (drag.frameTime !== null) {
+      const frameMs = Math.min(time - drag.frameTime, DRAG_SCROLL_STEP_MS);
+      // scrollTop keeps whole pixels on some browsers, so the rest waits for the next frame
+      const wanted = (speed * frameMs / 1000) + drag.scrollCarry;
+      const wholePixels = Math.trunc(wanted);
+      drag.scrollCarry = wanted - wholePixels;
+      drag.scroller.scrollTop += wholePixels;
+      this.follow();
+    }
+    drag.frameTime = time;
+    this.scrollFrame = requestAnimationFrame((nextTime) => this.edgeScrollStep(nextTime));
   }
 
   // ends the drag and reports the drop
@@ -1017,6 +1126,11 @@ export class DragSort {
     if (!drag) {
       return;
     }
+    if (this.scrollFrame !== null) {
+      cancelAnimationFrame(this.scrollFrame);
+      this.scrollFrame = null;
+    }
+    drag.scroller.style.overflowAnchor = drag.anchor;
     drag.row.style.transform = "";
     drag.row.classList.remove("drag-row--active");
     if (drag.grip.hasPointerCapture(drag.pointer)) {

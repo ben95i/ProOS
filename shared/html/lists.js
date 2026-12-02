@@ -1,7 +1,7 @@
 // Automate - lists window. ListStore holds the data, the file and the edit lock; Lists is
 // the window (default export). Both levels support add, rename, multi-select delete and drag
-// re-order. Unchecked items float to the top; checked ones drag, and every item does while
-// none is checked. A list of over SEARCH_MIN_ITEMS items has a search box that hides rows
+// re-order. An item is checked only by pressing its round. Unchecked items float to the top;
+// checked ones drag, and every item does while none is checked. A list of over SEARCH_MIN_ITEMS items has a search box that hides rows
 // in place. Add puts an unsaved placeholder row first with its name box open; once named it
 // keeps that place.
 //
@@ -1363,7 +1363,7 @@ export default class Lists {
     const label = makeElement('span', labelClass);
     label.innerText = entry.name;
     row.appendChild(label);
-    // the label renames, so the filler takes the open / tick tap
+    // the label renames, so the filler takes a list row's open tap
     row.appendChild(makeElement('span', "list__fill"));
     if (!items) {
       // how many items are unchecked
@@ -2274,7 +2274,8 @@ export default class Lists {
       this.showView(VIEW_ITEMS, id);
       return;
     }
-    if (!this.rowsLocked()) {
+    // only the round ticks an item; the rest of its row does nothing
+    if (!this.rowsLocked() && event.target.closest(`.${ROUND_CLASS}`)) {
       this.toggleItem(id);
     }
   }
