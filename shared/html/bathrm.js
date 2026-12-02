@@ -223,13 +223,13 @@ const BTHR_TITLE_SETTINGS = 'Bathroom';
 const BTHR_LOG_VIEW = {
   command: `${BTHR_DEVICE}_log`,
   title: 'Light Log',
-  icon: 'fad fa-terminal',
+  icon: 'fad fa-envelope-open-text',
   scrollToEnd: true
 };
 const BTHR_SENSOR_VIEW = {
   command: `${BTHR_DEVICE}_sensor`,
   title: 'Sensor Status',
-  icon: 'fad fa-broadcast-tower',
+  icon: 'fad fa-sensor-on',
   scrollToEnd: false
 };
 const BTHR_DISABLED_CLASS = 'is-disabled';

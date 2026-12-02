@@ -531,7 +531,7 @@ function roomControlsTemplate() {
   })}
   ${gridButtonTemplate({
     buttonId: 'btn-open-svr',
-    icon: 'fad fa-terminal',
+    icon: 'fad fa-server',
     label: 'Server'
   })}
   ${gridButtonTemplate({

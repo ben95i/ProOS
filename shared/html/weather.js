@@ -214,7 +214,7 @@ export default class WeatherWidget {
   _updateDropdownContentError() {
     this.dropdown.innerHTML = '';
     this.dropdown.appendChild(makeElement('a', '',
-      `<i class="${ERROR_ICON}" style="color: var(--red-ind);"></i> Error Loading Weather`));
+      `<i class="${ERROR_ICON}" style="color: var(--red-ind);"></i> Error fetching weather.`));
   }
 
   // Places the drop-down under the icon, which ends the bar, so the menu ends level

@@ -107,11 +107,11 @@
   padding-bottom: var(--svropt-edge);
 }
 
-/* The server's title over the panel, in the command output window's title style:
-   centred, the window's edge above its capitals and the title gap under them to the
-   first row's faces, which the panel's padding sets an edge down. Its band is the
-   title height, so the command output window can grow by the same. The window's class
-   beats .btn-group-label's padding (groups.css, loaded later). */
+/* The panel's title (server.js, drawPanelTitle()), in the command output window's
+   title style: centred, the window's edge above its capitals and the title gap under
+   them to the first row's faces, which the panel's padding sets an edge down. Its band
+   is the title height, so the command output window can grow by the same. The
+   window's class beats .btn-group-label's padding (groups.css, loaded later). */
 .svropt__prompt .svropt__title {
   flex-shrink: 0;
   justify-content: center;
@@ -123,6 +123,11 @@
 /* the text gives back letter-spacing's trailing space, so it centres */
 .svropt__prompt .svropt__title span {
   margin-right: -0.2em;
+}
+
+/* a panel without a title (the LAN Scanner, the upload) */
+.svropt__title.is-hidden {
+  display: none;
 }
 
 .svropt_button {

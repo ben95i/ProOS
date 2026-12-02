@@ -894,7 +894,7 @@ export function openBackupWizard(actions = {}) {
     <div class="bkp__actions">
       ${gridButtonTemplate({ buttonId: 'bkp__close', icon: 'fas fa-times', buttonClass: 'bkp__action' })}
       ${gridButtonTemplate({ buttonId: 'bkp__back', icon: 'fad fa-arrow-left', buttonClass: 'bkp__action' })}
-      ${gridButtonTemplate({ buttonId: 'bkp__log', icon: 'fad fa-terminal', buttonClass: 'bkp__action' })}
+      ${gridButtonTemplate({ buttonId: 'bkp__log', icon: 'fad fa-envelope-open-text', buttonClass: 'bkp__action' })}
       ${gridButtonTemplate({
         buttonId: 'bkp__refresh',
         icon: 'fad fa-sync-alt',

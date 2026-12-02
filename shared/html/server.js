@@ -90,6 +90,15 @@ const RUNNING_BAR_STATES = {
 export const loadLanScanner = onDemandModule(() => import('./lanscan.js'), 'the LAN scanner');
 export const loadBackupWizard = onDemandModule(() => import('./backup.js'), 'the backup wizard');
 
+// The options window's title over a panel, per panel template: the icon of the button
+// that opens it and its name, shown in capitals; a panel not listed (the LAN Scanner,
+// the upload) has none. The functions are hoisted, so they can key the map here.
+const OPTIONS_TITLE_ID = 'svropt-title';
+const PANEL_TITLES = new Map([
+  [svrOptMainTemplate,    { icon: 'fad fa-server', text: 'Server Options' }],
+  [svrOptRegionsTemplate, { icon: 'fad fa-th', text: 'Regions' }]
+]);
+
 // the panel the options window last showed, and what it does once drawn (the LAN
 // Scanner's scan, the upload's rows), which the output window's Back goes back to
 let lastPanelTemplate = svrOptMainTemplate;
@@ -149,13 +158,13 @@ function commandButtons(commands) {
   return listeners;
 }
 
-// The options window: on the server, its title (the Server button's icon) over the bar
-// for a hidden command output window, over the container for the server's panels and
-// the Archive password over them; on a Pi, the bar over its one panel.
+// The options window: on the server, the panel's title (drawn by drawPanelTitle()) over
+// the bar for a hidden command output window, over the container for the server's
+// panels and the Archive password over them; on a Pi, the bar over its one panel.
 export function serverOptionsTemplate(f) {
   return `
 <div class="svropt__prompt prompt_win">
-  ${f.isServer ? `<div class="btn-group-label svropt__title"><i class="fad fa-terminal"></i><span>Server Options</span></div>` : ''}
+  ${f.isServer ? `<div class="btn-group-label svropt__title ${OUTPUT_HIDDEN_CLASS}" id="${OPTIONS_TITLE_ID}"></div>` : ''}
   <div class="svropt__running-row ${OUTPUT_HIDDEN_CLASS}" id="${RUNNING_BAR_ROW_ID}"></div>
   ${f.isServer ? `<div id="svropt-panel-container"></div>${archivePasswordTemplate()}` : piOptionsTemplate()}
 </div>`;
@@ -303,6 +312,7 @@ function openServerPanel(panelTemplate, afterDraw = null) {
   if (panelContainer) {
     panelContainer.innerHTML = panelTemplate();
   }
+  drawPanelTitle(panelTemplate);
   drawRunningBar();
   // a column (server.css), so a panel that sizes itself by the window (the LAN Scanner)
   // takes the height the running bar leaves
@@ -310,6 +320,24 @@ function openServerPanel(panelTemplate, afterDraw = null) {
   if (panelContainer && afterDraw) {
     afterDraw(panelContainer);
   }
+}
+
+// Titles the options window for the panel drawn from panelTemplate, or hides the title
+// for a panel PANEL_TITLES does not list; a Pi's window has no title to draw.
+// drawPanelTitle(svrOptRegionsTemplate) -> the Regions icon and "REGIONS"
+function drawPanelTitle(panelTemplate) {
+  const titleRow = document.getElementById(OPTIONS_TITLE_ID);
+  if (!titleRow) {
+    return;
+  }
+  const panelTitle = PANEL_TITLES.get(panelTemplate);
+  if (!panelTitle) {
+    titleRow.classList.add(OUTPUT_HIDDEN_CLASS);
+    titleRow.innerHTML = '';
+    return;
+  }
+  titleRow.innerHTML = `<i class="${panelTitle.icon}"></i><span>${panelTitle.text}</span>`;
+  titleRow.classList.remove(OUTPUT_HIDDEN_CLASS);
 }
 
 // Opens the panel the options window last showed again.
