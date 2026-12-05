@@ -35,12 +35,20 @@
   <link href="styles/backup.css" rel="stylesheet" type="text/css">
   <link href="styles/bookmarks.css" rel="stylesheet" type="text/css">
   <link href="styles/lists.css" rel="stylesheet" type="text/css">
+  <!-- The fonts the first drawing uses, asked for now: otherwise the browser asks for them
+       only once main.js has drawn the page's text. The text's two weights, and the
+       duotone icons (built at deploy, as icons.min.css is). crossorigin, as the
+       stylesheet's own font requests are made in that mode. -->
+  <link rel="preload" href="fonts/JosefinSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/JosefinSans-Bold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/fa-duotone.woff2" as="font" type="font/woff2" crossorigin>
   <!-- What main.js imports at load, asked for at once rather than one import level at a
        time. The feature windows load on demand. -->
   <link rel="modulepreload" href="utils.js">
   <link rel="modulepreload" href="error.js">
   <link rel="modulepreload" href="opts.js">
   <link rel="modulepreload" href="viewport.js">
+  <link rel="modulepreload" href="winstack.js">
   <link rel="modulepreload" href="volctrl.js">
   <link rel="modulepreload" href="dropdowns.js">
   <link rel="modulepreload" href="switch.js">

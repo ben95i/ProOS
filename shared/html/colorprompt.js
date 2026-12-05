@@ -95,7 +95,7 @@ class ColorPrompt {
           <input type="range" class="slider-wide" id="slider-hue" min="0" max="360" value="0">
         </div>
 
-        <div class="color-grid" id="preset-color-grid"></div>
+        <div class="color-grid scroll-bar-style" id="preset-color-grid"></div>
 
         <div class="custom-color-input">
           <label for="hex-color" id="hex-color-label">Hex:</label>

@@ -12,14 +12,14 @@
 // and a window opened later picks it up from its log.
 
 import { promptWindow, onButtons, gridButtonTemplate, textBoxTemplate, makeElement,
-  svgElement, showSpinner } from './utils.js';
+  svgElement, showSpinner, apiURL } from './utils.js';
 import { removeDropdowns, spinnerIds } from './dropdowns.js';
 import { HttpError, reportError, reportException, showPopup } from './error.js';
 import ToggleSwitch from './switch.js';
 
 //// settings ////
 
-const BACKUP_ROUTE = '/api/backup';
+const BACKUP_ROUTE = 'api/backup';
 // how often the status and log are read while the host is busy (a job runs or holds its
 // lock, a job asked for has not begun, or a drive scan is awaited); idle, nothing is read
 // until an action or Refresh
@@ -149,14 +149,15 @@ const RING_RESULT_WORDS = {
 //// API ////
 
 // Sends one request to the backup routes and answers its JSON, or throws HttpError.
+// params, when given, are the query: backupRequest('GET', 'log', undefined, { id, offset })
 // backupRequest('GET', 'status') -> { running, state, updated, pools }
-async function backupRequest(method, routePath, body) {
+async function backupRequest(method, routePath, body, params = null) {
   const requestOptions = { method: method, cache: 'no-store' };
   if (body !== undefined) {
     requestOptions.headers = { 'Content-Type': 'text/plain' };
     requestOptions.body = body;
   }
-  const routeUrl = `${location.protocol}//${location.host}${BACKUP_ROUTE}/${routePath}`;
+  const routeUrl = apiURL(`${BACKUP_ROUTE}/${routePath}`, params);
   const response = await fetch(routeUrl, requestOptions);
   const answerText = await response.text();
   if (!response.ok) {
@@ -178,7 +179,9 @@ function newJobModel() {
     progress: null,   // the last @PROGRESS: { step, overall, transferred, rate, eta }
     cancelRequested: false,
     done: null,       // { result: ok | failed | cancelled, summary }
-    lines: []         // the log as text, events written out as sentences
+    lines: [],        // the log as text, events written out as sentences
+    linesAdded: 0     // every line ever added, the trimmed ones too, so a redraw can
+                      // tell how many are new
   };
 }
 
@@ -216,6 +219,7 @@ function eventText(field) {
 // adds a line to the model's text, keeping its newest MAX_JOB_LINES
 function addJobLine(job, text) {
   job.lines.push(text);
+  job.linesAdded += 1;
   if (job.lines.length > MAX_JOB_LINES) {
     job.lines.splice(0, job.lines.length - MAX_JOB_LINES);
   }
@@ -528,7 +532,7 @@ class BackupFlow {
   // says a new job's log began. A long log comes in chunks, read on to its end.
   async readLog() {
     const logIdText = this.job.logId || '';
-    let chunk = await backupRequest('GET', `log?id=${logIdText}&offset=${this.job.offset}`);
+    let chunk = await backupRequest('GET', 'log', undefined, { id: logIdText, offset: this.job.offset });
     if (chunk.reset === true) {
       this.job = newJobModel();
       this.scanLines.forEach(scanLine => addJobLine(this.job, scanLine));
@@ -545,7 +549,7 @@ class BackupFlow {
       if (chunk.offset >= chunk.size || chunk.text === '') {
         break;
       }
-      chunk = await backupRequest('GET', `log?id=${chunk.id}&offset=${chunk.offset}`);
+      chunk = await backupRequest('GET', 'log', undefined, { id: chunk.id, offset: chunk.offset });
     }
     // the job on show when the window opened is not one it watched end
     if (this.acknowledgedStarted === null) {
@@ -926,7 +930,9 @@ export function openBackupWizard(actions = {}) {
     lastBackupDone: null,
     lastEjectDone: null,
     // the start time of the job whose result the ring no longer shows (a type was picked)
-    ringClearedStarted: null
+    ringClearedStarted: null,
+    // the log as drawn into its box: { box, job, linesAdded }, or null
+    drawnLog: null
   };
   drawRing(wizard);
   wizard.flow = new BackupFlow(() => drawWizard(wizard));
@@ -1541,7 +1547,15 @@ function drawSteps(wizard, stageKey) {
   if (phase !== null && flow.pending === null) {
     steps = phase.steps.filter(step => step);
   }
-  stepList.replaceChildren(...steps.map(step => stepRow(phase, stageKey, step)));
+  // the rows are built again only when what they show changed, as the wizard is drawn
+  // every second while a job runs; a list drawn anew (drawWorking()) has no key yet
+  const stepsKey = JSON.stringify(steps.map(step => [
+    stepLabel(step), step.result, step.percent, phase.pools[step.group]
+  ]));
+  if (stepList.drawnKey !== stepsKey) {
+    stepList.replaceChildren(...steps.map(step => stepRow(phase, stageKey, step)));
+    stepList.drawnKey = stepsKey;
+  }
   document.getElementById(`bkp__total-${stageKey}`).textContent = flow.progressDetail;
   const cancelButton = document.getElementById('bkp__cancel');
   if (cancelButton) {
@@ -1566,9 +1580,31 @@ function drawLog(wizard) {
     logSlot.innerHTML = `<div class="popup-ctn bkp__logwrap"><textarea readonly spellcheck="false" class="pico-logbox bkp__logbox scroll-bar-style" id="bkp__logbox"></textarea></div>`;
     logBox = document.getElementById('bkp__logbox');
   }
+  // a read that brought no line draws nothing, as the wizard is drawn every second
+  const job = wizard.flow.job;
+  const drawnLog = wizard.drawnLog;
+  const sameLog = drawnLog !== null && drawnLog.box === logBox && drawnLog.job === job;
+  if (sameLog && drawnLog.linesAdded === job.linesAdded) {
+    return;
+  }
   const scrolledTo = logBox.scrollTop + logBox.clientHeight;
   const atEnd = scrolledTo >= logBox.scrollHeight - 4;
-  logBox.value = wizard.flow.logText;
+  // Only the new lines are added while the box holds all the rest; once the model has
+  // trimmed its oldest lines the box is drawn again, so it holds what the model holds.
+  const nothingTrimmed = job.linesAdded <= MAX_JOB_LINES;
+  if (sameLog && nothingTrimmed) {
+    const newLineCount = job.linesAdded - drawnLog.linesAdded;
+    const firstNewLine = job.lines.length - newLineCount;
+    const newText = job.lines.slice(firstNewLine).join('\n');
+    if (logBox.value === '') {
+      logBox.value = newText;
+    } else {
+      logBox.value += `\n${newText}`;
+    }
+  } else {
+    logBox.value = wizard.flow.logText;
+  }
+  wizard.drawnLog = { box: logBox, job: job, linesAdded: job.linesAdded };
   if (atEnd) {
     logBox.scrollTop = logBox.scrollHeight;
   }

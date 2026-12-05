@@ -32,7 +32,7 @@ These are the code style rules for everything in ProOS. Project structure (where
 - Give every button an id; handlers pick a button by its id, not its place in the window.
 - A Close (`fas fa-times`) or Back (`fad fa-arrow-left`) button is icon only, with no label.
 - Register a template's buttons with `registerListeners()` directly under the template.
-- Reuse the site's own helpers: `sendCmd`, `openDeviceMenu`, `drawMenu`, `promptWindow`, `onButtons`, `readFile` / `writeFile`, and `reportError` / `showPopup` from `error.js` for failures and notices.
+- Reuse the site's own helpers: `sendCmd`, `openDeviceMenu`, `drawMenu`, `promptWindow`, `onButtons`, `readFile` / `writeFile`, and `reportError` / `showPopup` from `error.js` for failures and notices. Build every API address with `apiURL()` (or `commandURL()` for a command), read a JSON-lines stream with `readEventStream()`, and draw a row of colour swatches with `swatchesTemplate()` / `markSwatches()`.
 
 ### CSS (Automate website)
 
@@ -41,4 +41,5 @@ These are the code style rules for everything in ProOS. Project structure (where
 - Wrap every `:hover` rule in `@media (hover: hover) and (pointer: fine)`, or iOS keeps the last tapped row lit.
 - Put translucency in the background colour, not `opacity`, on menus; iOS Safari repaints opacity layers poorly.
 - The palette lives once on `:root`, never on `*`.
+- No z-index on a window or a floating menu: `winstack.js` layers them in the order they are shown. A new window takes `.prompt_win` (or is drawn by `promptWindow()`) and is shown and hidden on its own element. Small z-indexes inside one component are fine.
 - No `backdrop-filter`, and no `transition: all`, on anything drawn many times: with the stars moving behind it, each blurred element is blurred again on every frame.

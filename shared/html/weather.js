@@ -2,13 +2,12 @@
 // new WeatherWidget() then .activate() to draw and poll, .remove() to take it away.
 // The API answers { location, temperature, condition, humidity, timeOfDay }.
 
-import { makeElement } from './utils.js';
-import { logError } from './error.js';
+import { makeElement, sendCmd } from './utils.js';
 import { removeDropdowns } from './dropdowns.js';
 
-const REFRESH_MS = 60 * 1000;
+// as long as the API keeps a reading (nodeapi/weather.js), so each read is a new one
+const REFRESH_MS = 5 * 60 * 1000;
 const ANCHOR_ID = 'weather_anchor';
-const API_URL = '/api?var=&arg=weather&action=main';
 
 // Condition text -> its icon, first match winning; day / night pairs pick by timeOfDay.
 const CONDITION_ICONS = [
@@ -55,14 +54,14 @@ export default class WeatherWidget {
     document.addEventListener('click', this._handleOutsideClick);
   }
 
-  // the minute's read; nobody sees it while the page is hidden
+  // the read every REFRESH_MS; nobody sees it while the page is hidden
   _pollWeather() {
     if (!document.hidden) {
       this.fetchWeather();
     }
   }
 
-  // the page came back: reads now if it missed its minute
+  // the page came back: reads now if it missed its read
   _handleVisibility() {
     if (document.hidden) {
       return;
@@ -124,21 +123,18 @@ export default class WeatherWidget {
     const gen = ++this.requestGen;
     this.lastReadTime = Date.now();
     this._setSpinner(true);
-    try {
-      const response = await fetch(API_URL);
-      if (!response.ok) throw new Error('API Network Error');
-      const data = await response.json();
-      if (this._stale(gen)) return;
-      this.weatherData = data;
-      this._updateWeatherUI();
-    } catch (error) {
-      if (this._stale(gen)) return;
-      logError('reading the weather', error);
+    // a failure is logged by sendCmd() and shown on the icon, with no popup
+    const data = await sendCmd('main', 'weather', '', { quiet: true });
+    if (this._stale(gen)) return;
+    if (data === null) {
       this._setSpinner(false);
       this.iconElement.className = ERROR_ICON;
       this.badgeElement.style.display = 'none';
       this._updateDropdownContentError();
+      return;
     }
+    this.weatherData = data;
+    this._updateWeatherUI();
   }
 
   // the icon for the reading held
@@ -228,7 +224,6 @@ export default class WeatherWidget {
     style.position = 'fixed';
     style.top = `${rect.bottom + 5}px`;
     style.right = `${barRightGap}px`;
-    style.zIndex = '9999';
     style.display = 'block';
   }
 

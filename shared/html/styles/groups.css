@@ -53,6 +53,11 @@
     5px 5px 0 1px rgba(255, 255, 255, 0.1),
     6px 6px 3px rgba(0, 0, 0, 0.4),
     10px 10px 20px rgba(0, 0, 0, 0.3);
+  /* dimmed while a window is open, as the buttons are */
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 /* the room group's template swaps with the room; its wrapper div is the grid */
@@ -71,6 +76,7 @@
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--main-40-white);
+  transition: color 0.15s ease;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -110,4 +116,21 @@
 /* menus open 5px under the button's wall */
 .btn-group .dd-content {
   margin-top: 5px;
+}
+
+/* While a window is open (body.window-active, set by winstack.js) the grid fades to
+   --main-dim, the theme colour darkened, so the window reads as the one in use. The
+   palette the buttons and outlines draw from is mixed again here from that colour, so
+   every face, wall and edge follows; the buttons' own transitions carry the change,
+   and the groups take the same time. */
+body.window-active .grid {
+  --main-40-white: color-mix(in srgb, var(--main-dim) 40%, #fff);
+  --main-white-20: color-mix(in srgb, var(--main-dim), #fff 20%);
+  --main-black-30: color-mix(in srgb, var(--main-dim), #000 30%);
+  --main-black-40: color-mix(in srgb, var(--main-dim), #000 40%);
+  --main-black-50: color-mix(in srgb, var(--main-dim), #000 50%);
+  --main-trans-35: color-mix(in srgb, var(--main-dim), transparent 35%);
+  --main-trans-50: color-mix(in srgb, var(--main-dim), transparent 50%);
+  --group-border-color: var(--main-trans-35);
+  --group-fill-color: var(--main-black-50);
 }

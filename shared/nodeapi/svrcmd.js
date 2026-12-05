@@ -85,65 +85,110 @@ function startServerCommand(command, commandArg) {
     return executeMain(BASE_WWW, 'server', command);
 }
 
-// The output file's text, or '' while it does not exist yet.
-async function readOutput(outputPath) {
-    try {
-        return await fsPromises.readFile(outputPath, 'utf8');
-    } catch (error) {
-        if (error.code === 'ENOENT') {
-            return '';
+// the bytes kept from just before the read offset, read again on the next read
+// to tell an output file that was emptied and refilled past it from one that grew
+const TAIL_CHECK_BYTES = 64;
+
+/**
+ * Reads an output file's new whole lines, from where the last read ended, so a
+ * long run's output is read once rather than on every poll. The file is emptied
+ * (or replaced) before each run: a file whose inode changed, that shrank, that
+ * went away, or whose bytes before the offset are no longer the ones read there,
+ * is read again from its start, and the read says it restarted.
+ * const tail = new OutputTail('/var/www/html/ram/syslog.out.save.txt');
+ * await tail.readLines() -> { lines: ['@START|syslog|1700000000500', 'ok'], restarted: false }
+ */
+class OutputTail {
+    constructor(outputPath) {
+        this.outputPath = outputPath;
+        this.inode = null;              // the file read, once one has been
+        this.offset = 0;                // bytes read so far
+        this.partial = Buffer.alloc(0); // the end of a line still being written
+        this.tailBytes = Buffer.alloc(0);
+    }
+
+    // starts again from the beginning of the file
+    reset() {
+        this.offset = 0;
+        this.partial = Buffer.alloc(0);
+        this.tailBytes = Buffer.alloc(0);
+    }
+
+    // true when the bytes just before the offset are still the ones read there
+    async tailUnchanged(handle) {
+        const checkLength = this.tailBytes.length;
+        if (checkLength === 0) {
+            return true;
         }
-        throw error;
+        const checkBuffer = Buffer.alloc(checkLength);
+        const checkStart = this.offset - checkLength;
+        const { bytesRead } = await handle.read(checkBuffer, 0, checkLength, checkStart);
+        return bytesRead === checkLength && checkBuffer.equals(this.tailBytes);
+    }
+
+    // The whole lines written since the last read: { lines, restarted }.
+    async readLines() {
+        let handle = null;
+        try {
+            handle = await fsPromises.open(this.outputPath, 'r');
+        } catch (error) {
+            if (error.code !== 'ENOENT') {
+                throw error;
+            }
+            // not written yet, or taken away since it was read
+            const wasRead = this.inode !== null;
+            this.inode = null;
+            this.reset();
+            return { lines: [], restarted: wasRead };
+        }
+        try {
+            return await this.readFrom(handle);
+        } finally {
+            await handle.close();
+        }
+    }
+
+    // readLines() on the opened file
+    async readFrom(handle) {
+        const stats = await handle.stat();
+        let restarted = false;
+        if (this.inode !== null) {
+            const sameInode = stats.ino === this.inode;
+            const notShrunk = stats.size >= this.offset;
+            const sameFile = sameInode && notShrunk && await this.tailUnchanged(handle);
+            if (!sameFile) {
+                restarted = true;
+                this.reset();
+            }
+        }
+        this.inode = stats.ino;
+        const unreadBytes = stats.size - this.offset;
+        if (unreadBytes <= 0) {
+            return { lines: [], restarted: restarted };
+        }
+        const chunk = Buffer.alloc(unreadBytes);
+        const { bytesRead } = await handle.read(chunk, 0, unreadBytes, this.offset);
+        const newBytes = chunk.subarray(0, bytesRead);
+        this.offset += bytesRead;
+        const keptTail = Buffer.concat([this.tailBytes, newBytes]);
+        this.tailBytes = Buffer.from(keptTail.subarray(-TAIL_CHECK_BYTES));
+        const text = Buffer.concat([this.partial, newBytes]);
+        // cut at the last newline, whose bytes always end a whole UTF-8 character
+        const lastNewline = text.lastIndexOf(0x0A);
+        if (lastNewline === -1) {
+            this.partial = text;
+            return { lines: [], restarted: restarted };
+        }
+        this.partial = Buffer.from(text.subarray(lastNewline + 1));
+        const lines = text.subarray(0, lastNewline).toString('utf8').split('\n');
+        return { lines: lines, restarted: restarted };
     }
 }
 
-// Finds a run in its output file's text: the first @START naming the command at
-// or after the given time, its whole lines of output so far, and its exit code
-// once its @END is written; null while it has not begun.
-// findRun("@START|syslog|1700000000500\nok\n@END|syslog|0|1700000001000\n", 'syslog', 1700000000000)
-//   -> { startTime: 1700000000500, output: 'ok\n', ended: true, code: 0 }
-function findRun(fileText, command, requested) {
-    const lines = fileText.split('\n');
-    // the last piece is a line still being written, or '' after the last newline
-    lines.pop();
-    let startIndex = -1;
-    let startTime = 0;
-    for (let index = 0; index < lines.length; index += 1) {
-        const fields = lines[index].split('|');
-        const isStart = fields[0] === START_MARK && fields[1] === command;
-        if (!isStart) {
-            continue;
-        }
-        const markTime = Number(fields[2]);
-        if (markTime >= requested) {
-            startIndex = index;
-            startTime = markTime;
-            break;
-        }
-    }
-    if (startIndex === -1) {
-        return null;
-    }
-    const outputLines = [];
-    for (let index = startIndex + 1; index < lines.length; index += 1) {
-        const fields = lines[index].split('|');
-        const isEnd = fields[0] === END_MARK && fields[1] === command;
-        if (isEnd) {
-            const exitCode = Number(fields[2]);
-            return { startTime: startTime, output: joinLines(outputLines), ended: true, code: exitCode };
-        }
-        outputLines.push(lines[index]);
-    }
-    return { startTime: startTime, output: joinLines(outputLines), ended: false, code: null };
-}
-
-// whole lines back into text, each ending in a newline: ['a', 'b'] -> "a\nb\n"
-function joinLines(lines) {
-    let text = '';
-    for (const line of lines) {
-        text += line + '\n';
-    }
-    return text;
+// is this line a run marker (START_MARK or END_MARK) for the command
+// isMark(['@END', 'syslog', '0', '1700000001000'], END_MARK, 'syslog') -> true
+function isMark(fields, mark, command) {
+    return fields[0] === mark && fields[1] === command;
 }
 
 //// one run, shared ////
@@ -230,17 +275,42 @@ class CommandRun {
                 startFailure = error.message;
             });
 
-        let startTime = null;
-        let sentLength = 0;
+        // The run read is the first @START naming the command at or after the
+        // request, its output the lines after it up to its @END.
+        const tail = new OutputTail(outputPath);
+        let started = false;
         while (true) {
             await sleep(POLL_MS);
-            const fileText = await readOutput(outputPath);
-            const run = findRun(fileText, this.command, requested);
+            const { lines, restarted } = await tail.readLines();
             const elapsed = Date.now() - requested;
-            if (startTime !== null && (run === null || run.startTime !== startTime)) {
+            if (started && restarted) {
                 return { type: 'error', message: `${this.command}'s output was replaced by a newer run` };
             }
-            if (run === null) {
+            let newText = '';
+            let exitCode = null;
+            for (const line of lines) {
+                const fields = line.split('|');
+                if (!started) {
+                    const markTime = Number(fields[2]);
+                    if (isMark(fields, START_MARK, this.command) && markTime >= requested) {
+                        started = true;
+                        this.send({ type: 'start', command: this.command });
+                    }
+                    continue;
+                }
+                if (isMark(fields, END_MARK, this.command)) {
+                    exitCode = Number(fields[2]);
+                    break;
+                }
+                newText += line + '\n';
+            }
+            if (newText !== '') {
+                this.send({ type: 'text', text: newText });
+            }
+            if (exitCode !== null) {
+                return { type: 'done', code: exitCode };
+            }
+            if (!started) {
                 if (startFailure !== null) {
                     return { type: 'error', message: `${this.command} could not be run: ${startFailure}` };
                 }
@@ -248,17 +318,6 @@ class CommandRun {
                     return { type: 'error', message: `${this.command} did not start` };
                 }
                 continue;
-            }
-            if (startTime === null) {
-                startTime = run.startTime;
-                this.send({ type: 'start', command: this.command });
-            }
-            if (run.output.length > sentLength) {
-                this.send({ type: 'text', text: run.output.slice(sentLength) });
-                sentLength = run.output.length;
-            }
-            if (run.ended) {
-                return { type: 'done', code: run.code };
             }
             if (elapsed > RUN_TIMEOUT) {
                 return { type: 'error', message: `${this.command} is still running; stopped following it` };

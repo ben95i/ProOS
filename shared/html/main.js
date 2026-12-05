@@ -9,6 +9,7 @@ import { classDisplay, cleanString, base64URLSafeEncode, sendCmd,
 import { clearVolumePopupTimer } from './volctrl.js';
 import { clearPopupTimer, installErrorHandlers } from './error.js';
 import { installViewportScale } from './viewport.js';
+import { installWindowStack } from './winstack.js';
 import { LED_PI, SITE_NAME, PAGE_NAME, HOME_PAGE_URL, EXT_PAGES } from './opts.js';
 import { configureMenus, removeDropdowns, openDropdown, drawMenu,
   destroyActiveSwitches, beginMenuRequest, menuRequestCurrent,
@@ -81,6 +82,7 @@ window.addEventListener("DOMContentLoaded", () => {
   installErrorHandlers();
   installViewportScale();
   loadPage();
+  installWindowStack();
   loadFeatures();
 });
 
@@ -425,8 +427,8 @@ function mainGridTemplate(f) {
         spinnerId: 'fc_leds-spinner',
         menuId: 'fc_leds-menu',
         menuContent: `
-          <a id="btn-cmd-leds-pause"> Pause<i class="fad fa-pause"></i></a>
-          <a id="btn-cmd-leds-off"> Off<i class="fad fa-toggle-off"></i></a>`
+          <a id="btn-cmd-leds-off"> Off<i class="fad fa-toggle-off"></i></a>
+          <a id="btn-cmd-leds-pause"> Pause<i class="fad fa-pause"></i></a>`
       })}
       ${dropdownButtonTemplate({
         buttonId: 'btn-ledeffectmenu',
@@ -486,7 +488,7 @@ function roomControlsTemplate() {
   ${dropdownButtonTemplate({
     buttonId: 'btn-menu-lightmenu',
     icon: 'fad fa-lightbulb-on',
-    label: 'All Lights',
+    label: 'Lights',
     menuId: 'lightmenu',
     menuClass: 'dd-button',
     menuContent: onOffRowsTemplate('btn-cmd-lightson', 'btn-cmd-lightsoff')
@@ -554,8 +556,8 @@ registerListeners({
   'btn-room-off':       () => sendCmd('main', `${App.currentRoom}off`),
   'btn-show-temphumid': () => openTemperatureWindow(),
   'btn-menu-lightmenu': () => openDropdown('lightmenu'),
-  'btn-cmd-lightson':   () => sendCmd('main', 'lightson'),
-  'btn-cmd-lightsoff':  () => sendCmd('main', 'lightsoff'),
+  'btn-cmd-lightson':   () => sendCmd('main', `${App.currentRoom}lightson`),
+  'btn-cmd-lightsoff':  () => sendCmd('main', `${App.currentRoom}lightsoff`),
   'btn-open-cam':       () => openCamWindow(),
   'btn-open-svr':       () => openServerWindow()
 });
@@ -931,6 +933,17 @@ App.destroyAll = function() {
   endService('weatherWidget', 'remove');
 };
 
-window.addEventListener('beforeunload', () => {
+// On pagehide, not beforeunload, which iOS Safari never fires (so a bookmark edit lock
+// was never handed back there) and which keeps a page out of Firefox's back / forward
+// cache.
+window.addEventListener('pagehide', () => {
   App.destroyAll();
+});
+
+// A page the browser kept in its back / forward cache comes back with its services
+// ended, so it starts again.
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted === true) {
+    window.location.reload();
+  }
 });

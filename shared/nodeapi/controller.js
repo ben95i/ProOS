@@ -244,21 +244,14 @@ function livingRoomOff(baseWWW) {
     ]).catch(() => {});
 }
 
-// The bathroom lights' mode for APT's Room on and All Rooms on: Stay On
-// lights a light at once, whoever is in the room.
-const BTHR_MODE_STAY_ON = "2";
-
-// Puts both bathroom lights in one mode, one after the other, as the Pico
-// serves one request at a time. bathroomSetModes(BTHR_MODE_STAY_ON) for
-// bthron and allon.
-async function bathroomSetModes(mode) {
-    await bthrXmit("bthr-light1_accent_mode_set", mode);
-    await bthrXmit("bthr-light1_main_mode_set", mode);
+function bathroomOn() {
+    const KEEP_ON_MODE = '2';
+    Promise.all([
+        bthrXmit("bthr-light1_accent_mode_set", KEEP_ON_MODE),
+        bthrXmit("bthr-light1_main_mode_set", KEEP_ON_MODE)
+    ]).catch(() => {});
 }
 
-// Room off and All Rooms off (lightsoff sends the same): both lights' off command, which
-// the light turns into Keep Off for a light in Stay On, and into off with its
-// zone cleared for a light in Automatic, which stays in Automatic.
 function bathroomOff() {
     Promise.all([
         bthrXmit("bthr-light1off")
@@ -564,6 +557,44 @@ async function roomStatusWithThermostat(readRoomStatus) {
     return roomStatus;
 }
 
+// A room status is shared by every page asking for it while it is read and for
+// this long after, so several pages polling one room read its devices once.
+const ROOM_STATUS_REUSE_MS = 2000;
+// the room status commands; any other command may change what they read
+const ROOM_STATUS_COMMANDS = ['lrstatus', 'brstatus', 'bthrstatus'];
+// status command -> { reading: its promise, settledAt: epoch ms, or null in flight }
+const sharedRoomReads = new Map();
+
+// Answers the room status read in flight or settled within ROOM_STATUS_REUSE_MS,
+// or starts a new one. A failed read is not kept.
+// sharedRoomStatus('brstatus', bedroomStatus)
+function sharedRoomStatus(statusCommand, readRoomStatus) {
+    const heldRead = sharedRoomReads.get(statusCommand);
+    if (heldRead) {
+        if (heldRead.settledAt === null) return heldRead.reading;
+        const heldAgeMs = Date.now() - heldRead.settledAt;
+        if (heldAgeMs < ROOM_STATUS_REUSE_MS) return heldRead.reading;
+    }
+    const newRead = {
+        reading: roomStatusWithThermostat(readRoomStatus),
+        settledAt: null
+    };
+    sharedRoomReads.set(statusCommand, newRead);
+    newRead.reading.then(() => {
+        newRead.settledAt = Date.now();
+    }, () => {
+        if (sharedRoomReads.get(statusCommand) === newRead) {
+            sharedRoomReads.delete(statusCommand);
+        }
+    });
+    return newRead.reading;
+}
+
+// Drops every shared room status, so the next read sees what a command changed.
+function forgetRoomStatus() {
+    sharedRoomReads.clear();
+}
+
 // Reads every living room device at once and answers { roomState, devices }.
 async function livingRoomStatus() {
     const [lamp, desktop, stereo] = await Promise.all([
@@ -582,27 +613,40 @@ async function livingRoomStatus() {
     return lrRoom.getData();
 }
 
+// The bedroom hub's devices that share one status code, each reading its own
+// digit of the three digit answer (BR_COM_CODES).
+const BR_HUB_STATUS_DEVICES = ['brlamp1', 'brmacs', 'retropi'];
+
+// Reads the hub's shared status code once and decodes every device's digit
+// from it, so the serial line carries one request rather than one per device.
+// -> { brlamp1: "1", brmacs: "0", retropi: "0" }, each as brXmit() answers it
+async function bedroomHubStatus() {
+    const statusCode = BR_COM_CODES[BR_HUB_STATUS_DEVICES[0]][0];
+    const reply = await brComCall(statusCode);
+    const states = {};
+    BR_HUB_STATUS_DEVICES.forEach(device => {
+        const digitPlace = BR_COM_CODES[device][1];
+        states[device] = decodeXmitCmd(reply, digitPlace);
+    });
+    return states;
+}
+
 async function bedroomStatus() {
     const brRoom = new RoomManager();
-    const readings = await Promise.all([
-        brXmit("brlamp1"),
+    const [hubStates, bedLeds, tv, pc, amp] = await Promise.all([
+        bedroomHubStatus(),
         brXmit("bed_leds_sts"),
-        brXmit("retropi"),
-        brXmit("brmacs"),
         brXmit("brtv"),
         brXmit("brpc"),
         callApi(IP_ADRS.brpi, "ampstate")
     ]);
-    const names = [
-        'Desk Lamp', 
-        'Bed Lights', 
-        'RetroPi TV', 
-        'Vintage Macs',
-        'Bedroom TV', 
-        'Bedroom PC', 
-        'Audio System'
-    ];
-    names.forEach((name, idx) => brRoom.addDevice(name, readings[idx]));
+    brRoom.addDevice('Desk Lamp', hubStates.brlamp1);
+    brRoom.addDevice('Bed Lights', bedLeds);
+    brRoom.addDevice('RetroPi TV', hubStates.retropi);
+    brRoom.addDevice('Vintage Macs', hubStates.brmacs);
+    brRoom.addDevice('Bedroom TV', tv);
+    brRoom.addDevice('Bedroom PC', pc);
+    brRoom.addDevice('Audio System', amp);
     brRoom.updateRoomState();
     return brRoom.getData();
 }
@@ -639,28 +683,16 @@ async function runServerCommand(baseWWW, secondArg) {
 //// dispatch ////
 
 async function executeMain(baseWWW, firstArg, secondArg) {
+    // a command to a device (or the thermostat, in every room's status) makes
+    // the shared room statuses out of date
+    if (!ROOM_STATUS_COMMANDS.includes(firstArg)) {
+        forgetRoomStatus();
+    }
     switch (firstArg) {
-        case "lightson":
-            Promise.all([
-                lrXmit("wl1_led1on"),
-                lrXmit("wl1_led2on"),
-                brXmit("brlamp1on"),
-                brXmit("bed_leds_rb"),
-            ]).catch(() => {});
-            return "OK";
-        case "lightsoff":
-            Promise.all([
-                lrXmit("wl1_led1off"),
-                lrXmit("wl1_led2off"),
-                brXmit("brlamp1off"),
-                brXmit("bed_leds_off"),
-                bthrXmit("bthr-light1off"),
-                OPCLEDparser(baseWWW, "stop")
-            ]).catch(() => {});
-            return "OK";
+        /// all rooms ///
         case "allon":
             bedroomOn();
-            bathroomSetModes(BTHR_MODE_STAY_ON).catch(() => {});
+            bathroomOn();
             livingRoomOn(baseWWW);
             return "OK";
         case "alloff":
@@ -672,13 +704,22 @@ async function executeMain(baseWWW, firstArg, secondArg) {
             const lrcmds = parseInputData(secondArg, '_set');
             return await lrXmit(lrcmds.var1, lrcmds.var2);
         }
+
+        /// living room ///
         case "lrstatus":
-            return await roomStatusWithThermostat(livingRoomStatus);
+            return await sharedRoomStatus(firstArg, livingRoomStatus);
         case "lrlightson":
-            lrXmit("wl1_led1on");
+            Promise.all([
+                lrXmit("wl1_led1on"),
+                lrXmit("wl1_led2on")
+            ]).catch(() => {});
             return "OK";
         case "lrlightsoff":
-            lrXmit("wl1_led1off");
+            Promise.all([
+                lrXmit("wl1_led1off"),
+                lrXmit("wl1_led2off"),
+                OPCLEDparser(baseWWW, "stop")
+            ]).catch(() => {});
             return "OK";
         case "lron":
             livingRoomOn(baseWWW);
@@ -686,29 +727,31 @@ async function executeMain(baseWWW, firstArg, secondArg) {
         case "lroff":
             livingRoomOff(baseWWW);
             return "OK";
+
+        /// bedroom ///
         case "brxmit": {
             const brcmds = parseInputData(secondArg, '_set');
             return await brXmit(brcmds.var1, brcmds.var2);
         }
         case "brstatus":
-            return await roomStatusWithThermostat(bedroomStatus);
+            return await sharedRoomStatus(firstArg, bedroomStatus);
         case "bron":
             bedroomOn();
             return "OK";
         case "broff":
             bedroomOff();
             return "OK";
-        case "bthrxmit": {
-            const bthrcmds = parseInputData(secondArg, '_set');
-            return await bthrXmit(bthrcmds.var1, bthrcmds.var2);
-        }
-        case "bthrstatus":
-            return await roomStatusWithThermostat(bathroomStatus);
-        case "bthron":
-            bathroomSetModes(BTHR_MODE_STAY_ON).catch(() => {});
+        case "brlightson":
+            Promise.all([
+                brXmit("brlamp1on"),
+                brXmit("bed_leds_rb")
+            ]).catch(() => {});
             return "OK";
-        case "bthroff":
-            bathroomOff();
+        case "brlightsoff":
+            Promise.all([
+                brXmit("brlamp1off"),
+                brXmit("bed_leds_off")
+            ]).catch(() => {});
             return "OK";
         case "brpi":
             return await callApi(IP_ADRS.brpi, secondArg);
@@ -722,6 +765,24 @@ async function executeMain(baseWWW, firstArg, secondArg) {
         case "relaxmenu":
         case "relaxstop":
             return await callApi(IP_ADRS.brpi, firstArg, '', '');
+        
+        /// bathroom ///
+        case "bthrxmit": {
+            const bthrcmds = parseInputData(secondArg, '_set');
+            return await bthrXmit(bthrcmds.var1, bthrcmds.var2);
+        }
+        case "bthrstatus":
+            return await sharedRoomStatus(firstArg, bathroomStatus);
+        case "bthron":
+        case "bthrlightson":
+            bathroomOn();
+            return "OK";
+        case "bthroff":
+        case "bthrlightsoff":
+            bathroomOff();
+            return "OK";
+
+        /// automate functions ///
         case "sitelookup":
             return await runSiteLookup(secondArg);
         case "server":
@@ -732,6 +793,7 @@ async function executeMain(baseWWW, firstArg, secondArg) {
             } catch (err) {
                 return `weatherWidget error: ${err.message}`;
             }
+        
         default: return "executeMain: invalid command";
     }
 }

@@ -4,7 +4,7 @@
 import { registerListeners, gridButtonTemplate, dropdownButtonTemplate,
   cleanString, isNumeric, menuRow, indicator, promptWindow, onButtons, picoReplyError,
   picoRequestQueue, parsePicoNumber, readPicoLog,
-  PICO_REFUSED } from './utils.js';
+  swatchesTemplate, markSwatches, SETTINGS_WINDOW_CLASS, PICO_REFUSED } from './utils.js';
 import { openDeviceMenu, inputMenuRows, removeDropdowns, spinnerIds } from './dropdowns.js';
 
 // The room's config. key names its API commands (bthrstatus, bthron, bthroff). No amp, so
@@ -207,8 +207,6 @@ const BTHR_FADE_TIMES = [
   { code: 4, label: 'Very Long' },  // about 5 s
   { code: 5, label: 'Extra Long' }  // about 15 s
 ];
-// the fade time set, drawn larger in the theme colour (colorprompt.css, bathrm.css)
-const BTHR_DOT_ACTIVE_CLASS = 'active-swatch';
 
 // Every slider runs 0-BTHR_SLIDER_STEPS and maps to its setting on an exponential curve,
 // value = min * (max / min) ^ (position / steps), so each step changes the value by the same
@@ -257,7 +255,7 @@ function bathroomSettingsPrompt() {
     <div class="bthr__title" id="bthr__title"></div>
     <div id="bthr__settings">
       ${settingsMarkup}
-      <div class="popup-actions bthr__actions">
+      <div class="popup-actions settings-actions">
         ${gridButtonTemplate({
           buttonId: 'bthr__btn-close',
           icon: 'fas fa-times',
@@ -278,7 +276,7 @@ function bathroomSettingsPrompt() {
     <div class="popup-ctn bthr__log" id="bthr__log">
       <div class="btn-group-label bthr__log-title"><i id="bthr__log-icon"></i><span id="bthr__log-title"></span></div>
       <textarea readonly class="scroll-bar-style pico-logbox" id="bthr__logbox" spellcheck="false"></textarea>
-      <div class="popup-actions bthr__actions">
+      <div class="popup-actions settings-actions">
         ${gridButtonTemplate({
           buttonId: 'bthr__btn-logclose',
           icon: 'fas fa-times',
@@ -296,7 +294,7 @@ function bathroomSettingsPrompt() {
         })}
       </div>
     </div>
-  `);
+  `, SETTINGS_WINDOW_CLASS);
   const settingsWindow = {
     win: promptElement,
     title: document.getElementById('bthr__title'),
@@ -373,7 +371,7 @@ function bthrGroupHTML(group) {
     }
   });
   return `
-    <div class="bthr__setting" id="bthr__group-${group.id}">
+    <div class="settings-box" id="bthr__group-${group.id}">
       <div class="bthr__group-title">${group.title}</div>
       ${itemsMarkup}
     </div>`;
@@ -387,7 +385,7 @@ function bthrSettingHTML(setting) {
   const settingId = bthrSettingId(setting);
   return `
     <div class="bthr__item" id="${settingId}">
-      <div class="bthr__setting-head">
+      <div class="settings-box__head">
         <span class="bthr__label">${setting.label}</span>
         <span class="bthr__value" id="${settingId}-value">--</span>
       </div>
@@ -407,14 +405,13 @@ function bthrFadeDotId(setting, code) {
 // colour prompt's swatch style.
 function bthrFadeHTML(setting) {
   const settingId = bthrSettingId(setting);
-  let dotsMarkup = '';
-  BTHR_FADE_TIMES.forEach(fadeTime => {
-    dotsMarkup += `
-        <div class="color-swatch" id="${bthrFadeDotId(setting, fadeTime.code)}" title="${fadeTime.label}"></div>`;
-  });
+  const dotsMarkup = swatchesTemplate(BTHR_FADE_TIMES.map(fadeTime => ({
+    id: bthrFadeDotId(setting, fadeTime.code),
+    title: fadeTime.label
+  })));
   return `
     <div class="bthr__item" id="${settingId}">
-      <div class="bthr__setting-head">
+      <div class="settings-box__head">
         <span class="bthr__label">${setting.label}</span>
         <span class="bthr__value" id="${settingId}-value">--</span>
       </div>
@@ -691,10 +688,10 @@ function bthrShowValue(settingsWindow, setting, value) {
 // Draws the fade time set's dot larger in the theme colour; one the dots do not offer
 // leaves them all grey.
 function bthrMarkFadeDot(setting, code) {
-  BTHR_FADE_TIMES.forEach(fadeTime => {
-    const dot = document.getElementById(bthrFadeDotId(setting, fadeTime.code));
-    dot.classList.toggle(BTHR_DOT_ACTIVE_CLASS, fadeTime.code === code);
-  });
+  markSwatches(BTHR_FADE_TIMES.map(fadeTime => [
+    bthrFadeDotId(setting, fadeTime.code),
+    fadeTime.code === code
+  ]));
 }
 
 // while dragged: only the value beside the slider follows

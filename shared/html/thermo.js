@@ -7,7 +7,8 @@
 import { registerListeners, gridButtonTemplate, dropdownButtonTemplate,
   promptWindow, sendCmd, cleanString, isNumeric, makeElement,
   requestThrottle, picoReplyError, picoRequestQueue, parsePicoNumber, readPicoLog,
-  setDisplayById, showSpinner, PICO_REFUSED, PICO_NO_REPLY } from './utils.js';
+  setDisplayById, showSpinner, swatchesTemplate, markSwatches, SNAPPED_WINDOW_CLASS,
+  PICO_REFUSED, PICO_NO_REPLY } from './utils.js';
 import { openDropdown, removeDropdowns, beginMenuRequest,
   menuRequestCurrent, spinnerIds } from './dropdowns.js';
 import { reportNotConnected, reportException } from './error.js';
@@ -130,20 +131,18 @@ const THERMO_REFRESH = spinnerIds('thermo__refresh');
 const THERMO_BRIGHTNESS = spinnerIds('thermo__brightness');
 const THERMO_BACKLIGHT_MENU = 'thermo__backlight-menu';
 const THERMO_VIEW_MENU = 'thermo__view-menu';
-// the swatch of the colour set, drawn larger (colorprompt.css)
-const THERMO_SWATCH_ACTIVE_CLASS = 'active-swatch';
 // The log box's read-outs: what reads each, its name (capitals by CSS) and icon, and
 // whether it opens at its end.
 const THERMO_STATUS_VIEW = {
   command: `${THERMO_DEVICE}_status`,
-  title: 'Status',
-  icon: 'fad fa-terminal',
+  title: 'System Status',
+  icon: 'fad fa-tachometer',
   scrollToEnd: false
 };
 const THERMO_LOG_VIEW = {
   command: `${THERMO_DEVICE}_log`,
   title: 'System Logs',
-  icon: 'fad fa-scroll',
+  icon: 'fad fa-envelope-open-text',
   scrollToEnd: true
 };
 // on whichever of the two panels is not showing
@@ -198,12 +197,11 @@ function thermoSwatchId(code) {
 
 // one swatch per text colour, in the colour prompt's style
 function thermoSwatchesTemplate() {
-  let swatches = '';
-  THERMO_TEXT_COLORS.forEach(textColor => {
-    swatches += `
-        <div class="color-swatch" id="${thermoSwatchId(textColor.code)}" title="${textColor.label}" style="background-color: ${textColor.color}"></div>`;
-  });
-  return swatches;
+  return swatchesTemplate(THERMO_TEXT_COLORS.map(textColor => ({
+    id: thermoSwatchId(textColor.code),
+    title: textColor.label,
+    color: textColor.color
+  })));
 }
 
 // The Display panel: the colours, then the Brightness circle and its slider.
@@ -314,15 +312,15 @@ function thermoWindowTemplate(climateRooms) {
         icon: 'fas fa-times'
       })}
       ${gridButtonTemplate({
+        buttonId: 'thermo__btn-settings',
+        icon: 'fad fa-cog'
+      })}
+      ${gridButtonTemplate({
         buttonId: 'thermo__btn-refresh',
         icon: 'fad fa-sync-alt',
         ...THERMO_REFRESH,
         iconSpinner: true
-      })}
-      ${gridButtonTemplate({
-        buttonId: 'thermo__btn-settings',
-        icon: 'fad fa-cog'
-      })}
+      })}      
     </div>
   </div>
   <div class="thermo__logview ${THERMO_HIDDEN_CLASS}" id="thermo__log">
@@ -408,7 +406,8 @@ export function openThermoWindow(climateRooms) {
   }
   removeDropdowns();
   registerListeners(thermoSourceListeners(climateRooms));
-  const promptElement = promptWindow(THERMO_PROMPT_ID, thermoWindowTemplate(climateRooms));
+  const promptElement = promptWindow(THERMO_PROMPT_ID, thermoWindowTemplate(climateRooms),
+    SNAPPED_WINDOW_CLASS);
   const thermoWindow = {
     win: promptElement,
     climateRooms: climateRooms,
@@ -931,10 +930,10 @@ async function thermoSaveBacklight(thermoWindow, level) {
 
 // Draws the colour set's swatch larger; an unknown code (null) leaves them all the same.
 function thermoMarkColor(code) {
-  THERMO_TEXT_COLORS.forEach(textColor => {
-    const swatch = document.getElementById(thermoSwatchId(textColor.code));
-    swatch.classList.toggle(THERMO_SWATCH_ACTIVE_CLASS, textColor.code === code);
-  });
+  markSwatches(THERMO_TEXT_COLORS.map(textColor => [
+    thermoSwatchId(textColor.code),
+    textColor.code === code
+  ]));
 }
 
 // reads the display's colour into the swatches

@@ -6,7 +6,7 @@
 // chunk at a time, in order, so the API can append each as it lands.
 
 import { html, makeElement, onButtons, base64URLSafeEncode, sleep,
-  gridButtonTemplate } from './utils.js';
+  gridButtonTemplate, apiURL } from './utils.js';
 import { showPopup, reportException } from './error.js';
 
 const CHUNK_BYTES = 1024 * 1024;
@@ -300,11 +300,7 @@ export default class Uploader {
 
   // One request to the upload API: the parsed JSON, or null when it failed.
   async call(action, params, body = null) {
-    const query = Object.keys(params)
-      .map(name => `${name}=${params[name]}`)
-      .join('&');
-    const url = `${location.protocol}//${location.hostname}` +
-      `/api/upload?action=${action}&${query}`;
+    const url = apiURL('api/upload', { action: action, ...params });
     this.controller = new AbortController();
     try {
       const options = {

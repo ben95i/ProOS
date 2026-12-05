@@ -1,16 +1,9 @@
 /* Automate: Pixels window (pixels.js), drawn like the bathroom settings window.
    Rules resizing shared classes win by loading after them. */
 
-#pixels__prompt {
-  /* on whole pixels, so its sliders leave no line behind (see #bthr__prompt) */
-  left: round(50%, 1px);
-  transform: translate(round(-50%, 1px), var(--prompt-lift));
-  /* the bathroom settings window's width */
-  width: 302px;
-  height: auto;
-  padding: 10px 20px;
-  color: #fff;
-}
+/* #pixels__prompt is a settings window (.settings_win, main.css), the bathroom
+   settings window's size; each host is a .settings-box, its name line a
+   .settings-box__head, and its button row .settings-actions. */
 
 .pixels__title {
   font-size: 22px;
@@ -32,28 +25,6 @@
 
 .pixels__message--error {
   color: var(--alert-red);
-}
-
-/* one host, in a box drawn like the bathroom settings' */
-.pixels__host {
-  padding: 10px 12px;
-  text-align: left;
-  background-color: var(--nav-menus-color);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-}
-
-/* the gap goes above each box after the first */
-.pixels__host + .pixels__host {
-  margin-top: 12px;
-}
-
-.pixels__host-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
 }
 
 /* the * rule in main.css sets the size on every element, so each is set here */
@@ -148,13 +119,6 @@
 }
 
 /* Close and Refresh under the boxes, 18px above as below */
-.pixels__actions {
-  justify-content: center;
-  padding-top: 15px;
-  padding-left: 0;
-  padding-right: 0;
-}
-
 /* Wide enough to span the boxes: 260 - 10 (gap) - 2 x 5 (margins) = 240, 120px each. */
 .pixels__actions .button_left_txtwin {
   width: 120px;

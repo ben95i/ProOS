@@ -14,6 +14,8 @@
 //
 // new CameraView(name) then .open() / .close() / .toggleFullscreen().
 
+import { apiURL } from './utils.js';
+
 export default class CameraView {
 
   static STREAM_PATH = 'api/camera';
@@ -115,7 +117,7 @@ export default class CameraView {
   // the API's stream URL for this camera
   streamURL() {
     const name = encodeURIComponent(this.cameraName);
-    return `${location.protocol}//${location.hostname}/${CameraView.STREAM_PATH}/${name}`;
+    return apiURL(`${CameraView.STREAM_PATH}/${name}`);
   }
 
   //// the window ////

@@ -12,9 +12,19 @@ WWW_GROUP="www-data"
 ##   $MINCACHE/min/<path>  the minified output produced from it
 ## Changed  = new file differs from its src/ copy
 ## Removed  = a src/ entry with nothing at the matching path in $WWWPATH
+## The compressors' options are kept in $MINCACHE/options.txt; when they change,
+## every stored output is dropped, so each file is compressed again with them.
 MIN_SRCDIR="$MINCACHE/src"
 MIN_OUTDIR="$MINCACHE/min"
+MIN_OPTIONS_FILE="$MINCACHE/options.txt"
+# --mangle shortens local names only: top-level and exported names stay as written
+JS_MIN_OPTIONS=(--warn --compress --mangle)
+MIN_OPTIONS="uglifyjs ${JS_MIN_OPTIONS[*]} | yui-compressor"
 mkdir -p "$MINCACHE"
+if [ "$(cat "$MIN_OPTIONS_FILE" 2>/dev/null)" != "$MIN_OPTIONS" ]; then
+  rm -rf "$MIN_OUTDIR"
+  printf '%s\n' "$MIN_OPTIONS" > "$MIN_OPTIONS_FILE"
+fi
 mkdir -p "$MIN_SRCDIR" "$MIN_OUTDIR"
 MIN_BEFORE_TOTAL=0
 MIN_AFTER_TOTAL=0
@@ -56,7 +66,7 @@ for MINFILE in "$WWWPATH"/styles/*.css "$WWWPATH"/*.js; do
 
   case "$MINFILE" in
     *.css) yui-compressor "$MINFILE" > "$MINFILE.tmp" ;;
-    *)     uglifyjs --warn --compress --output "$MINFILE.tmp" -- "$MINFILE" ;;
+    *)     uglifyjs "${JS_MIN_OPTIONS[@]}" --output "$MINFILE.tmp" -- "$MINFILE" ;;
   esac
   MIN_RC=$?
 

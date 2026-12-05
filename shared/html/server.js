@@ -8,9 +8,9 @@
 
 import { classDisplay, base64URLSafeEncode, html, savePOST, promptWindow, onButtons,
   setDisplayById, registerListeners, gridButtonTemplate, dropdownButtonTemplate,
-  textBoxTemplate, GoToExtPage, onDemandModule } from './utils.js';
+  textBoxTemplate, GoToExtPage, onDemandModule, apiURL, readEventStream } from './utils.js';
 import { removeDropdowns, openDropdown } from './dropdowns.js';
-import { HttpError, reportError, reportException, reportNotConnected,
+import { reportError, reportException, reportNotConnected,
   showPopup } from './error.js';
 import { EXT_PAGES } from './opts.js';
 import Uploader from './upload.js';
@@ -478,44 +478,19 @@ function outputFileName(command) {
   return `${fileName}.out.save`;
 }
 
-// the stream's address: http://automate.home/api/svrcmd?cmd=syslog&out=syslog.out.save&arg=
+// the stream's address: /api/svrcmd?cmd=syslog&out=syslog.out.save&arg=
 function outputStreamURL(command, commandArg, outputFile) {
-  const queryText = new URLSearchParams({ cmd: command, out: outputFile, arg: commandArg });
-  return `${location.protocol}//${location.hostname}/${OUTPUT_PATH}?${queryText}`;
+  return apiURL(OUTPUT_PATH, { cmd: command, out: outputFile, arg: commandArg });
 }
 
 // Starts the command and writes its output into the window as each event arrives (one
 // JSON event per line, see shared/nodeapi/svrcmd.js), shown or hidden, until it ends or
 // fails.
 async function followCommandOutput(run, command, commandArg, outputFile) {
-  let finished = false;
   try {
-    const response = await fetch(outputStreamURL(command, commandArg, outputFile), {
-      cache: 'no-store',
-      signal: run.abortController.signal
-    });
-    if (!response.ok || !response.body) {
-      const answerText = await response.text();
-      throw new HttpError(response.status, answerText);
-    }
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let pending = '';
-    while (!finished) {
-      const { value, done } = await reader.read();
-      if (done) {
-        break;
-      }
-      pending += decoder.decode(value, { stream: true });
-      const lines = pending.split('\n');
-      // the last piece is a line still arriving
-      pending = lines.pop();
-      for (const line of lines) {
-        if (line.trim() !== '' && readOutputLine(run, line)) {
-          finished = true;
-        }
-      }
-    }
+    const streamURL = outputStreamURL(command, commandArg, outputFile);
+    const finished = await readEventStream(streamURL, run.abortController.signal,
+      (outputEvent) => readOutputEvent(run, outputEvent));
     if (!finished) {
       run.outcome = RUN_FAILED;
       reportNotConnected(run.what, OUTPUT_CUT_SHORT);
@@ -534,9 +509,7 @@ async function followCommandOutput(run, command, commandArg, outputFile) {
 }
 
 // Acts on one event of the stream; true once it is the last ('done' or 'error').
-// A line that is not JSON throws, ending the read as an exception.
-function readOutputLine(run, line) {
-  const outputEvent = JSON.parse(line);
+function readOutputEvent(run, outputEvent) {
   switch (outputEvent.type) {
     case 'waiting':
       // another command holds the output file, on this page or another user's

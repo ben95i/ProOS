@@ -49,6 +49,14 @@
   --sec-60-black:  color-mix(in srgb, var(--nav-menus-color) 60%, #000);
   --red-trans-35:  color-mix(in srgb, var(--alert-red), transparent 35%);
   --menu-glow: 0px 0px 2px #fff, 0px 0px 7px var(--main-40-white), 0px 0px 16px var(--main-color);
+  /* the theme colour darkened: the main grid's buttons while a window is open
+     (groups.css) */
+  --main-dim: color-mix(in srgb, var(--main-color) 45%, #000);
+  /* Layers. winstack.js gives each window and floating menu its z-index as it is
+     shown, counting up from --stack-base-z, so the newest is always on top; no
+     window sets its own. The message and volume popups stand above them all. */
+  --stack-base-z: 1000;
+  --popup-z: 10000;
   /* Prompt windows stand in the space between the top bar and the screen's bottom
      edge: the room kept clear above them (the bar's 5px margin and 60px height and a
      5px gap) and below them. */
@@ -261,10 +269,6 @@ input[type="checkbox"] {
   background-color: var(--main-trans-50);
 }
 
-.button__med {
-  height: var(--window-button-height);
-}
-
 .button__sml {
   width: 110px;
   height: var(--window-button-height);
@@ -279,17 +283,6 @@ input[type="checkbox"] {
 
 .large__icon {
   font-size: 38px;
-}
-
-/* a word on its own line under a button's large icons, set a little apart and a little
-   smaller than a button's label (22px), centred as the button's text is */
-.button__caption {
-  display: block;
-  margin-top: 6px;
-  font-size: 20px;
-  /* even, so the label (38px icons, 6px, 24px) leaves whole space above and below it in
-     the button: (100 - 2 × 1 - 68) / 2 = 15, plus the 1px padding = 16 */
-  line-height: 24px;
 }
 
 /*
@@ -445,9 +438,28 @@ input[type="checkbox"] {
   max-height: var(--prompt-space-height);
   overflow-y: auto;
   color: #fff;
-  z-index: 991;
   text-decoration: none;
   text-align: center;
+}
+
+/* A window holding sliders (the bathroom settings, Pixels and thermostat windows,
+   SNAPPED_WINDOW_CLASS in utils.js), centred on whole pixels where the browser can round.
+   On a half pixel (an odd window or screen width) a slider's fill, which is its thumb's
+   wide box-shadow, can leave a light line along the slider. The top and lift
+   (--prompt-top, --prompt-lift) are rounded already. Two classes, so it wins over
+   .prompt_win wherever that is set. */
+.prompt_win.prompt_win--snapped {
+  left: round(50%, 1px);
+  transform: translate(round(-50%, 1px), var(--prompt-lift));
+}
+
+/* A settings window: the bathroom settings and Pixels windows (SETTINGS_WINDOW_CLASS),
+   as wide as three window buttons (260px, face to wall) plus 20px padding and 1px
+   border each side. */
+.prompt_win.settings_win {
+  width: 302px;
+  height: auto;
+  padding: 10px 20px;
 }
 
 .popup-win {
@@ -456,7 +468,6 @@ input[type="checkbox"] {
   bottom: 10px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 990;
   border: 1px solid var(--border-color);
   border-radius: 15px;
   background-color: var(--sec-black-40);
@@ -479,6 +490,37 @@ input[type="checkbox"] {
   padding-right: 5px;
   justify-content: flex-end;
   gap: 10px;
+}
+
+/* a settings window's button row: centred, spanning box edge to box edge */
+.settings-actions {
+  justify-content: center;
+  padding-top: 15px;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* one group in a settings window (a light's settings, a LED host), in a box drawn like
+   the colour prompt's hex row; the gap goes above each box after the first */
+.settings-box {
+  padding: 10px 12px;
+  text-align: left;
+  background-color: var(--nav-menus-color);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.settings-box + .settings-box {
+  margin-top: 12px;
+}
+
+/* a line in a box: its name on the left, its value or link on the right */
+.settings-box__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
 }
 
 .popup-ctn textarea {
@@ -642,7 +684,7 @@ html.theme-light .button:not(.red_btn_menu) {
   left: 50%;
   margin-left: -85px;
   padding: 8px;
-  z-index: 999;
+  z-index: var(--popup-z);
   overflow: hidden;
   resize: none;
 }

@@ -5,9 +5,10 @@
  */
 
 /* Placed as a .prompt_win: fixed, centred across the screen, placed down the space
-   under the top bar by its own height and never taller than that space, scrolling
-   inside when it does not fit. Its content stands at the top, so a scrolled window
-   starts at its title. */
+   under the top bar by its own height and never taller than that space. A column, so
+   when it does not fit the palette shrinks and scrolls inside (.color-grid); only once
+   the palette is down to its least height does the window itself scroll, its content
+   standing at the top so a scrolled window starts at its title. */
 #color-popup {
   display: none;
   position: fixed;
@@ -23,15 +24,24 @@
   background-color:#000;
   overflow-x: hidden;
   overflow-y: auto;
-  align-items: flex-start;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
 }
 
+/* shrinks with the window, so the palette inside it can */
 .color-popup-content {
   width: 300px;
+  min-height: 0;
+  flex: 0 1 auto;
   padding: 10px 20px;
   display: flex;
   flex-direction: column;
+}
+
+/* every part but the palette keeps its height */
+.color-popup-content > * {
+  flex-shrink: 0;
 }
 
 .color-popup-title {
@@ -119,6 +129,15 @@
 
 #slider-hue.slider-wide::-webkit-slider-thumb {
   box-shadow: none;
+}
+
+/* The one part that gives up height when the window is short, scrolling its swatches;
+   it keeps at least one row of them. */
+.color-popup-content > .color-grid {
+  flex: 0 1 auto;
+  min-height: 80px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .color-grid {

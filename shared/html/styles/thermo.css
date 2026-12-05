@@ -46,9 +46,7 @@
   --group-clear: var(--thermo-gap);
   --group-gap: var(--thermo-gap);
   --group-label-gap: var(--thermo-gap);
-  /* on whole pixels, so its backlight slider leaves no line behind (see #bthr__prompt) */
-  left: round(50%, 1px);
-  transform: translate(round(-50%, 1px), var(--prompt-lift));
+  /* centred on whole pixels by .prompt_win--snapped (main.css), for its backlight slider */
   height: var(--thermo-window-height);
   display: grid;
   grid-template-rows: minmax(0, 1fr);

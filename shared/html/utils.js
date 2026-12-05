@@ -19,6 +19,26 @@ function encodeArg(value) {
     '%' + ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));
 }
 
+// The address of an API route on the device that served the page, from its root, so
+// it keeps the page's scheme, host and port. params, when given, become the query in
+// their order, each value encoded by encodeArg().
+// apiURL('api/read', { file: 'lists.save' }) -> '/api/read?file=lists.save'
+// apiURL('api/netscan') -> '/api/netscan'
+export function apiURL(route, params = null) {
+  const routeURL = `/${route}`;
+  if (params === null) {
+    return routeURL;
+  }
+  const queryPairs = Object.entries(params).map(([name, value]) => `${name}=${encodeArg(value)}`);
+  return `${routeURL}?${queryPairs.join('&')}`;
+}
+
+// The command URL sendCmd() asks: commandURL('main', 'relaxmenu') ->
+// '/api?var=&arg=relaxmenu&action=main'
+export function commandURL(act, arg1, arg2 = '') {
+  return apiURL('api', { var: arg2, arg: arg1, action: act });
+}
+
 // Fetches a URL and answers its text; an error status throws HttpError.
 export async function fetchAnswer(url) {
   const response = await fetch(url, { method: 'GET' });
@@ -33,8 +53,7 @@ export async function fetchAnswer(url) {
 // options.quiet logs it to the console only.
 // sendCmd('main', 'brxmit', 'brtvon')
 export async function sendCmd(act, arg1, arg2 = '', options = {}) {
-  const url = location.protocol + "//" + location.hostname + "/api?var=" +
-    encodeArg(arg2) + "&arg=" + encodeArg(arg1) + "&action=" + encodeArg(act);
+  const url = commandURL(act, arg1, arg2);
   try {
     const answerText = await fetchAnswer(url);
     return JSON.parse(answerText);
@@ -49,8 +68,43 @@ export async function sendCmd(act, arg1, arg2 = '', options = {}) {
   }
 }
 
-// Reads a menu's rows at a full URL as text; undefined with the failure reported.
-// loadMenu('https://automate.home/api?var=&arg=relaxmenu&action=main')
+// Reads a stream of JSON events, one per line (application/x-ndjson), handing each to
+// onEvent as it arrives, until onEvent answers true for the last one. Answers true when
+// it did, false when the stream ended first (cut short). An error status throws
+// HttpError, a line that is not JSON throws, and aborting through signal throws an
+// AbortError, all for the caller to report.
+// await readEventStream(apiURL('api/netscan'), controller.signal, scanEvent => scanEvent.type === 'done')
+export async function readEventStream(url, signal, onEvent) {
+  const response = await fetch(url, { cache: 'no-store', signal: signal });
+  if (!response.ok || !response.body) {
+    const answerText = await response.text();
+    throw new HttpError(response.status, answerText);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) {
+      return false;
+    }
+    pending += decoder.decode(value, { stream: true });
+    const lines = pending.split('\n');
+    // the last piece is a line still arriving
+    pending = lines.pop();
+    for (const line of lines) {
+      if (line.trim() === '') {
+        continue;
+      }
+      if (onEvent(JSON.parse(line)) === true) {
+        return true;
+      }
+    }
+  }
+}
+
+// Reads a menu's rows at a URL as text; undefined with the failure reported.
+// loadMenu(commandURL('main', 'relaxmenu'))
 export async function loadMenu(url) {
   const fileName = fileNameOf(url);
   try {
@@ -145,7 +199,7 @@ export async function readPicoLog(win, request, replyError, command, scrollToEnd
 
 // read / write URL for one file on the device: fileURL('read', 'lists.save')
 export function fileURL(action, file) {
-  return `${location.protocol}//${location.hostname}/api/${action}?file=${file}`;
+  return apiURL(`api/${action}`, { file: file });
 }
 
 // the file a fileURL() names: '…/api/read?file=lists.save' -> 'lists.save'
@@ -418,12 +472,48 @@ export function removeWindow(id) {
   }
 }
 
-// Draws a centred prompt window: promptWindow('bed__prompt', '<div>Bed</div>')
+// A prompt window centred on whole pixels, for a window holding sliders (main.css)
+export const SNAPPED_WINDOW_CLASS = 'prompt_win prompt_win--snapped';
+// a settings window in the bathroom settings' size, also centred on whole pixels
+export const SETTINGS_WINDOW_CLASS = `${SNAPPED_WINDOW_CLASS} settings_win`;
+
+// Draws a centred prompt window: promptWindow('bed__prompt', '<div>Bed</div>'), or with
+// its classes: promptWindow('pixels__prompt', markup, SETTINGS_WINDOW_CLASS)
 export function promptWindow(id, markup, className = 'prompt_win') {
   const win = makeElement('div', className, markup);
   win.id = id;
   document.body.appendChild(win);
   return win;
+}
+
+// the class that draws a swatch larger, as the one set (colorprompt.css)
+const SWATCH_ACTIVE_CLASS = 'active-swatch';
+
+// A row's worth of swatches in the colour prompt's style (.color-swatch), one per entry,
+// filled with its colour when it has one:
+// swatchesTemplate([{ id: 'thermo__swatch-0', title: 'White', color: '#ffffff' }])
+export function swatchesTemplate(swatches) {
+  let swatchesMarkup = '';
+  swatches.forEach(swatch => {
+    let colorAttribute = '';
+    if (swatch.color) {
+      colorAttribute = ` style="background-color: ${swatch.color}"`;
+    }
+    swatchesMarkup += `
+        <div class="color-swatch" id="${swatch.id}" title="${swatch.title}"${colorAttribute}></div>`;
+  });
+  return swatchesMarkup;
+}
+
+// Draws the picked swatch larger and the rest as they are; none picked leaves them all
+// the same. markSwatches([['thermo__swatch-0', false], ['thermo__swatch-2', true]])
+export function markSwatches(swatchStates) {
+  swatchStates.forEach(([swatchId, picked]) => {
+    const swatch = document.getElementById(swatchId);
+    if (swatch) {
+      swatch.classList.toggle(SWATCH_ACTIVE_CLASS, picked === true);
+    }
+  });
 }
 
 // Opens a URL in a new tab: GoToExtPage('media.home')

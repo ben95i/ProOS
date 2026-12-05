@@ -6,9 +6,10 @@
 // count All, Online, Offline and Tracked, and pick which the list shows; Close, Back and
 // Refresh under it. State is on App.lanScanner while open.
 
-import { makeElement, onButtons, gridButtonTemplate, showSpinner } from './utils.js';
+import { makeElement, onButtons, gridButtonTemplate, showSpinner, apiURL,
+  readEventStream } from './utils.js';
 import { spinnerIds } from './dropdowns.js';
-import { HttpError, reportError, reportException, reportNotConnected } from './error.js';
+import { reportError, reportException, reportNotConnected } from './error.js';
 
 // The scan, one JSON event per line:
 //   {"type":"start","range":"192.168.1.0/24"}
@@ -197,11 +198,6 @@ export function closeLanScanner() {
 
 //// the scan ////
 
-// the scan's address: http://automate.home/api/netscan
-function lanScanURL() {
-  return `${location.protocol}//${location.hostname}/${LANSCAN_PATH}`;
-}
-
 // Clears the list and reads a new scan, each host drawn as its line arrives; the Refresh
 // spinner turns in the icon's place until the scan ends. A scan already running on the server is joined.
 async function startLanScan(lanScanner) {
@@ -215,36 +211,16 @@ async function startLanScan(lanScanner) {
   clearRows(lanScanner);
   lanScanner.failed = false;
   setScanning(lanScanner, true);
-  let finished = false;
   try {
-    const response = await fetch(lanScanURL(), {
-      cache: 'no-store',
-      signal: abortController.signal
-    });
-    if (!response.ok || !response.body) {
-      const answerText = await response.text();
-      throw new HttpError(response.status, answerText);
-    }
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let pending = '';
-    while (!finished) {
-      const { value, done } = await reader.read();
+    const finished = await readEventStream(apiURL(LANSCAN_PATH), abortController.signal, (scanEvent) => {
+      // a newer scan took over: this one reads no further
       if (sequence !== lanScanner.scanSeq) {
-        return;
+        return true;
       }
-      if (done) {
-        break;
-      }
-      pending += decoder.decode(value, { stream: true });
-      const lines = pending.split('\n');
-      // the last piece is a line still arriving
-      pending = lines.pop();
-      for (const line of lines) {
-        if (line.trim() !== '' && readScanLine(lanScanner, line)) {
-          finished = true;
-        }
-      }
+      return readScanEvent(lanScanner, scanEvent);
+    });
+    if (sequence !== lanScanner.scanSeq) {
+      return;
     }
     if (!finished) {
       reportNotConnected(LANSCAN_WHAT, LANSCAN_CUT_SHORT);
@@ -265,10 +241,8 @@ async function startLanScan(lanScanner) {
   setScanning(lanScanner, false);
 }
 
-// Acts on one line of the scan; true once it is the last ('done' or 'error').
-// A line that is not JSON throws, ending the read as an exception.
-function readScanLine(lanScanner, line) {
-  const scanEvent = JSON.parse(line);
+// Acts on one event of the scan; true once it is the last ('done' or 'error').
+function readScanEvent(lanScanner, scanEvent) {
   switch (scanEvent.type) {
     case LANSCAN_EVENT_START:
       lanScanner.title.textContent = `${LANSCAN_TITLE} · ${fieldText(scanEvent.range)}`;

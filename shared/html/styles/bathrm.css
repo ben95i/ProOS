@@ -3,20 +3,8 @@
 /* Bathroom Settings Window. Built from .slider-wide, .popup-ctn and
    .button_left_txtwin; rules resizing those win by loading after them. */
 
-#bthr__prompt {
-  /* Centred on whole pixels where the browser can round. On a half pixel (an odd window
-     or screen width) a slider's fill, which is its thumb's wide box-shadow, can leave a
-     light line along the slider. The Pixels and thermostat windows do the same; the
-     top and lift (--prompt-top, --prompt-lift) are rounded already. */
-  left: round(50%, 1px);
-  transform: translate(round(-50%, 1px), var(--prompt-lift));
-  /* as wide as its three buttons (260px, face to wall) plus 20px padding and 1px
-     border each side */
-  width: 302px;
-  height: auto;
-  padding: 10px 20px;
-  color: #fff;
-}
+/* #bthr__prompt is a settings window (.settings_win, main.css): centred on whole pixels,
+   as wide as its three buttons. */
 
 /* the log or sensor read-out: double width, never wider than the screen, with the
    thermostat window's 10px from its edge to the box */
@@ -48,19 +36,8 @@
   color: var(--alert-red);
 }
 
-/* one light's group of settings, in a box drawn like the colour prompt's hex row */
-.bthr__setting {
-  padding: 10px 12px;
-  text-align: left;
-  background-color: var(--nav-menus-color);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-}
-
-/* the gap goes above each box after the first */
-.bthr__setting + .bthr__setting {
-  margin-top: 12px;
-}
+/* one light's group of settings is a .settings-box, its lines .settings-box__head
+   (main.css) */
 
 /* the light a group's settings belong to, over them */
 .bthr__group-title {
@@ -82,14 +59,6 @@
 .bthr__item.is-disabled {
   opacity: .4;
   pointer-events: none;
-}
-
-.bthr__setting-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
 }
 
 /* the * rule in main.css sets the size on every element, so both are set here */
@@ -134,14 +103,6 @@
 /* centred under the boxes */
 /* 18px above the buttons, as below them: a button's 8px margin plus the window's
    10px padding */
-.bthr__actions {
-  justify-content: center;
-  padding-top: 15px;
-  /* no side padding: the row spans box edge to box edge */
-  padding-left: 0;
-  padding-right: 0;
-}
-
 /* a window column (.popup-ctn, main.css) cut down; hidden until Log or Sensor shows it */
 .bthr__log {
   display: none;

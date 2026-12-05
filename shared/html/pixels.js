@@ -4,7 +4,8 @@
 // on App.pixelsWindow while open.
 
 import { sendCmd, promptWindow, onButtons,
-  makeElement, requestThrottle, gridButtonTemplate, showSpinner } from './utils.js';
+  makeElement, requestThrottle, gridButtonTemplate, showSpinner,
+  SETTINGS_WINDOW_CLASS } from './utils.js';
 import { removeDropdowns, spinnerIds, SLIDER_MS } from './dropdowns.js';
 import { LED_EFFECTS } from './opts.js';
 
@@ -67,7 +68,7 @@ export function openPixelsWindow() {
   const promptElement = promptWindow(PIXELS_PROMPT_ID, `
     <div class="pixels__title">${PIXELS_TITLE}</div>
     <div class="pixels__hosts scroll-bar-style" id="pixels__hosts"></div>
-    <div class="popup-actions pixels__actions">
+    <div class="popup-actions settings-actions pixels__actions">
       ${gridButtonTemplate({
         buttonId: 'pixels__btn-close',
         icon: 'fas fa-times',
@@ -81,7 +82,7 @@ export function openPixelsWindow() {
         buttonClass: PIXELS_BUTTON_CLASS
       })}
     </div>
-  `);
+  `, SETTINGS_WINDOW_CLASS);
   const pixelsWindow = {
     win: promptElement,
     hostList: document.getElementById('pixels__hosts'),
@@ -210,10 +211,10 @@ function pixelsShowMessage(pixelsWindow, text, isError) {
 // status is read. Built node by node, as names and URLs are file text.
 // Answers { name, url, box, stateLine, stateKey, slider, slideFrame, dragging, readSeq, saveSeq }.
 function pixelsHostBox(pixelsWindow, host, hostIndex) {
-  const box = makeElement('div', 'pixels__host');
+  const box = makeElement('div', 'settings-box pixels__host');
   box.id = `pixels__host-${hostIndex}`;
   box.classList.add(PIXELS_LOADING_CLASS);
-  const head = makeElement('div', 'pixels__host-head');
+  const head = makeElement('div', 'settings-box__head pixels__host-head');
   const nameColumn = makeElement('div', 'pixels__name');
   const label = makeElement('span', 'pixels__label');
   label.textContent = host.name;

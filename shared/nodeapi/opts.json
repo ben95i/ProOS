@@ -1,8 +1,8 @@
 {
   "ledHosts": [
-    ["http://192.168.1.22:80", "Kitchen"],
-    ["http://192.168.1.23:80", "LEDgrid"],
-    ["http://192.168.1.12:80", "LEDwall"]
+    ["http://ktchpi.home:80", "Kitchen"],
+    ["http://ledgrid.home:80", "LEDgrid"],
+    ["http://ledwall.home:80", "LEDwall"]
   ],
   "ledShuffle": [
     "miami",
@@ -61,9 +61,9 @@
     "ktchpi.home",
     "xana.home",
     "supermicro.home",
-    "BathroomLight.home",
-    "LivingRoomLamp1.home",
-    "SmartThermo.home",
-    "U7.home"
+    "bathroomlight.home",
+    "livingroomlamp1.home",
+    "smartthermo.home",
+    "u7.home"
   ]
 }

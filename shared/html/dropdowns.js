@@ -4,7 +4,7 @@
 // What only the page knows is handed in through configureMenus().
 
 import { classDisplay, cleanString, splitMenuData, isNumeric, splitByDelimiter,
-  sendCmd, loadMenu, makeElement, setSpinner, menuRow,
+  sendCmd, loadMenu, commandURL, makeElement, setSpinner, menuRow,
   indicator, requestThrottle, dropdownButtonTemplate } from './utils.js';
 import { reportException, reportNotConnected, logError } from './error.js';
 import { LED_EFFECTS } from './opts.js';
@@ -516,9 +516,7 @@ export function showLedEffectMenu() {
 
 // a menu whose rows come back from a device API call
 export function showDynAPIMenu(menuId) {
-  const url = location.protocol + "//" + location.hostname +
-    "/api?var=&arg=" + menuId + "&action=main";
-  fillDropdown(menuId, () => loadMenu(url));
+  fillDropdown(menuId, () => loadMenu(commandURL('main', menuId)));
 }
 
 // the ids of a device menu button's label and spinner, for dropdownButtonTemplate()
@@ -649,8 +647,8 @@ function powerMenuRows(menu, target, state, level) {
   }
   // the brightness slider and its buttons
   rows += menuRow(`${state}~${target}~${menu}`, 'slidercust', '');
-  rows += menuRow(`main~${customLeds.hostDevice}~${customLeds.pauseCmd}`, 'pause', 'Pause');
   rows += menuRow(`main~${customLeds.hostDevice}~${customLeds.offCmd}`, 'off', 'Off');
+  rows += menuRow(`main~${customLeds.hostDevice}~${customLeds.pauseCmd}`, 'pause', 'Pause');
   return rows;
 }
 
