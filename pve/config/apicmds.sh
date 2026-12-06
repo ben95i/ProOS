@@ -88,7 +88,7 @@ case "$CMD" in
     ;;
 esac
 
-## Archive Region
+## Archive (gocryptfs, shared by the files LXC as Archive)
 if [ "$CMD" == "mnt_arch_region" ]; then
   REQUIRE_RAMDISK
   MNT_FUSEFS "Archive"

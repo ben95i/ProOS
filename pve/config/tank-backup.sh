@@ -826,7 +826,7 @@ function MAKE_JOB_DIR() {
 ## Sets syncSource, syncSanity, syncFolder and syncExcludes for one share of a pool:
 ## where it comes from on tank, a path it always holds (so an unmounted datastore is
 ## never mirrored over a backup with --delete), its folder on the pool, and what a usb*
-## pool leaves out (disk images, the Archive region's files, Games).
+## pool leaves out (disk images, Games).
 ## Usage: SHARE_SETTINGS <pool> <Data|Regions|Media>
 function SHARE_SETTINGS() {
   local poolName="$1"

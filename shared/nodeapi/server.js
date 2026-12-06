@@ -31,7 +31,7 @@ const maxReadSize = 256 * 256;
 const regex = /^[A-Za-z0-9_.#%@&-]*$/;
 const baseWWW = '/var/www/html';
 // .save files the page writes but /api/read never answers: the passphrases the host's
-// jobs read (the backup drives' key, the Archive region's gocryptfs passfile)
+// jobs read (the backup drives' key, the Archive's gocryptfs passfile)
 const UNREADABLE_FILES = ['bkppwd.save', 'fusearch.save'];
 
 // saved state and command output live under ram/

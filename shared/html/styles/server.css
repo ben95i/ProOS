@@ -173,7 +173,7 @@
  */
 
 /* The lists window's password dialog (lists.css) over the options window: half its
-   padding above and below, so it fits over the regions panel's two rows. */
+   padding above and below. */
 #svropt__pwd .list__dialog {
   padding-top: 10px;
   padding-bottom: 10px;

@@ -71,10 +71,9 @@ IS_IGNORED() {
 ## The website's Server window (shared/html/server.js, SERVER_COMMANDS)
 ## names the same shared files for the commands below.
 outputRoutes=(
-    ## every region attach and detach shares one file, one at a time
-    "unmnt_all|regions.out.save.txt|replace"
-    "mnt_*_region|regions.out.save.txt|replace"
-    "unmnt_*_region|regions.out.save.txt|replace"
+    ## the Archive's attach and detach share one file, one at a time
+    "mnt_arch_region|regions.out.save.txt|replace"
+    "unmnt_arch_region|regions.out.save.txt|replace"
     ## the backup wizard: each job begins its log afresh itself
     ## (tank-backup.sh), and a refusal or a cancel must reach the running
     ## job's log at once, so it is never emptied or waited on here
@@ -85,7 +84,7 @@ outputRoutes=(
 ## outputRoutes, or <command>.out.save.txt with replace.
 ## Usage: ROUTE_OUTPUT <command>
 ##   e.g. ROUTE_OUTPUT startxana       -> startxana.out.save.txt|replace
-##        ROUTE_OUTPUT mnt_ram_region  -> regions.out.save.txt|replace
+##        ROUTE_OUTPUT mnt_arch_region -> regions.out.save.txt|replace
 ROUTE_OUTPUT() {
     local commandName="$1"
     local outputRoute

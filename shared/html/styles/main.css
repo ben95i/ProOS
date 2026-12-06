@@ -272,10 +272,6 @@ input[type="checkbox"] {
     opacity 0.05s ease;
 }
 
-.dark_btn {
-  background-color: var(--main-trans-50);
-}
-
 .button__sml {
   width: 110px;
   height: var(--window-button-height);

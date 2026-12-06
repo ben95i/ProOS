@@ -5,10 +5,10 @@
 //   GET /api/svrcmd?cmd=<command>&out=<output file>&arg=<argument>
 // starts the command and follows its output file, ram/<out>.txt, sending one
 // JSON event per line (application/x-ndjson) as the output grows:
-//   {"type":"waiting","command":"mnt_ram_region"}   another command holds the
+//   {"type":"waiting","command":"mnt_arch_region"}  another command holds the
 //                                                    file; this one starts after it
-//   {"type":"start","command":"mnt_arch_region"}    the run began
-//   {"type":"text","text":"attaching archive...\n"} new output, whole lines
+//   {"type":"start","command":"unmnt_arch_region"}  the run began
+//   {"type":"text","text":"detaching archive...\n"} new output, whole lines
 //   {"type":"done","code":0}                         the run ended, its exit code
 //   {"type":"error","message":"..."}                 it did not start, or its
 //                                                    output was lost
@@ -25,9 +25,10 @@
 // file and hands it to everyone who asks:
 //   - a request for the command already running on its file joins that run: it
 //     is sent every event so far, then the live ones, and no second run starts;
-//   - a request for another command on a file in use (the region commands share
-//     regions.out.save.txt) is told it is waiting, and starts once that run ends,
-//     so no run's output is emptied away while someone is reading it;
+//   - a request for another command on a file in use (the Archive's attach and
+//     detach share regions.out.save.txt) is told it is waiting, and starts once
+//     that run ends, so no run's output is emptied away while someone is reading
+//     it;
 //   - a run is followed to its end even when every page has gone, so a page
 //     opened later can join it, and the file's next run waits for it.
 //
@@ -213,7 +214,7 @@ class CommandRun {
     }
 
     // Sends an event to every page following and keeps it for later ones.
-    // run.send({ type: 'text', text: 'detached all region(s).\n' })
+    // run.send({ type: 'text', text: 'detaching archive...\n' })
     send(event) {
         if (this.finished) {
             return;

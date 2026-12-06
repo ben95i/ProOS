@@ -1,4 +1,4 @@
-// LAN Scanner (Server > Options > Network > LAN Scanner): GET /api/netscan
+// LAN Scanner (Server > Options > Scanner): GET /api/netscan
 // streams one scan of the LAN to the page as it happens, one JSON event per
 // line. The tracked hosts in opts.json are checked at once, SSH first
 // then a ping, and each is sent the moment its check ends; nmap runs beside

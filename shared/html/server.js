@@ -1,5 +1,5 @@
-// Automate - Server window: the options window and its panels (the server's main and
-// regions, or a Pi's one), opened by the Server button or a Pi's System row. A panel's
+// Automate - Server window: the options window and its panels (the server's main, or a
+// Pi's one), opened by the Server button or a Pi's System row. A panel's
 // command runs at once and its output streams into the command output window
 // (/api/svrcmd), which goes back to the panel it came from once closed; the Archive's
 // attach asks for its password first, over the options window. Also the windows the
@@ -16,7 +16,7 @@ import { EXT_PAGES } from './opts.js';
 import Uploader from './upload.js';
 import { SSIDpwd } from './wifi.js';
 
-// the Archive region's gocryptfs passfile, ram/fusearch.save.txt on the host
+// the Archive's gocryptfs passfile, ram/fusearch.save.txt on the host
 const ARCHIVE_PASSWORD_FILE = 'fusearch.save';
 const OPTIONS_WINDOW_CLASS = 'svropt__prompt';
 const OPTIONS_PANEL_CONTAINER_ID = 'svropt-panel-container';
@@ -27,7 +27,9 @@ const OPTION_BUTTON_CLASS = 'svropt_button';
 // output shares a file, that file (ram/<file>.out.save.txt; any other command's is
 // <command>.out.save.txt). These shared files are the ones the host's file-monitor.sh
 // (outputRoutes) writes the same commands to.
-const REGIONS_OUTPUT_FILE = 'regions';
+// the Archive's attach and detach, which wait for each other (the host's routes name
+// the file regions.out.save.txt)
+const ARCHIVE_OUTPUT_FILE = 'regions';
 const SERVER_COMMANDS = {
   startatalk:        { title: 'AFP Start' },
   stopatalk:         { title: 'AFP Stop' },
@@ -39,13 +41,8 @@ const SERVER_COMMANDS = {
   stopunifi:         { title: 'UniFi Stop' },
   syslog:            { title: 'System Status' },
   rebootrouter:      { title: 'Router Reboot' },
-  mnt_arch_region:   { title: 'Archive Attach', outputFile: REGIONS_OUTPUT_FILE },
-  unmnt_arch_region: { title: 'Archive Detach', outputFile: REGIONS_OUTPUT_FILE },
-  mnt_snap_region:   { title: 'Snapshots Attach', outputFile: REGIONS_OUTPUT_FILE },
-  unmnt_snap_region: { title: 'Snapshots Detach', outputFile: REGIONS_OUTPUT_FILE },
-  mnt_ram_region:    { title: 'RAM Disk Attach', outputFile: REGIONS_OUTPUT_FILE },
-  unmnt_ram_region:  { title: 'RAM Disk Detach', outputFile: REGIONS_OUTPUT_FILE },
-  unmnt_all:         { title: 'Detach All', outputFile: REGIONS_OUTPUT_FILE },
+  mnt_arch_region:   { title: 'Archive Attach', outputFile: ARCHIVE_OUTPUT_FILE },
+  unmnt_arch_region: { title: 'Archive Detach', outputFile: ARCHIVE_OUTPUT_FILE },
   pve_listsnaps:     { title: 'Snapshots List' },
   client:            { title: 'Client Mode' },
   apd:               { title: 'Hotspot Mode' },
@@ -85,7 +82,7 @@ const RUNNING_BAR_STATES = {
   [RUN_FAILED]:  { icon: 'fas fa-exclamation-triangle', text: 'Failed', className: 'is-failed' }
 };
 
-// the LAN Scanner (Network > LAN Scanner) and the backup wizard (Backup), each loaded by
+// the LAN Scanner (Scanner) and the backup wizard (Backup), each loaded by
 // its first use; main.js preloads them
 export const loadLanScanner = onDemandModule(() => import('./lanscan.js'), 'the LAN scanner');
 export const loadBackupWizard = onDemandModule(() => import('./backup.js'), 'the backup wizard');
@@ -95,8 +92,7 @@ export const loadBackupWizard = onDemandModule(() => import('./backup.js'), 'the
 // the upload) has none. The functions are hoisted, so they can key the map here.
 const OPTIONS_TITLE_ID = 'svropt-title';
 const PANEL_TITLES = new Map([
-  [svrOptMainTemplate,    { icon: 'fad fa-server', text: 'Server Options' }],
-  [svrOptRegionsTemplate, { icon: 'fad fa-th', text: 'Regions' }]
+  [svrOptMainTemplate, { icon: 'fad fa-server', text: 'Server Options' }]
 ]);
 
 // the panel the options window last showed, and what it does once drawn (the LAN
@@ -177,10 +173,13 @@ function svrOptMainTemplate() {
   ${optionMenu('atalk', 'fab fa-apple', 'AFP', startStopRows('atalk'))}
   ${optionMenu('cifs', 'fad fa-save', 'CIFS', startStopRows('cifs'))}
   ${optionMenu('xana', 'fab fa-linux', 'Xana', startStopRows('xana'))}
-  ${optionButton('btn-open-regions', 'fad fa-th', 'Regions')}
+  ${optionMenu('archive', 'fad fa-th', 'Archive', `
+      <a id="btn-pwd-fusearch"><i class="fad fa-link"></i> Attach</a>
+      <a id="btn-svr-unmnt_arch_region"><i class="fad fa-eject"></i> Detach</a>`)}
   ${optionMenu('system', 'fad fa-microchip', 'System', `
       <a id="btn-ext-system"><i class="fad fa-link"></i> Open</a>
-      <a id="btn-svr-syslog"><i class="fad fa-tachometer"></i> Status</a>`)}
+      <a id="btn-svr-syslog"><i class="fad fa-tachometer"></i> Status</a>
+      <a id="btn-svr-pve_listsnaps"><i class="fad fa-list"></i> Snapshots</a>`)}
   ${optionButton('btn-open-backup', 'fad fa-sync', 'Backup')}
   ${optionMenu('router', 'fad fa-ethernet', 'Router', `
       <a id="btn-ext-router"><i class="fad fa-link"></i> Open</a>
@@ -196,46 +195,19 @@ function svrOptMainTemplate() {
 }
 registerListeners({
   'btn-upload':           () => showUpload(),
-  ...menuOpeners(['atalk', 'cifs', 'unifi', 'xana', 'system', 'netwrk', 'router']),
+  ...menuOpeners(['atalk', 'cifs', 'unifi', 'xana', 'archive', 'system', 'router']),
   ...commandButtons(['startatalk', 'stopatalk', 'startcifs', 'stopcifs', 'startunifi',
-    'stopunifi', 'startxana', 'stopxana', 'syslog', 'rebootrouter']),
+    'stopunifi', 'startxana', 'stopxana', 'unmnt_arch_region', 'syslog', 'pve_listsnaps',
+    'rebootrouter']),
+  'btn-pwd-fusearch':     () => getPassword(ARCHIVE_PASSWORD_FILE),
   'btn-svr-netscan':      () => openLanScanner(),
   'btn-ext-unifi':        () => GoToExtPage(EXT_PAGES.unifi),
   'btn-ext-system':       () => GoToExtPage(EXT_PAGES.proxmox),
   'btn-open-backup':      () => openBackupWizard(),
-  'btn-open-regions':     () => openServerPanel(svrOptRegionsTemplate),
   'btn-wifi-prompt':      () => wifiPrompt(),
   'btn-ext-edgeswitch':   () => GoToExtPage(EXT_PAGES.edgeswitch),
   'btn-close-svr-opt1':   () => closeServerOptions(),
   'btn-ext-router':       () => GoToExtPage(EXT_PAGES.router)
-});
-
-// the server's regions panel: archive, snapshot and RAM disk mounts
-function svrOptRegionsTemplate() {
-  return `
-<div class="svropt__panel svropt__regions">
-  ${optionMenu('archive', '', 'Archive', `
-      <a id="btn-pwd-fusearch"><i class="fad fa-link"></i> Attach</a>
-      <a id="btn-svr-unmnt_arch_region"><i class="fad fa-eject"></i> Detach</a>`)}
-  ${optionMenu('snapshots', '', 'Snapshots', `
-      <a id="btn-svr-mnt_snap_region"><i class="fad fa-link"></i> Attach</a>
-      <a id="btn-svr-unmnt_snap_region"><i class="fad fa-eject"></i> Detach</a>
-      <a id="btn-svr-pve_listsnaps"><i class="fad fa-list"></i> List</a>`)}
-  ${optionMenu('ramdisk', '', 'RAM Disk', `
-      <a id="btn-svr-mnt_ram_region"><i class="fad fa-link"></i> Attach</a>
-      <a id="btn-svr-unmnt_ram_region"><i class="fad fa-eject"></i> Detach</a>`)}
-  ${optionButton('btn-close-svr-opt3', 'fas fa-times', '')}
-  ${optionButton('btn-open-svr-opt2', 'fad fa-arrow-left', '')}
-  ${optionButton('btn-svr-unmnt_all', '', 'Detach All', 'dark_btn')}
-</div>`;
-}
-registerListeners({
-  ...menuOpeners(['archive', 'snapshots', 'ramdisk']),
-  ...commandButtons(['unmnt_arch_region', 'mnt_snap_region', 'unmnt_snap_region',
-    'pve_listsnaps', 'mnt_ram_region', 'unmnt_ram_region', 'unmnt_all']),
-  'btn-pwd-fusearch':       () => getPassword(ARCHIVE_PASSWORD_FILE),
-  'btn-close-svr-opt3':     () => closeServerOptions(),
-  'btn-open-svr-opt2':      () => openServerPanel(svrOptMainTemplate)
 });
 
 // the Pi models' options panel
@@ -303,7 +275,7 @@ export function closeServerWindows() {
 
 // Opens the options window on one of the server's panels; a Pi's panel is already in it.
 // afterDraw(panelContainer) runs once the panel is drawn, as the LAN Scanner and upload
-// panels bind themselves. openServerPanel(svrOptRegionsTemplate)
+// panels bind themselves. openServerPanel(svrOptMainTemplate)
 function openServerPanel(panelTemplate, afterDraw = null) {
   closeServerOptions();
   lastPanelTemplate = panelTemplate;
@@ -324,7 +296,7 @@ function openServerPanel(panelTemplate, afterDraw = null) {
 
 // Titles the options window for the panel drawn from panelTemplate, or hides the title
 // for a panel PANEL_TITLES does not list; a Pi's window has no title to draw.
-// drawPanelTitle(svrOptRegionsTemplate) -> the Regions icon and "REGIONS"
+// drawPanelTitle(svrOptMainTemplate) -> the server icon and "SERVER OPTIONS"
 function drawPanelTitle(panelTemplate) {
   const titleRow = document.getElementById(OPTIONS_TITLE_ID);
   if (!titleRow) {
@@ -424,7 +396,7 @@ function commandStillRunning() {
 // Runs a panel's command: closes the options window and opens the output window, which
 // shows the command's output as it runs. commandArg is the Pi Wi-Fi setup's settings.
 // Refused while another command runs; a finished one's window is replaced.
-// runServerCommand('mnt_snap_region'), runServerCommand('confwpa', encodedSettings)
+// runServerCommand('syslog'), runServerCommand('confwpa', encodedSettings)
 function runServerCommand(command, commandArg = '') {
   if (commandStillRunning()) {
     return;
@@ -458,7 +430,7 @@ function runServerCommand(command, commandArg = '') {
   followCommandOutput(run, command, commandArg, outputFileName(command));
 }
 
-// A command's window title: 'mnt_ram_region' -> 'RAM Disk Attach'; one the page does not
+// A command's window title: 'mnt_arch_region' -> 'Archive Attach'; one the page does not
 // list goes by its name.
 function commandTitle(command) {
   const commandSpec = SERVER_COMMANDS[command];
@@ -468,7 +440,7 @@ function commandTitle(command) {
   return command;
 }
 
-// A command's output file, as /api/svrcmd names it: 'mnt_ram_region' -> 'regions.out.save'
+// A command's output file, as /api/svrcmd names it: 'mnt_arch_region' -> 'regions.out.save'
 function outputFileName(command) {
   let fileName = command;
   const commandSpec = SERVER_COMMANDS[command];
@@ -789,7 +761,7 @@ function promptKeys(box, onEnter, onEscape) {
   });
 }
 
-// Regions > Archive > Attach: asks for the password over the options window; not while
+// Archive > Attach: asks for the password over the options window; not while
 // another command runs. getPassword(ARCHIVE_PASSWORD_FILE)
 function getPassword(passwordFile) {
   removeDropdowns();
