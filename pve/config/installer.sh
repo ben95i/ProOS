@@ -119,12 +119,14 @@ fi
 
 ## Mountpoints
 if [ ! -e "/mnt/extbkps" ]; then
-  echo "Backup mountpoints do not exist."
+  echo "Backup mountpoints do not exist, creating directory."
   mkdir -p /mnt/extbkps
+  chown $USER_NAME:$GROUP_NAME /mnt/extbkps
 fi
-if [ ! -e "/mnt/bindmnts" ]; then
-  echo "Bind mountpoints do not exist."
-  mkdir -p /mnt/bindmnts
+if [ ! -e "/mnt/fusemnts" ]; then
+  echo "FUSE mountpoints do not exist, creating directory."
+  mkdir -p /mnt/fusemnts
+  chown $USER_NAME:$GROUP_NAME /mnt/fusemnts
 fi
 
 ## Backup Drives
@@ -180,29 +182,29 @@ chmod 644 /etc/fuse.conf
 chown root:root /etc/fuse.conf
 mkdir -p /etc/rclone
 chmod 700 /etc/rclone
-chown tank:shared /etc/rclone
+chown $USER_NAME:$GROUP_NAME /etc/rclone
 if [ -e "/mnt/rclone.conf" ] && [ ! -e "/etc/rclone/rclone.conf" ]; then
   echo "Moving /mnt/rclone.conf to /etc/rclone/rclone.conf..."
   mv /mnt/rclone.conf /etc/rclone/rclone.conf
 fi
 if [ -e "/etc/rclone/rclone.conf" ]; then
   chmod 600 /etc/rclone/rclone.conf
-  chown tank:shared /etc/rclone/rclone.conf
+  chown $USER_NAME:$GROUP_NAME /etc/rclone/rclone.conf
 else
   echo "No rclone config, gsync will not mount. Create its 'gsync' remote with:"
-  echo "runuser -u tank -- rclone --config /etc/rclone/rclone.conf config"
+  echo "runuser -u $USER_NAME -- rclone --config /etc/rclone/rclone.conf config"
 fi
 mkdir -p /mnt/rclone/gsync
 chmod 755 /mnt/rclone
 chown root:root /mnt/rclone
 if ! mountpoint -q /mnt/rclone/gsync; then
   chmod 775 /mnt/rclone/gsync
-  chown tank:shared /mnt/rclone/gsync
+  chown $USER_NAME:$GROUP_NAME /mnt/rclone/gsync
 fi
 if mountpoint -q /mnt/pve/scratch; then
   mkdir -p /mnt/pve/scratch/rclone
   chmod 700 /mnt/pve/scratch/rclone
-  chown tank:shared /mnt/pve/scratch/rclone
+  chown $USER_NAME:$GROUP_NAME /mnt/pve/scratch/rclone
 fi
 cp -f $TMPDIR/apparmor-rclone-gsync /etc/apparmor.d/rclone-gsync
 chmod 644 /etc/apparmor.d/rclone-gsync

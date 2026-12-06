@@ -49,6 +49,11 @@ id -u "$USER1_NAME" >/dev/null 2>&1 ||
 id -u "$USER2_NAME" >/dev/null 2>&1 || 
   useradd -u "$USER2_UID" -g "$GROUP_GID" -M -s /sbin/nologin "$USER2_NAME"
 
+## SFTP chroot for ben: sshd needs the chroot root-owned and not group or
+## world writable; DB and Projects are the bind mount targets (fstab)
+install -d -m 755 -o root -g root "$USER1_HOME"
+mkdir -p "$USER1_HOME/DB" "$USER1_HOME/Projects"
+
 ## SSH Configuration
 cp /tmp/config/sshd_config /etc/ssh
 chmod 644 /etc/ssh/sshd_config
@@ -100,11 +105,6 @@ chown root:root /usr/bin/camcleanup
 cp /tmp/config/smb.conf /etc/samba
 chmod 644 /etc/samba/smb.conf
 chown root:root /etc/samba/smb.conf
-
-## Remove Legacy Boot Service
-rm -f /etc/systemd/system/multi-user.target.wants/rc-local.service
-rm -f /etc/systemd/system/rc-local.service
-rm -f /etc/rc.local
 
 ## Services
 systemctl daemon-reload

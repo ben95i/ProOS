@@ -1,4 +1,4 @@
 ## Files Mountpoints Configuration
 
-/mnt/.regions/DB     /home/ben/DB          auto defaults,nofail,nobootwait,bind 0 2
-/mnt/data/Projects   /home/ben/Projects    auto defaults,nofail,nobootwait,bind 0 2
+/mnt/db              /home/ben/DB          none bind,nofail 0 0
+/mnt/data/Projects   /home/ben/Projects    none bind,nofail 0 0

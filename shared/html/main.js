@@ -77,14 +77,40 @@ window.App = {
   ]
 };
 
+// while the page is first drawn, main.css turns every transition off (see holdTransitions)
+const PAGE_LOADING_CLASS = 'page-loading';
+
 // entry point
 window.addEventListener("DOMContentLoaded", () => {
+  holdTransitions();
   installErrorHandlers();
   installViewportScale();
   loadPage();
+  // the theme before anything reads the page's styles (the window stack does): styles read
+  // without it would fade to it, the buttons and outlines coming in from no colour
+  loadMainMenu();
   installWindowStack();
   loadFeatures();
 });
+
+// Draws the first frames with no transitions, so the page shows at once as it is rather
+// than fading in from a style it had for a moment while it was being drawn. Lets them run
+// again once the first frame is on screen: the second frame callback comes after it.
+function holdTransitions() {
+  const root = document.documentElement;
+  root.classList.add(PAGE_LOADING_CLASS);
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      root.classList.remove(PAGE_LOADING_CLASS);
+    });
+  });
+}
+
+// the main menu, and the theme colour kept last time painted onto the page
+function loadMainMenu() {
+  App.mainMenu = new MainMenu({ isServer: serverMode });
+  App.mainMenu.load();
+}
 
 // names the page from opts.js and draws its model's markup
 function loadPage() {
@@ -93,11 +119,9 @@ function loadPage() {
   document.body.insertAdjacentHTML('afterbegin', buildPageHTML(App.sysModel));
 }
 
-// starts what the page runs: the server's services, the main menu, stars and timers
+// starts what the page runs: the server's services, stars and timers
 function loadFeatures() {
   if (serverMode) serverFeatures();
-  App.mainMenu = new MainMenu({ isServer: serverMode });
-  App.mainMenu.load();
   App.starBackground = new AnimatedBackground('star-field', starsAnimationEnabled());
   App.starBackground.activate();
   document.addEventListener('click', handleClicks);

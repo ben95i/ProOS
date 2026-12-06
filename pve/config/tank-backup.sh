@@ -848,7 +848,7 @@ function SHARE_SETTINGS() {
     syncSanity="$regionsData/DB"
     syncFolder=".Regions"
     if [ "$poolType" == "usb" ]; then
-      syncExcludes=( --exclude="Archive/ALUTqMiuxVtjfuair7WIgQ/" --exclude="Games/" )
+      syncExcludes=( --exclude="Games/" )
     fi
   fi
   if [ "$shareName" == "Media" ]; then

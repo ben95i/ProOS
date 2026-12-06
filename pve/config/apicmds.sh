@@ -7,9 +7,7 @@ CMD="${1}"
 RAMDISK="${2}"
 
 TANK_ROOT="/mnt/datastore"
-REGDATA="$TANK_ROOT/.regions"
-BINDMNTS="/mnt/bindmnts"
-TANK_SNAPS="$TANK_ROOT/.zfs/snapshot"
+FUSE_MNTS="/mnt/fusemnts"
 
 function END_ROUTINE() {
   TRAILER=$(date)
@@ -21,10 +19,6 @@ function END_ROUTINE() {
   exit
 }
 
-function PATHMOUNTED() { 
-  findmnt --mountpoint "$1" >/dev/null 2>&1
-}
-
 function REQUIRE_RAMDISK() {
   if [ -z "$RAMDISK" ] || [ ! -d "$RAMDISK" ]; then
     echo "invalid or missing RAM disk path (argument 2)!"
@@ -33,16 +27,18 @@ function REQUIRE_RAMDISK() {
   fi
 }
 
+function PATHMOUNTED() { 
+  findmnt --mountpoint "$1" >/dev/null 2>&1
+}
+
 function UMNT_FUSEFS () {
   VOLNME="$1"
-  FUSEPTH="$BINDMNTS/$VOLNME"
+  FUSEPTH="$FUSE_MNTS/$VOLNME"
   if PATHMOUNTED "$FUSEPTH"
   then
     UNCAPSTR="${VOLNME,,}"
     echo "detaching $UNCAPSTR..."
     fusermount -u "$FUSEPTH"
-    sleep 1
-    rmdir "$FUSEPTH"
   else 
     echo "FUSE volume not attached."
   fi
@@ -50,7 +46,6 @@ function UMNT_FUSEFS () {
 
 function MNT_FUSEFS () {
   VOLNME="$1"
-  FUSEPTH="$BINDMNTS/$VOLNME"
   FUSEPWD="$RAMDISK/fusearch.save.txt"
   UMNT_FUSEFS "$VOLNME"
   UNCAPSTR="${VOLNME,,}"
@@ -59,56 +54,16 @@ function MNT_FUSEFS () {
     echo "password file not found!"
     return 1
   fi
+  FUSEPTH="$FUSE_MNTS/$VOLNME"
   mkdir -p "$FUSEPTH"
-  gocryptfs -quiet -allow_other \
-    "$REGDATA/$VOLNME" \
-    "$FUSEPTH" -passfile "$FUSEPWD"
+  gocryptfs -quiet -allow_other "$TANK_ROOT/.regions/$VOLNME" "$FUSEPTH" -passfile "$FUSEPWD"
   local _FUSERC=$?
   shred -n 2 -z -u "$FUSEPWD" 2>/dev/null || rm -f "$FUSEPWD"
   if [ $_FUSERC -ne 0 ]; then
     echo "failed to attach $UNCAPSTR (gocryptfs exit $_FUSERC)."
-    rmdir "$FUSEPTH" 2>/dev/null
     return $_FUSERC
   fi
   echo "attached $UNCAPSTR."
-}
-
-function MOUNT_SNAP(){
-  if ! PATHMOUNTED "$BINDMNTS/Snapshots"; then
-    echo "attaching ZFS snapshots region..."
-    mkdir -p "$BINDMNTS/Snapshots"
-    mount --rbind "$TANK_SNAPS" "$BINDMNTS/Snapshots"
-  else
-    echo "snapshots already attached."
-  fi
-}
-function UMOUNT_SNAP(){
-  if PATHMOUNTED "$BINDMNTS/Snapshots"; then
-    echo "detaching ZFS snapshots region..."
-    umount -R -l "$BINDMNTS/Snapshots"
-    rmdir "$BINDMNTS/Snapshots"
-  else
-    echo "snapshots not attached." 
-  fi
-}
-
-function MOUNT_RAMDSK(){
-  if ! PATHMOUNTED "$BINDMNTS/RAM"; then
-    echo "attaching RAM disk region..."
-    mkdir -p "$BINDMNTS/RAM"
-    mount --bind "$RAMDISK" "$BINDMNTS/RAM"
-  else
-    echo "RAM already attached."    
-  fi
-}
-function UMOUNT_RAMDSK(){
-  if PATHMOUNTED "$BINDMNTS/RAM"; then
-    echo "detaching RAM disk region..."
-    umount -l "$BINDMNTS/RAM"
-    rmdir "$BINDMNTS/RAM"
-  else
-    echo "RAM not attached."    
-  fi
 }
 
 ## Hands the command over to one of the host's own scripts, which prints its
@@ -133,15 +88,6 @@ case "$CMD" in
     ;;
 esac
 
-## Detach All Regions
-if [ "$CMD" == "unmnt_all" ]; then
-  UMOUNT_RAMDSK
-  UMOUNT_SNAP
-  UMNT_FUSEFS "Archive"
-  echo "detached all region(s)."
-  END_ROUTINE
-fi
-
 ## Archive Region
 if [ "$CMD" == "mnt_arch_region" ]; then
   REQUIRE_RAMDISK
@@ -150,27 +96,6 @@ if [ "$CMD" == "mnt_arch_region" ]; then
 fi
 if [ "$CMD" == "unmnt_arch_region" ]; then
   UMNT_FUSEFS "Archive"
-  END_ROUTINE
-fi
-
-## RAM Disk Region
-if [ "$CMD" == "mnt_ram_region" ]; then
-  REQUIRE_RAMDISK
-  MOUNT_RAMDSK
-  END_ROUTINE
-fi
-if [ "$CMD" == "unmnt_ram_region" ]; then
-  UMOUNT_RAMDSK
-  END_ROUTINE
-fi
-
-## Snapshots Region
-if [ "$CMD" == "mnt_snap_region" ]; then
-  MOUNT_SNAP
-  END_ROUTINE
-fi
-if [ "$CMD" == "unmnt_snap_region" ]; then
-  UMOUNT_SNAP
   END_ROUTINE
 fi
 

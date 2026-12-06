@@ -90,6 +90,13 @@ body {
   background-color: #000;
 }
 
+/* the page's first frames (main.js, holdTransitions): drawn as they are, nothing fading in */
+html.page-loading *,
+html.page-loading *::before,
+html.page-loading *::after {
+  transition: none !important;
+}
+
 /*
  *  Page Body Style
  */

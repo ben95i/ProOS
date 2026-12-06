@@ -7,4 +7,4 @@ PASSWORD=$(awk -F= '/^password=/{print $2}' "$CRED_FILE" | tr -d '\r\n')
 # Export the password as an environment variable (securely read by sshpass)
 export SSHPASS="$PASSWORD"
 # Execute sshpass, telling it to use the environment variable (-e) and pass all other arguments to ssh
-exec sshpass -e ssh -o StrictHostKeyChecking=no "$@"
+exec sshpass -e ssh -o StrictHostKeyChecking=accept-new "$@"

@@ -135,13 +135,13 @@ const THERMO_VIEW_MENU = 'thermo__view-menu';
 // whether it opens at its end.
 const THERMO_STATUS_VIEW = {
   command: `${THERMO_DEVICE}_status`,
-  title: 'System Status',
+  title: 'Status',
   icon: 'fad fa-tachometer',
   scrollToEnd: false
 };
 const THERMO_LOG_VIEW = {
   command: `${THERMO_DEVICE}_log`,
-  title: 'System Logs',
+  title: 'Events',
   icon: 'fad fa-envelope-open-text',
   scrollToEnd: true
 };
