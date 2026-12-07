@@ -2,7 +2,8 @@
 // new MainMenu({ isServer }) then .load() applies the saved colour; showMenu() opens the
 // menu. The stars row is a 'chk' row drawn by drawMenu().
 
-import { hexToRgb, gridButtonTemplate, registerListeners, onDemandModule } from './utils.js';
+import { hexToRgb, closeButtonTemplate,
+  onDemandModule } from './utils.js';
 import { openDropdown, drawMenu } from './dropdowns.js';
 import { THEME_COLORS } from './opts.js';
 
@@ -196,10 +197,9 @@ export default class MainMenu {
     <img src="img/automate.png" id="about__img" />
     <div class="about__text">by Ben Provenzano III</div>
     <div class="about__text">${curYear}.${curQtr} Release</div>
-    ${gridButtonTemplate({
+    ${closeButtonTemplate({
       buttonId: MainMenu.ABOUT_CLOSE_ID,
-      icon: 'fas fa-times right-padding',
-      label: 'Close'
+      onClose: () => MainMenu.closeAboutPrompt()
     })}
   </div>
   `;
@@ -214,6 +214,3 @@ export default class MainMenu {
     }
   }
 }
-registerListeners({
-  [MainMenu.ABOUT_CLOSE_ID]: () => MainMenu.closeAboutPrompt()
-});

@@ -13,7 +13,7 @@
 ##   bkp_checksum          the same with a checksum compare (slow)
 ##   bkp_standard_eject    either backup, then detaches the pools (unless cancelled)
 ##   bkp_checksum_eject
-##   bkp_vms               vzdump of every guest into the repo (pve-backup.sh)
+##   bkp_vms               vzdump of every guest into the repo (pve-backup.sh), the VMs then the LXCs
 ##   bkp_detach            unmounts, locks and exports every imported pool
 ##   bkp_cancel            stops the running backup or VM backup
 ##   bkp_status            rewrites <RAM disk>/bkpstatus.save.txt, printing nothing
@@ -29,12 +29,13 @@
 ##   bkplog.save.txt     the current job's log: begun afresh by each job, plain text lines
 ##                       and event lines starting "@", fields split by "|":
 ##     @JOB|<job>|<start, epoch ms>             first line: attach, standard, checksum, vms, detach
-##     @PHASE|<phase>                           attach, backup, record, eject, detach
+##     @PHASE|<phase>                           attach, backup, record, detach; vms and lxcs
+##                                              for the VM backup
 ##     @STEP|<n>|<count>|<group>|<item>         a unit of the phase starts: pool and share,
 ##                                              guest id and name, or pool and attach/detach
-##     @PROGRESS|<step %>|<overall %>|<transferred>|<rate>|<eta>
-##                                              step % is - while the worker gives none;
-##                                              overall % counts steps of the phase
+##     @PROGRESS|<step %>|<transferred>|<rate>|<eta>
+##                                              the running step's; step % is - while the
+##                                              worker gives none
 ##     @STEP_END|<n>|<ok, warn, failed or cancelled>|<detail>
 ##     @FILE|<change>|<path>                    a backup step changed this on the backup drive:
 ##                                              new, updated, deleted or attrs (attributes only);
@@ -61,6 +62,9 @@ tankData="$tankRoot/data"
 tankMedia="$tankRoot/media"
 proosDir="$tankData/Projects/ProOS"
 pveBackupScript="/usr/bin/pve-backup.sh"
+
+## the VM backup's phases in order, "<guest type>|<phase>|<name>": the VMs, then the LXCs
+guestPhases=( "qemu|vms|VMs" "lxc|lxcs|LXCs" )
 ## stdbuf keeps rsync's progress flowing line by line into the filter
 rsyncBin="stdbuf -oL nice -n 19 ionice -c 3 rsync"
 ## --no-inc-recursive scans the whole tree first, so progress2's percent is of the whole share
@@ -69,9 +73,12 @@ rsyncBin="stdbuf -oL nice -n 19 ionice -c 3 rsync"
 fileMarker="@@FILE|"
 rsyncOptions="-a --partial --delete --delete-excluded --no-inc-recursive --info=progress2 --stats"
 rsyncOptions+=" --out-format=${fileMarker}%i|%n%L"
+## excluded file patterns
+usbDataExcludes=( --exclude="**.vma.zst" --exclude="**HD.zip" --exclude="**HD.7z" --exclude="Microsoft/OS-Images/**.iso" --exclude="Apple/**.iso" )
+usbRegionsExcludes=( --exclude="Games/" )
 ## the most @FILE lines one step writes, so a first backup of a whole share cannot fill
 ## the RAM disk; the rest are only counted (@FILE_MORE)
-fileListMax=1000
+fileListMax=1500
 checksumOption=""
 ## the host's own pools, never imported or exported here
 protectedPools=" tank datastore rpool "
@@ -584,7 +591,7 @@ function DETACH_POOLS() {
 
 ## True when a @PROGRESS line is due for this percent: the percent changed, or the last
 ## one is progressEvery seconds old. Works on the calling filter's lastPercent and
-## lastProgressTime. Usage: PROGRESS_DUE 45 && EMIT_PROGRESS ...
+## lastProgressTime. Usage: PROGRESS_DUE 45 && EVENT PROGRESS 45 1.2GiB 10.39MB/s 0:01:53
 function PROGRESS_DUE() {
   local stepPercent="$1"
   local secondsSince=$(( SECONDS - lastProgressTime ))
@@ -593,25 +600,6 @@ function PROGRESS_DUE() {
   fi
   lastPercent="$stepPercent"
   lastProgressTime=$SECONDS
-}
-
-## Prints a @PROGRESS line, the overall percent counting each step of the phase as an
-## equal share. Usage: EMIT_PROGRESS <step n> <step count> <step % or -> <transferred> <rate> <eta>
-## e.g.   EMIT_PROGRESS 2 4 50 1.2GiB 10.39MB/s 0:01:53 -> @PROGRESS|50|37|1.2GiB|10.39MB/s|0:01:53
-function EMIT_PROGRESS() {
-  local stepIndex="$1"
-  local stepCount="$2"
-  local stepPercent="$3"
-  local stepShare=0
-  local doneSteps=$(( stepIndex - 1 ))
-  local overallPercent=0
-  if [ "$stepPercent" != "-" ]; then
-    stepShare=$stepPercent
-  fi
-  if [ "$stepCount" -gt 0 ]; then
-    overallPercent=$(( (doneSteps * 100 + stepShare) / stepCount ))
-  fi
-  EVENT PROGRESS "$stepPercent" "$overallPercent" "$4" "$5" "$6"
 }
 
 ## Prints a worker's text line as log text, an "@" at its start escaped with a space so
@@ -672,10 +660,8 @@ function FILE_CHANGE() {
 ## @PROGRESS lines, its file lines ("@@FILE|>f.st......|Documents/notes.txt") @FILE lines,
 ## the first fileListMax of them, the rest counted into one @FILE_MORE at the end, and
 ## everything else (the --stats block, errors) is logged.
-## Usage: <rsync output> | RSYNC_FILTER <step n> <step count>
+## Usage: <rsync output> | RSYNC_FILTER
 function RSYNC_FILTER() {
-  local stepIndex="$1"
-  local stepCount="$2"
   local outputLine
   local lastPercent=""
   local lastProgressTime=0
@@ -688,7 +674,7 @@ function RSYNC_FILTER() {
   local unlistedCount=0
   local progressPattern='^[[:space:]]*([0-9,]+)[[:space:]]+([0-9]+)%[[:space:]]+([^[:space:]]+)[[:space:]]+([0-9]+:[0-9]{2}:[0-9]{2})'
   PROGRESS_DUE 0
-  EMIT_PROGRESS "$stepIndex" "$stepCount" 0 0B - -
+  EVENT PROGRESS 0 0B - -
   while IFS= read -r outputLine; do
     if [[ "$outputLine" == "$fileMarker"* ]]; then
       fileFields="${outputLine#"$fileMarker"}"
@@ -716,8 +702,7 @@ function RSYNC_FILTER() {
         if ! transferred=$(numfmt --to=iec-i --suffix=B "$byteCount" 2>/dev/null); then
           transferred="${byteCount}B"
         fi
-        EMIT_PROGRESS "$stepIndex" "$stepCount" "${BASH_REMATCH[2]}" "$transferred" \
-          "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
+        EVENT PROGRESS "${BASH_REMATCH[2]}" "$transferred" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
       fi
       continue
     fi
@@ -758,13 +743,12 @@ function VZDUMP_FILTER() {
       stepOpen="yes"
       lastPercent=""
       PROGRESS_DUE -
-      EMIT_PROGRESS "$stepIndex" "$stepCount" - - - -
+      EVENT PROGRESS - - - -
       continue
     fi
     if [[ "$outputLine" =~ $percentPattern ]]; then
       if PROGRESS_DUE "${BASH_REMATCH[1]}"; then
-        EMIT_PROGRESS "$stepIndex" "$stepCount" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" \
-          "${BASH_REMATCH[3]}" -
+        EVENT PROGRESS "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" -
       fi
       continue
     fi
@@ -794,13 +778,11 @@ function VZDUMP_FILTER() {
 ## Runs a worker (rsync or pve-backup.sh) in the background, its output through a FIFO
 ## into a filter, its PID in bkpworker.pid so bkp_cancel can stop it. Answers the
 ## worker's exit code (rsync answers 20 when it was stopped).
-## Usage: RUN_WORKER <filter> <step n> <step count> <command...>
-## e.g.   RUN_WORKER RSYNC_FILTER 2 5 rsync -a /src/ /dst/
+## Usage: RUN_WORKER <filter> <command...>
+## e.g.   RUN_WORKER RSYNC_FILTER rsync -a /src/ /dst/
 function RUN_WORKER() {
   local filterName="$1"
-  local stepIndex="$2"
-  local stepCount="$3"
-  shift 3
+  shift
   local fifoPath="$jobDir/worker.fifo"
   local workerPid
   local workerCode
@@ -809,7 +791,7 @@ function RUN_WORKER() {
   "$@" > "$fifoPath" 2>&1 &
   workerPid=$!
   echo "$workerPid" > "$workerPidPath"
-  stdbuf -oL tr '\r' '\n' < "$fifoPath" | "$filterName" "$stepIndex" "$stepCount"
+  stdbuf -oL tr '\r' '\n' < "$fifoPath" | "$filterName"
   wait "$workerPid"
   workerCode=$?
   rm -f "$workerPidPath" "$fifoPath"
@@ -838,9 +820,7 @@ function SHARE_SETTINGS() {
     syncSanity="$proosDir"
     syncFolder="Data"
     if [ "$poolType" == "usb" ]; then
-      syncExcludes=( --exclude="**CDs.zip" --exclude="**CDs.7z" --exclude="**USB.img" \
-        --exclude="**USB.7z" --exclude="**USB.zip" --exclude="**HD.img" --exclude="**HD.7z" \
-        --exclude="**HD.zip" --exclude="**VM.img" --exclude="**VM.7z" --exclude="**VM.zip" )
+      syncExcludes="$usbDataExcludes"
     fi
   fi
   if [ "$shareName" == "Regions" ]; then
@@ -848,7 +828,7 @@ function SHARE_SETTINGS() {
     syncSanity="$regionsData/DB"
     syncFolder=".Regions"
     if [ "$poolType" == "usb" ]; then
-      syncExcludes=( --exclude="Games/" )
+      syncExcludes="$usbRegionsExcludes"
     fi
   fi
   if [ "$shareName" == "Media" ]; then
@@ -880,7 +860,7 @@ function SYNC_SHARE() {
     return 1
   fi
   echo "syncing '$shareName' share to $poolName drive..."
-  RUN_WORKER RSYNC_FILTER "$stepIndex" "$stepCount" \
+  RUN_WORKER RSYNC_FILTER \
     $rsyncBin $checksumOption "${syncExcludes[@]}" \
     "$syncSource/" "$extBkps/$poolName/$syncFolder/" $rsyncOptions
   rsyncCode=$?
@@ -1212,7 +1192,8 @@ if [[ "$cmd" =~ ^bkp_(standard|checksum)(_eject)?$ ]]; then
   END_ROUTINE
 fi
 
-## Proxmox Guest Backups (pve-backup.sh)
+## Proxmox Guest Backups (pve-backup.sh): one phase per guest type, the VMs then the
+## LXCs, each a run of pve-backup.sh for that type; a cancel skips the LXCs
 if [ "$cmd" == "bkp_vms" ]; then
   trap 'JOB_EXIT' EXIT
   trap 'exit 143' TERM INT
@@ -1220,21 +1201,31 @@ if [ "$cmd" == "bkp_vms" ]; then
     trap - EXIT
     exit 0
   fi
-  EVENT PHASE backup
   if [ ! -x "$pveBackupScript" ]; then
     echo "'$pveBackupScript' not installed!"
     FINISH_JOB failed "pve-backup.sh not installed"
     END_ROUTINE
   fi
   MAKE_JOB_DIR
-  RUN_WORKER VZDUMP_FILTER 0 0 "$pveBackupScript" pve_vmsbkp "$ramDisk"
-  vmsCode=$?
+  failedGroups=""
+  for guestPhase in "${guestPhases[@]}"; do
+    IFS='|' read -r guestType phaseName groupName <<< "$guestPhase"
+    if CANCEL_REQUESTED; then
+      break
+    fi
+    EVENT PHASE "$phaseName"
+    RUN_WORKER VZDUMP_FILTER "$pveBackupScript" pve_vmsbkp "$ramDisk" "$guestType"
+    guestCode=$?
+    if [ $guestCode -ne 0 ] && ! CANCEL_REQUESTED; then
+      failedGroups+=" $groupName"
+    fi
+  done
   if CANCEL_REQUESTED; then
     FINISH_JOB cancelled "VM backup cancelled"
-  elif [ $vmsCode -ne 0 ]; then
-    FINISH_JOB failed "VM backup finished with errors (exit $vmsCode)"
+  elif [ -n "$failedGroups" ]; then
+    FINISH_JOB failed "VM backup finished with errors in:$failedGroups"
   else
-    FINISH_JOB ok "every guest backed up"
+    FINISH_JOB ok "Completed"
   fi
   END_ROUTINE
 fi

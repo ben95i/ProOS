@@ -6,7 +6,7 @@
 // chunk at a time, in order, so the API can append each as it lands.
 
 import { html, makeElement, onButtons, base64URLSafeEncode, sleep,
-  gridButtonTemplate, apiURL } from './utils.js';
+  gridButtonTemplate, closeButtonTemplate, apiURL } from './utils.js';
 import { showPopup, reportException } from './error.js';
 
 const CHUNK_BYTES = 1024 * 1024;
@@ -345,9 +345,9 @@ export default class Uploader {
         <div class="upl__pct" id="${PCT_ID}">0%</div>
       </div>
       <div class="upl__actions">
-        ${gridButtonTemplate({
+        ${closeButtonTemplate({
           buttonId: CLOSE_BTN_ID,
-          icon: 'fas fa-times',
+          onClose: () => this.panelActions.onClose(),
           buttonClass: PANEL_BUTTON_CLASS
         })}
         ${gridButtonTemplate({
@@ -372,9 +372,6 @@ export default class Uploader {
       return;
     }
     onButtons(panel, (button) => {
-      if (button.id === CLOSE_BTN_ID) {
-        this.panelActions.onClose();
-      }
       if (button.id === BACK_BTN_ID) {
         this.panelActions.onBack();
       }

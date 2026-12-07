@@ -3,7 +3,7 @@
 // hex without the "#", throttled while dragging.
 
 import { hexToRgb, rgbToHex, rgbToHexFromStyle, hsvToRgb, rgbToHsv,
-    sendCmd, gridButtonTemplate } from './utils.js';
+    sendCmd, closeButtonTemplate } from './utils.js';
 import { DEVICE_COLORS } from './opts.js';
 
 const PROMPT_ANCHOR_ID = 'color-popup';
@@ -103,10 +103,9 @@ class ColorPrompt {
         </div>
 
         <div class="color-popup-actions">
-          ${gridButtonTemplate({
+          ${closeButtonTemplate({
             buttonId: 'btn-color-close',
-            icon: 'fas fa-times',
-            label: 'Close',
+            onClose: () => this.destroy(),
             buttonClass: 'button_left_txtwin color-popup-btn'
           })}
         </div>
@@ -183,7 +182,6 @@ class ColorPrompt {
     this.hueSliderElement.addEventListener('input', (event) => this.handleHueInput(event));
     this.hueSliderElement.addEventListener('change', (event) => this.handleHueRelease(event));
     this.colorMapElement.addEventListener('pointerdown', (event) => this.startMapDrag(event));
-    this.anchorElement.querySelector('#btn-color-close').addEventListener('click', () => this.destroy());
   }
 
   // stops following the pointer

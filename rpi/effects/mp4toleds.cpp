@@ -44,7 +44,7 @@ constexpr size_t MaximumTapsPerFrame = 32768;
 constexpr int HttpClientTimeoutSeconds = 2;
 // A video whose end cuts to a different scene than its start fades from one to the
 // other over this long each time it loops (0 turns the crossfade off)
-constexpr double LoopCrossfadeSeconds = 1.0;
+constexpr double LoopCrossfadeSeconds = 2.0;
 // The jump from the last frame back to the first is a cut when it changes the LEDs
 // more than this percentage of the video's own frame-to-frame changes do
 constexpr int SeamCutPercentile = 95;

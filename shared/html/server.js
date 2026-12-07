@@ -7,8 +7,9 @@
 // The main panel's Backup button opens the backup wizard.
 
 import { classDisplay, base64URLSafeEncode, html, savePOST, promptWindow, onButtons,
-  setDisplayById, registerListeners, gridButtonTemplate, dropdownButtonTemplate,
-  textBoxTemplate, GoToExtPage, onDemandModule, apiURL, readEventStream } from './utils.js';
+  setDisplayById, registerListeners, gridButtonTemplate, closeButtonTemplate,
+  dropdownButtonTemplate, textBoxTemplate, GoToExtPage, onDemandModule, apiURL,
+  readEventStream } from './utils.js';
 import { removeDropdowns, openDropdown } from './dropdowns.js';
 import { reportError, reportException, reportNotConnected,
   showPopup } from './error.js';
@@ -188,7 +189,11 @@ function svrOptMainTemplate() {
   ${optionButton('btn-svr-netscan', 'fad fa-chart-network', 'Scanner')}
   ${optionMenu('unifi', 'fad fa-router', 'UniFi', `
       <a id="btn-ext-unifi"><i class="fad fa-link"></i> Open</a>${startStopRows('unifi')}`)}
-  ${optionButton('btn-close-svr-opt1', 'fas fa-times', '')}
+  ${closeButtonTemplate({
+    buttonId: 'btn-close-svr-opt1',
+    onClose: () => closeServerOptions(),
+    buttonClass: OPTION_BUTTON_CLASS
+  })}
   ${optionButton('btn-upload', 'fad fa-cloud-upload', 'Upload')}
   ${optionButton('btn-wifi-prompt', 'fad fa-wifi', 'Wi-Fi')}
 </div>`;
@@ -206,7 +211,6 @@ registerListeners({
   'btn-open-backup':      () => openBackupWizard(),
   'btn-wifi-prompt':      () => wifiPrompt(),
   'btn-ext-edgeswitch':   () => GoToExtPage(EXT_PAGES.edgeswitch),
-  'btn-close-svr-opt1':   () => closeServerOptions(),
   'btn-ext-router':       () => GoToExtPage(EXT_PAGES.router)
 });
 
@@ -221,15 +225,18 @@ function piOptionsTemplate() {
       <a id="btn-svr-wifiscan"> WiFi Scanner</a>`)}
   ${optionButton('btn-svr-showwpa', '', 'Network')}
   ${optionButton('btn-svr-temp', '', 'Temperature')}
-  ${optionButton('btn-close-svr-opt4', 'fas fa-times', '')}
+  ${closeButtonTemplate({
+    buttonId: 'btn-close-svr-opt4',
+    onClose: () => closeServerOptions(),
+    buttonClass: OPTION_BUTTON_CLASS
+  })}
   ${optionButton('btn-svr-resetbt', 'fab fa-bluetooth', 'Reset')}
 </div>`;
 }
 registerListeners({
   ...menuOpeners(['piwifi']),
   ...commandButtons(['client', 'apd', 'wifiscan', 'showwpa', 'temp', 'resetbt']),
-  'btn-show-piwifiprompt': () => showPiWiFiPrompt(),
-  'btn-close-svr-opt4':    () => closeServerOptions()
+  'btn-show-piwifiprompt': () => showPiWiFiPrompt()
 });
 
 // the command output window: the command's name over a Pico read-out's box (as the
@@ -241,9 +248,9 @@ function outputWindowTemplate() {
     <textarea readonly class="scroll-bar-style pico-logbox" id="${OUTPUT_BOX_ID}" spellcheck="false"
       placeholder="${OUTPUT_STARTING_TEXT}"></textarea>
     <div class="popup-actions svrout__actions">
-      ${gridButtonTemplate({
+      ${closeButtonTemplate({
         buttonId: OUTPUT_CLOSE_BUTTON_ID,
-        icon: 'fas fa-times',
+        onClose: () => putAwayCommandOutput(),
         buttonClass: 'svrout__btn'
       })}
       ${gridButtonTemplate({
@@ -419,9 +426,6 @@ function runServerCommand(command, commandArg = '') {
   document.getElementById(OUTPUT_TITLE_ID).textContent = commandSpec.title;
   outputRun = run;
   onButtons(win, (button) => {
-    if (button.id === OUTPUT_CLOSE_BUTTON_ID) {
-      putAwayCommandOutput();
-    }
     if (button.id === OUTPUT_BACK_BUTTON_ID) {
       putAwayCommandOutput();
       openLastPanel();
@@ -633,9 +637,9 @@ function piWiFiPrompt(windowId) {
       <div>Password:</div>
       ${textBoxTemplate({ boxId: 'pinet__passbox', type: 'password' })}
       <div id="pinet__btnrow">
-        ${gridButtonTemplate({
+        ${closeButtonTemplate({
           buttonId: PI_WIFI_CANCEL_BUTTON_ID,
-          label: 'Cancel',
+          onClose: () => closeWiFiPrompt(),
           buttonClass: 'pinet__btn'
         })}
         ${gridButtonTemplate({
@@ -674,9 +678,6 @@ function piWiFiPrompt(windowId) {
       if (button.id === PI_WIFI_SAVE_BUTTON_ID) {
         saveWiFiSettings();
       }
-      if (button.id === PI_WIFI_CANCEL_BUTTON_ID) {
-        closeWiFiPrompt();
-      }
     });
     promptKeys(ssidBox, () => passwordBox.focus(), closeWiFiPrompt);
     promptKeys(passwordBox, saveWiFiSettings, closeWiFiPrompt);
@@ -696,14 +697,13 @@ function wifiPrompt() {
     <div>Scan for WiFi Access</div>
     <img src="img/wifi.png" id="wifi__img">
     <div id="wifi__pwdtxt"></div>
-    ${gridButtonTemplate({
+    ${closeButtonTemplate({
       buttonId: 'wifipmt__btn',
-      icon: 'fas fa-times'
+      onClose: () => promptElement.remove()
     })}
   `);
   // set separately: the value is data, not markup
   document.getElementById("wifi__pwdtxt").innerHTML = atob(SSIDpwd());
-  onButtons(promptElement, () => promptElement.remove());
 }
 
 /////// Archive password ///////
@@ -731,9 +731,9 @@ function archivePasswordTemplate() {
       ${textBoxTemplate({ boxId: PASSWORD_BOX_ID, type: 'password', placeholder: 'Password' })}
       <div class="list__pwerr" id="${PASSWORD_ERROR_ID}"></div>
       <div class="list__dialog-btns">
-        ${gridButtonTemplate({
+        ${closeButtonTemplate({
           buttonId: PASSWORD_CANCEL_BUTTON_ID,
-          label: 'Cancel',
+          onClose: () => closePasswordOverlay(),
           buttonClass: 'list__dlg-btn'
         })}
         ${gridButtonTemplate({
@@ -746,7 +746,6 @@ function archivePasswordTemplate() {
   </div>`;
 }
 registerListeners({
-  'svropt__btn-pwd-cancel': () => closePasswordOverlay(),
   'svropt__btn-pwd-unlock': () => submitPassword()
 });
 

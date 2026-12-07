@@ -704,14 +704,26 @@ html.theme-light .button:not(.red_btn_menu) {
   margin-bottom: 10px;
 }
 
+/* Progress bar, the volume popup's and the upload panel's (upload.css): a Mac OS 9
+   "barber pole" in a pill. The track is sunk into the page, a black outline in a grey
+   ring; the fill is banded top to bottom from the theme colour, with still diagonal
+   stripes over it. The track clips the fill, so a narrow fill keeps the pill's ends.
+   --bar-color is the fill's colour, the theme colour unless a window sets its own (the
+   backup wizard's result: green, red or yellow). */
 .progress_grid {
+  --bar-color: var(--main-color);
   margin-top: 8px;
   margin-bottom: 15px;
-  background: var(--nav-menus-color);
+  background: var(--sec-60-black);
+  border: 1px solid #000;
+  box-shadow:
+    inset 0 2px 3px rgba(0, 0, 0, 0.8),
+    0 0 0 1px var(--border-color);
   position: relative;
   height: 30px;
   width: 152px;
-  border-radius: 20px;
+  border-radius: 999px;
+  overflow: hidden;
   z-index: 1;
   display: none;
 }
@@ -721,9 +733,16 @@ html.theme-light .button:not(.red_btn_menu) {
   width: 30%;
   height: 100%;
   position: absolute;
-  background: linear-gradient(0deg, var(--main-color) 30%, var(--main-75-white) 100%);
-  border-radius: 25px;
-  transition: all 0.2s ease-in-out;
+  background:
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.22) 0 8px, transparent 8px 16px),
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--bar-color) 75%, #fff) 0%,
+      color-mix(in srgb, var(--bar-color), #fff 20%) 25%,
+      var(--bar-color) 60%,
+      color-mix(in srgb, var(--bar-color), #000 40%) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  border-radius: 999px;
+  transition: width 0.2s ease-in-out;
 }
 
 /*

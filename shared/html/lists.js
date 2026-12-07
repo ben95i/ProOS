@@ -20,7 +20,8 @@
 import { fileRows, boundedText, cleanString, isNumeric, removeWindow,
   dragGripElement, DragSort, FileLock, readFile, writeFile, sendFileBeacon,
   html, searchRowElement, searchTerm, searchMatches, makeElement,
-  singleFlight, trackPromise, awaitQuiet, gridButtonTemplate, textBoxTemplate,
+  singleFlight, trackPromise, awaitQuiet, gridButtonTemplate, closeButtonTemplate,
+  textBoxTemplate,
   reportFileFailure } from './utils.js';
 import { showPopup, reportException } from './error.js';
 import { FileCrypt, cryptoReady, isCryptBlob, cryptContext,
@@ -969,9 +970,9 @@ export default class Lists {
   </div>
   <div class="list__list scroll-bar-style" id="${LIST_ID}"></div>
   <div class="list__actions">
-    ${gridButtonTemplate({
+    ${closeButtonTemplate({
       buttonId: CLOSE_BTN_ID,
-      icon: 'fas fa-times',
+      onClose: () => this.closeWindow(),
       buttonClass: 'button__sml list__btn'
     })}
     ${gridButtonTemplate({
@@ -1038,9 +1039,9 @@ export default class Lists {
       })}
       <div class="list__pwerr" id="${PWD_ERR_ID}"></div>
       <div class="list__dialog-btns">
-        ${gridButtonTemplate({
+        ${closeButtonTemplate({
           buttonId: PWD_CANCEL_BTN_ID,
-          label: 'Cancel',
+          onClose: () => this.closePassword(),
           buttonClass: 'list__dlg-btn'
         })}
         ${gridButtonTemplate({
@@ -2293,18 +2294,12 @@ export default class Lists {
       case PWD_OK_BTN_ID:
         this.passwordSubmit();
         return;
-      case PWD_CANCEL_BTN_ID:
-        this.closePassword();
-        return;
       case DEL_OK_BTN_ID:
         this.confirmDelete();
         return;
       // the picked rows stay picked
       case DEL_CANCEL_BTN_ID:
         this.showDeletePrompt(false);
-        return;
-      case CLOSE_BTN_ID:
-        this.closeWindow();
         return;
       case BACK_BTN_ID:
         this.showView(VIEW_LISTS);

@@ -30,7 +30,8 @@ These are the code style rules for everything in ProOS. Project structure (where
 - Draw a grid's or a window's buttons with `gridButtonTemplate()` and `dropdownButtonTemplate()` rather than writing the `<button>` markup out.
 - Draw a prompt window's text box with `textBoxTemplate()`; any other text box takes the `.text-box` class from `main.css`, so every box has the one look.
 - Give every button an id; handlers pick a button by its id, not its place in the window.
-- A Close (`fas fa-times`) or Back (`fad fa-arrow-left`) button is icon only, with no label.
+- A Back (`fad fa-arrow-left`) button is icon only, with no label.
+- Draw every Close or Cancel button that dismisses a window or dialog with `closeButtonTemplate({ buttonId, onClose, buttonClass })` (`utils.js`): an icon-only ✕ (`fas fa-times`) whose press calls `onClose`. Give its action to `onClose`, not to the window's own button handler. A Cancel that stops a running job (the upload's, the backup's) is not one: it keeps its own icon.
 - Register a template's buttons with `registerListeners()` directly under the template.
 - Reuse the site's own helpers: `sendCmd`, `openDeviceMenu`, `drawMenu`, `promptWindow`, `onButtons`, `readFile` / `writeFile`, and `reportError` / `showPopup` from `error.js` for failures and notices. Build every API address with `apiURL()` (or `commandURL()` for a command), read a JSON-lines stream with `readEventStream()`, and draw a row of colour swatches with `swatchesTemplate()` / `markSwatches()`.
 

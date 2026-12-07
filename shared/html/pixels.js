@@ -4,7 +4,7 @@
 // on App.pixelsWindow while open.
 
 import { sendCmd, promptWindow, onButtons,
-  makeElement, requestThrottle, gridButtonTemplate, showSpinner,
+  makeElement, requestThrottle, gridButtonTemplate, closeButtonTemplate, showSpinner,
   SETTINGS_WINDOW_CLASS } from './utils.js';
 import { removeDropdowns, spinnerIds, SLIDER_MS } from './dropdowns.js';
 import { LED_EFFECTS } from './opts.js';
@@ -69,9 +69,9 @@ export function openPixelsWindow() {
     <div class="pixels__title">${PIXELS_TITLE}</div>
     <div class="pixels__hosts scroll-bar-style" id="pixels__hosts"></div>
     <div class="popup-actions settings-actions pixels__actions">
-      ${gridButtonTemplate({
+      ${closeButtonTemplate({
         buttonId: 'pixels__btn-close',
-        icon: 'fas fa-times',
+        onClose: () => closePixelsWindow(),
         buttonClass: PIXELS_BUTTON_CLASS
       })}
       ${gridButtonTemplate({
@@ -102,9 +102,6 @@ export function openPixelsWindow() {
   App.pixelsWindow = pixelsWindow;
   onButtons(promptElement, (button) => {
     switch (button.id) {
-      case 'pixels__btn-close':
-        closePixelsWindow();
-        break;
       case 'pixels__btn-refresh':
         pixelsLoadHosts(pixelsWindow);
         break;

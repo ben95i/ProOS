@@ -1,18 +1,20 @@
-// Automate - backup wizard (Server > Options > Backup): a ring on top showing where the
-// backup stands (Locked, Ready, the running job's percent, the last job's result), over a
-// line of five stages: Backup type (External drives or VMs/LXCs), Attach drive(s), Unlock
-// drives, Back-up and Eject drives. A VMs/LXCs backup needs no drives, so with it picked the
-// attach and unlock stages are hidden, and the eject stage too unless drives were left
-// unlocked.
+// Automate - backup wizard (Server > Options > Backup), titled Server Backup: a line of
+// stages over a gauge showing where the backup stands (Locked, Ready, the running job's
+// phase, the last job's result) over a progress bar of the whole process, each in a
+// grey-edged box as the thermostat's read-out. For external drives the stages are Type,
+// Attach drive(s), Unlock drives, Back-up and Eject drives; for VMs/LXCs, which need no
+// drives, Type, VMs backup and LXCs backup.
 // Every backup runs as a job on the host (pve tank-backup.sh) through the API's
 // /api/backup routes (nodeapi/backup.js); BackupFlow reads the pools' status and the job's
 // log (when the window opens, after an action, on Refresh, and every second only while
-// the host is busy) and works out the stage the window draws. Loaded on
+// the host is busy) and works out the stage the window draws. The drives are looked for
+// only when asked, with Attach drive(s)' check button; once a check finds every drive of
+// an external drive job unplugged, the window goes back to its first stage. Loaded on
 // demand by server.js; App.backupWizard while open. A job goes on when the window closes,
 // and a window opened later picks it up from its log.
 
-import { promptWindow, onButtons, gridButtonTemplate, textBoxTemplate, makeElement,
-  svgElement, showSpinner, apiURL } from './utils.js';
+import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate, textBoxTemplate,
+  makeElement, showSpinner, apiURL } from './utils.js';
 import { removeDropdowns, spinnerIds } from './dropdowns.js';
 import { HttpError, reportError, reportException, showPopup } from './error.js';
 import ToggleSwitch from './switch.js';
@@ -46,7 +48,9 @@ const BACKUP_PHASE_TITLES = {
   attach: 'Unlocking',
   backup: 'Backing up',
   record: 'Recording dates',
-  detach: 'Ejecting'
+  detach: 'Ejecting',
+  vms: 'Backing up VMs',
+  lxcs: 'Backing up LXCs'
 };
 // a job's outcome for a pool (@POOL) on screen, and the ones that went well
 const POOL_OUTCOME_TEXT = {
@@ -91,12 +95,16 @@ const STEP_RESULT_ICONS = {
   failed: 'fas fa-times',
   cancelled: 'fas fa-ban'
 };
-// the jobs that can be cancelled
+// the jobs that can be cancelled, and the phases a cancel stops (an eject after it runs on)
 const CANCELLABLE_JOBS = ['standard', 'checksum', 'vms'];
+const CANCELLABLE_PHASES = ['backup', 'vms', 'lxcs'];
 
 //// window settings ////
 
 const WIZARD_ID = 'bkp__prompt';
+// the gauge, and the grey-edged box the line of stages and the gauge each sit in
+const GAUGE_CLASS = 'bkp__gauge';
+const BOX_CLASS = 'bkp__box';
 // on the Log button while the log is shown
 const LOG_ON_CLASS = 'is-on';
 const REFRESH_BUTTON = spinnerIds('bkp__refresh');
@@ -114,33 +122,49 @@ const DRIVE_BACKUPS = [
 ];
 // the stages: [key, title, icon]
 const STAGES = [
-  ['type', 'Backup type', 'fad fa-list-ul'],
+  ['type', 'Type', 'fad fa-list-ul'],
   ['attach', 'Attach drive(s)', 'fad fa-plug'],
   ['unlock', 'Unlock drives', 'fad fa-lock-open'],
   ['backup', 'Back-up', 'fad fa-sync'],
+  ['vms', 'VMs backup', 'fad fa-server'],
+  ['lxcs', 'LXCs backup', 'fad fa-cube'],
   ['eject', 'Eject drives', 'fad fa-eject']
 ];
-// the job phase a working stage shows the steps of
-const STAGE_PHASES = { unlock: 'attach', backup: 'backup', eject: 'detach' };
+// the job phase a working stage shows the steps of, and whose steps fill its share of the bar
+const STAGE_PHASES = { unlock: 'attach', backup: 'backup', vms: 'vms', lxcs: 'lxcs', eject: 'detach' };
+// the VM backup's stages (one phase each, VMs then LXCs) and what their steps back up
+const GUEST_STAGE_NOUNS = { vms: 'VM(s)', lxcs: 'LXC(s)' };
+// each stage's weight on the bar, its share being its weight over the weights of the
+// stages in the process: for external drives (100 in all) the three before Back-up 20%,
+// the backup itself 75%, Eject the last 5%; for VMs/LXCs (85 in all) Type 5 / 85 and the
+// VMs and LXCs 40 / 85 each
+const STAGE_WEIGHTS = { type: 5, attach: 5, unlock: 10, backup: 75, vms: 40, lxcs: 40, eject: 5 };
+// the stage each job begins in: the stages before it were done for the job to start
+const JOB_FIRST_STAGES = {
+  attach: 'unlock',
+  standard: 'backup',
+  checksum: 'backup',
+  vms: 'vms',
+  detach: 'eject'
+};
+// a step's results (@STEP_END) that count it whole on the bar
+const STEP_GOOD_RESULTS = ['ok', 'warn'];
 const NODE_ICONS = {
   done: 'fas fa-check',
   failed: 'fas fa-times',
   cancelled: 'fas fa-ban',
   skipped: 'fas fa-minus'
 };
-// the ring: its radius in the 120 x 120 drawing, and its length
-const RING_RADIUS = 52;
-const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
-// the ring's word while no job runs: stage -> [icon, word]
-const RING_IDLE_WORDS = {
+// the gauge's word while no job runs: stage -> [icon, word]
+const GAUGE_IDLE_WORDS = {
   loading: ['fad fa-hdd', 'Reading'],
   offline: ['fad fa-wifi-slash', 'No answer'],
   locked: ['fad fa-lock', 'Locked'],
   ready: ['fad fa-lock-open', 'Ready'],
   nodrives: ['fad fa-unlink', 'No drives']
 };
-// the ring's word for the last job's result: result -> [icon, word]
-const RING_RESULT_WORDS = {
+// the gauge's word for the last job's result: result -> [icon, word]
+const GAUGE_RESULT_WORDS = {
   ok: ['fad fa-check', 'Done'],
   failed: ['fad fa-exclamation-triangle', 'Problems'],
   cancelled: ['fad fa-ban', 'Cancelled']
@@ -176,7 +200,7 @@ function newJobModel() {
     name: null,       // attach, standard, checksum, vms, detach
     started: 0,       // epoch ms, from @JOB
     phases: [],       // [{ name, steps: [step], pools: { pool: its @POOL outcome } }], in order
-    progress: null,   // the last @PROGRESS: { step, overall, transferred, rate, eta }
+    progress: null,   // the running step's last @PROGRESS: { transferred, rate, eta }
     cancelRequested: false,
     done: null,       // { result: ok | failed | cancelled, summary }
     lines: [],        // the log as text, events written out as sentences
@@ -296,23 +320,20 @@ function readLogLine(job, line) {
         detail: ''
       };
       phase.steps[step.n - 1] = step;
-      const doneSteps = step.n - 1;
-      const overallPercent = Math.floor((doneSteps * 100) / step.count);
-      job.progress = { step: null, overall: overallPercent, transferred: '', rate: '', eta: '' };
+      job.progress = null;
       addJobLine(job, `> step ${step.n} of ${step.count}: ${stepLabel(step)}`);
       break;
     }
     case 'PROGRESS': {
+      // the step's percent is kept on the step, for phaseFraction()
       job.progress = {
-        step: eventNumber(fields[1]),
-        overall: eventNumber(fields[2]),
-        transferred: eventText(fields[3]),
-        rate: eventText(fields[4]),
-        eta: eventText(fields[5])
+        transferred: eventText(fields[2]),
+        rate: eventText(fields[3]),
+        eta: eventText(fields[4])
       };
       const runningStep = currentStep(job);
       if (runningStep !== null) {
-        runningStep.percent = job.progress.step;
+        runningStep.percent = eventNumber(fields[1]);
       }
       break;
     }
@@ -326,9 +347,7 @@ function readLogLine(job, line) {
       }
       endedStep.result = fields[2];
       endedStep.detail = fields[3] || '';
-      // the phase's overall percent counts the ended step whole
-      const endedPercent = Math.floor((endedStep.n * 100) / endedStep.count);
-      job.progress = { step: null, overall: endedPercent, transferred: '', rate: '', eta: '' };
+      job.progress = null;
       let endText = `  ${endedStep.result}`;
       if (endedStep.detail) {
         endText = `${endText}: ${endedStep.detail}`;
@@ -720,24 +739,14 @@ class BackupFlow {
     return backupDates[backupDates.length - 1];
   }
 
-  // the job's overall percent in its current phase (0 when unknown, and while a job asked
-  // for has not begun, as the model still holds the one before)
-  get overallPercent() {
-    if (this.pending !== null || this.job.progress === null || this.job.progress.overall === null) {
-      return 0;
-    }
-    return this.job.progress.overall;
-  }
-
   // what the running job is doing: "Backing up", "Cancelling...", "Waiting for the server..."
   get phaseText() {
     const phase = currentPhase(this.job);
     if (this.pending !== null || phase === null) {
       return 'Waiting for the server...';
     }
-    // a cancel stops the backup phase only; an eject after it runs on
     const cancelling = this.job.cancelRequested && this.job.done === null;
-    if (cancelling && phase.name === 'backup') {
+    if (cancelling && CANCELLABLE_PHASES.includes(phase.name)) {
       return 'Cancelling...';
     }
     return BACKUP_PHASE_TITLES[phase.name] || phase.name;
@@ -864,6 +873,13 @@ class BackupFlow {
     this.acknowledgedStarted = this.job.started;
     this.notify();
   }
+
+  // Forgets the job on show once its drives were unplugged: its result is no longer
+  // finished, and the log says the drives went. The window draws itself after.
+  forgetUnpluggedJob() {
+    this.acknowledgedStarted = this.job.started;
+    this.addScanLine('--- Backup drive(s) unplugged ---');
+  }
 }
 
 //// window ////
@@ -885,18 +901,21 @@ export function openBackupWizard(actions = {}) {
       </div>
     </div>`).join('');
   const win = promptWindow(WIZARD_ID, `
-    <div class="bkp__title">Backup</div>
-    <div class="bkp__ring" id="bkp__ring">
-      <div class="bkp__centre">
-        <i id="bkp__centre-icon"></i>
-        <span class="bkp__centre-big" id="bkp__centre-big"></span>
-        <span class="bkp__centre-small bkp__tiny" id="bkp__centre-small"></span>
+    <div class="bkp__title">Server Backup</div>
+    <div class="bkp__line ${BOX_CLASS}">${stageRows}</div>
+    <div class="${GAUGE_CLASS} ${BOX_CLASS}" id="bkp__gauge">
+      <div class="bkp__gauge-head">
+        <i id="bkp__gauge-icon"></i>
+        <span class="bkp__gauge-big" id="bkp__gauge-big"></span>
       </div>
+      <div class="progress_grid"><div class="bar_progress" id="bkp__bar"></div></div>
+      <div class="bkp__gauge-small bkp__tiny" id="bkp__gauge-small"></div>
     </div>
-    <div class="bkp__line">${stageRows}</div>
     <div id="bkp__logslot"></div>
     <div class="bkp__actions">
-      ${gridButtonTemplate({ buttonId: 'bkp__close', icon: 'fas fa-times', buttonClass: 'bkp__action' })}
+      ${closeButtonTemplate({
+        buttonId: 'bkp__close', onClose: () => closeBackupWizard(), buttonClass: 'bkp__action'
+      })}
       ${gridButtonTemplate({ buttonId: 'bkp__back', icon: 'fad fa-arrow-left', buttonClass: 'bkp__action' })}
       ${gridButtonTemplate({ buttonId: 'bkp__log', icon: 'fad fa-envelope-open-text', buttonClass: 'bkp__action' })}
       ${gridButtonTemplate({
@@ -913,8 +932,7 @@ export function openBackupWizard(actions = {}) {
     // what Back does
     onBack: actions.onBack,
     flow: null,
-    ring: document.getElementById('bkp__ring'),
-    ringArc: null,
+    gauge: document.getElementById('bkp__gauge'),
     // stage 1's pick: external or vms
     backupType: 'external',
     // the attach stage's check button was pressed (a drive scan was asked for)
@@ -926,15 +944,18 @@ export function openBackupWizard(actions = {}) {
     showLog: false,
     // the stages' controls on screen, so they are drawn again only when they change
     drawnControls: '',
-    // what this window saw end: the last backup's and eject's outcomes
+    // what this window saw end: the last drive backup's and eject's outcomes, and the
+    // last VM backup's job model
     lastBackupDone: null,
     lastEjectDone: null,
-    // the start time of the job whose result the ring no longer shows (a type was picked)
-    ringClearedStarted: null,
+    lastGuestJob: null,
+    // the start time of the job whose result the gauge no longer shows (a type was picked)
+    resultClearedStarted: null,
+    // the start time of the external drive job forgotten as its drives were unplugged
+    unpluggedStarted: null,
     // the log as drawn into its box: { box, job, linesAdded }, or null
     drawnLog: null
   };
-  drawRing(wizard);
   wizard.flow = new BackupFlow(() => drawWizard(wizard));
   App.backupWizard = wizard;
   onButtons(win, button => pressButton(wizard, button));
@@ -954,34 +975,17 @@ export function closeBackupWizard() {
   wizard.win.remove();
 }
 
-//// ring ////
+//// gauge ////
 
-// draws the ring's track and arc, as the room status light draws its countdown
-function drawRing(wizard) {
-  const svg = svgElement('svg', { viewBox: '0 0 120 120', class: 'bkp__svg' });
-  const circleShape = { cx: '60', cy: '60', r: String(RING_RADIUS) };
-  svg.appendChild(svgElement('circle', { ...circleShape, class: 'bkp__track' }));
-  wizard.ringArc = svgElement('circle', {
-    ...circleShape,
-    class: 'bkp__arc',
-    'stroke-dasharray': String(RING_LENGTH),
-    'stroke-dashoffset': String(RING_LENGTH)
-  });
-  svg.appendChild(wizard.ringArc);
-  wizard.ring.insertBefore(svg, wizard.ring.firstChild);
+// fills the gauge's progress bar to a percent, 0-100
+function setGaugeBar(percent) {
+  document.getElementById('bkp__bar').style.width = `${percent}%`;
 }
 
-// fills the ring to a percent
-function setRing(wizard, percent) {
-  const filledLength = (RING_LENGTH * percent) / 100;
-  const emptyLength = RING_LENGTH - filledLength;
-  wizard.ringArc.setAttribute('stroke-dashoffset', String(emptyLength));
-}
-
-// The ring shows the last job's result: one this window watched end, or one that ended
+// The gauge shows the last job's result: one this window watched end, or one that ended
 // before it opened (the wizard closed meanwhile), until a new job starts or a backup
 // type is picked.
-function ringShowsResult(wizard) {
+function gaugeShowsResult(wizard) {
   const flow = wizard.flow;
   const stage = flow.stage;
   if (stage === 'finished') {
@@ -991,7 +995,7 @@ function ringShowsResult(wizard) {
   if (!idleStages.includes(stage) || flow.job.done === null) {
     return false;
   }
-  return flow.job.started !== wizard.ringClearedStarted;
+  return flow.job.started !== wizard.resultClearedStarted;
 }
 
 // A job's start time as the drives' dates are written: 1795819739717 -> "2026-11-27 17:38"
@@ -1005,74 +1009,188 @@ function startTimeText(epochMs) {
   return `${year}-${month}-${day} ${hours}:${minutes}`;
 }
 
-// Draws the ring: the running job's percent and phase, the last job's result with its
-// start time, or where the drives stand with the last backup under it.
-function drawGauge(wizard) {
+// The job whose progress the gauge shows: the one running (or asked for), or the one
+// whose result it shows, or null.
+function shownJobName(wizard) {
+  const flow = wizard.flow;
+  const runningJob = flow.runningJob;
+  if (runningJob !== null) {
+    return runningJob;
+  }
+  if (gaugeShowsResult(wizard)) {
+    return flow.job.name;
+  }
+  return null;
+}
+
+// How far a job's phase got, 0-1: each of its steps an equal share, one that went well
+// (ok, warn) counted whole and any other by its last percent, so a failed or cancelled
+// step counts as far as it got. A phase not begun (null) or with no step yet is 0.
+// phaseFraction({ steps: [{ count: 3, result: 'ok' }, { count: 3, result: null, percent: 40 }] })
+//   -> (1 + 0.4) / 3 = 0.47
+function phaseFraction(phase) {
+  if (phase === null) {
+    return 0;
+  }
+  const steps = phase.steps.filter(step => step);
+  if (steps.length === 0) {
+    return 0;
+  }
+  const stepCount = steps[0].count;
+  if (stepCount <= 0) {
+    return 0;
+  }
+  let stepsDone = 0;
+  steps.forEach(step => {
+    if (STEP_GOOD_RESULTS.includes(step.result)) {
+      stepsDone += 1;
+    } else if (step.percent !== null) {
+      const stepShare = step.percent / 100;
+      stepsDone += stepShare;
+    }
+  });
+  return stepsDone / stepCount;
+}
+
+// The stages' weights added up: stagesWeight(['type', 'attach', 'unlock']) -> 20
+function stagesWeight(stageKeys) {
+  let weightSum = 0;
+  stageKeys.forEach(key => {
+    weightSum += STAGE_WEIGHTS[key];
+  });
+  return weightSum;
+}
+
+// How far the whole process has got, 0-100, each of its stages its share by weight
+// (STAGE_WEIGHTS): the stages of the backup type picked (all five for external drives;
+// Type, VMs backup and LXCs backup for VMs/LXCs), any not skipped.
+// While a job runs, or its result is on the gauge, the stages before the one it began in
+// count whole and each of its stages by how far its phase got (phaseFraction()), the
+// running step at its live percent, so the rsync's or vzdump's percent moves the bar
+// through Back-up's share (the VMs' and LXCs'), and a failed or cancelled job leaves the bar
+// where it stopped. Otherwise the stages done in a row from Type count whole, up to the first that
+// is not.
+// With external drives, unlocked, and Data done of three shares with Regions at 45%:
+// (20 + 75 × (1 + 0.45) / 3) / 100 -> 56
+function processPercent(wizard, states) {
+  const flow = wizard.flow;
+  const processKeys = STAGES.map(([key]) => key).filter(key => states[key].state !== 'skipped');
+  const processWeight = stagesWeight(processKeys);
+  const jobName = shownJobName(wizard);
+  const firstJobStage = processKeys.indexOf(JOB_FIRST_STAGES[jobName]);
+  let weightDone = 0;
+  if (firstJobStage !== -1) {
+    weightDone = stagesWeight(processKeys.slice(0, firstJobStage));
+    // a job asked for and not begun, or not yet in the log read, has nothing done; the
+    // model still holds the one before
+    const jobInModel = flow.pending === null && flow.job.name === jobName;
+    if (jobInModel) {
+      processKeys.slice(firstJobStage).forEach(key => {
+        const stagePhase = jobPhase(flow.job, STAGE_PHASES[key]);
+        const stageWeightDone = STAGE_WEIGHTS[key] * phaseFraction(stagePhase);
+        weightDone += stageWeightDone;
+      });
+    }
+  } else {
+    let firstNotDone = processKeys.findIndex(key => states[key].state !== 'done');
+    if (firstNotDone === -1) {
+      firstNotDone = processKeys.length;
+    }
+    weightDone = stagesWeight(processKeys.slice(0, firstNotDone));
+  }
+  const processShare = weightDone / processWeight;
+  return Math.floor(processShare * 100);
+}
+
+// Draws the gauge over the bar, which shows how far the whole process has got
+// (processPercent()): the running job's phase with the percent under the bar, the last
+// job's result with its start time (the bar in the result's colour, stopped where the job
+// did), or where the drives stand with the last backup under the bar.
+function drawGauge(wizard, states) {
   const flow = wizard.flow;
   const stage = flow.stage;
-  wizard.ring.className = `bkp__ring is-${stage}`;
+  const barPercent = processPercent(wizard, states);
+  wizard.gauge.className = `${GAUGE_CLASS} ${BOX_CLASS} is-${stage}`;
   let icon = '';
   let big = '';
   let small = '';
-  let ringPercent = 0;
   if (stage === 'running') {
-    big = `${flow.overallPercent}%`;
-    small = flow.phaseText;
-    ringPercent = flow.overallPercent;
-  } else if (ringShowsResult(wizard)) {
+    big = flow.phaseText;
+    small = `${barPercent}%`;
+  } else if (gaugeShowsResult(wizard)) {
     const jobResult = flow.job.done.result;
-    [icon, big] = RING_RESULT_WORDS[jobResult] || RING_RESULT_WORDS.failed;
-    wizard.ring.classList.add(`is-${jobResult}`);
+    [icon, big] = GAUGE_RESULT_WORDS[jobResult] || GAUGE_RESULT_WORDS.failed;
+    wizard.gauge.classList.add(`is-${jobResult}`);
     small = `started ${startTimeText(flow.job.started)}`;
-    ringPercent = 100;
   } else if (wizard.backupType === 'vms' && stage !== 'loading' && stage !== 'offline') {
     // a VM backup is ready whatever the drives are doing
     icon = 'fad fa-server';
     big = 'Ready';
   } else {
-    [icon, big] = RING_IDLE_WORDS[stage];
+    [icon, big] = GAUGE_IDLE_WORDS[stage];
     if (flow.lastBackup) {
       small = `last ${flow.lastBackup}`;
     }
   }
-  setRing(wizard, ringPercent);
-  document.getElementById('bkp__centre-icon').className = icon;
-  document.getElementById('bkp__centre-big').textContent = big;
-  document.getElementById('bkp__centre-small').textContent = small;
+  setGaugeBar(barPercent);
+  document.getElementById('bkp__gauge-icon').className = icon;
+  document.getElementById('bkp__gauge-big').textContent = big;
+  document.getElementById('bkp__gauge-small').textContent = small;
 }
 
 //// stages ////
 
 // Keeps what the job on show says: the backup type a running job, or the one whose result
-// the ring shows, belongs to, and the last backup and eject outcomes, which stay on the
+// the gauge shows, belongs to, and the last backup and eject outcomes, which stay on the
 // line after the stage moves on.
 function noteJob(wizard) {
   const flow = wizard.flow;
   const job = flow.job;
-  // the job running, or the one whose result the ring shows (until a type is picked)
-  let shownJob = flow.runningJob;
-  if (shownJob === null && ringShowsResult(wizard)) {
-    shownJob = job.name;
-  }
+  // the job running, or the one whose result the gauge shows (until a type is picked)
+  const shownJob = shownJobName(wizard);
   if (shownJob === 'vms') {
     wizard.backupType = 'vms';
   } else if (EXTERNAL_JOBS.includes(shownJob)) {
     wizard.backupType = 'external';
   }
-  if (job.done === null) {
+  // a job whose drives were unplugged is forgotten (resetWhenUnplugged())
+  if (job.done === null || job.started === wizard.unpluggedStarted) {
     return;
   }
-  if (DRIVE_JOBS.includes(job.name) || job.name === 'vms') {
+  if (DRIVE_JOBS.includes(job.name)) {
     wizard.lastBackupDone = { name: job.name, started: job.started, ...job.done };
+  }
+  if (job.name === 'vms') {
+    wizard.lastGuestJob = job;
   }
   if (job.name === 'detach') {
     wizard.lastEjectDone = { started: job.started, ...job.done };
   }
-  // a backup with Eject when finished ends with its own eject phase
+  // a backup with Eject when finished ends with its own eject phase, whose outcome is kept
+  // apart from the backup's, so a drive left busy colours Eject only
   const ejectPhase = jobPhase(job, 'detach');
   if (job.name !== 'detach' && ejectPhase !== null) {
+    wizard.lastBackupDone = backupOutcome(job);
     wizard.lastEjectDone = ejectOutcome(job, ejectPhase);
   }
+}
+
+// The backup phase of a backup with Eject when finished, as a backup job's outcome, from
+// its @POOL outcomes: { name, started, result, summary }, ok when every drive was backed
+// up. backupOutcome(job) -> { name: 'standard', ..., result: 'ok', summary: '1 of 1 drive(s) backed up' }
+function backupOutcome(job) {
+  const backupPhase = jobPhase(job, 'backup');
+  let poolOutcomes = [];
+  if (backupPhase !== null) {
+    poolOutcomes = Object.values(backupPhase.pools);
+  }
+  const donePools = poolOutcomes.filter(outcome => outcome === 'done');
+  let backupResult = 'failed';
+  if (poolOutcomes.length > 0 && donePools.length === poolOutcomes.length) {
+    backupResult = 'ok';
+  }
+  const backupSummary = `${donePools.length} of ${poolOutcomes.length} drive(s) backed up`;
+  return { name: job.name, started: job.started, result: backupResult, summary: backupSummary };
 }
 
 // The eject phase of a backup with Eject when finished, as a detach job's outcome:
@@ -1088,7 +1206,7 @@ function ejectOutcome(job, ejectPhase) {
   return { started: job.started, result: ejectResult, summary: ejectSummary };
 }
 
-// a result as a stage state, as the ring colours it: ok -> done, cancelled -> cancelled,
+// a result as a stage state, as the gauge colours it: ok -> done, cancelled -> cancelled,
 // anything else -> failed
 function resultState(result) {
   if (result === 'ok') {
@@ -1107,11 +1225,13 @@ function drivesUnknown(flow) {
   return stage === 'loading' || stage === 'offline';
 }
 
-// The attach stage: { state, text, open, hidden }. Done once a drive is connected, or while
-// a job runs or this window shows one it watched end (it got past this stage); otherwise
-// open, with the check button that asks the host to look for the drive, and failed (still
-// open) when it looked and found none. A result from before the window opened does not
-// count: with its drive gone the stage asks for one again.
+// The attach stage: { state, text, open, hidden }. Its check button asks the host to look
+// for the drives, the one way the wizard learns of a drive plugged in or unplugged. Done
+// once a drive is connected, or while a job runs or this window shows one it watched end
+// (it got past this stage), keeping the check button while no job runs, so a drive added
+// or unplugged since can be checked for; otherwise open with the button, and failed
+// (still open) when it looked and found none. A check that finds every drive of the last
+// external drive job gone sends the wizard back here (resetWhenUnplugged()).
 function attachState(wizard, driveCount) {
   const flow = wizard.flow;
   const stage = flow.stage;
@@ -1119,7 +1239,7 @@ function attachState(wizard, driveCount) {
     return { state: 'skipped', hidden: true };
   }
   if (stage === 'loading') {
-    return { state: 'waiting', text: 'Reading the drives...' };
+    return { state: 'waiting', text: '' };
   }
   if (stage === 'offline') {
     return { state: 'waiting', text: '' };
@@ -1128,11 +1248,14 @@ function attachState(wizard, driveCount) {
   if (driveCount > 0) {
     connectedText = `${driveCount} drive(s) connected`;
   }
-  if (stage === 'running' || stage === 'finished' || driveCount > 0) {
+  if (stage === 'running') {
     return { state: 'done', text: connectedText };
   }
   if (flow.rescan !== null) {
     return { state: 'working', text: 'Looking for the drives...' };
+  }
+  if (stage === 'finished' || driveCount > 0) {
+    return { state: 'done', text: connectedText, open: true };
   }
   if (wizard.attachChecked) {
     return { state: 'failed', text: 'No backup drive(s) found', open: true };
@@ -1165,7 +1288,7 @@ function unlockState(wizard, runningJob, attachedCount, lockedCount) {
     return { state: 'skipped', hidden: true };
   }
   if (runningJob === 'attach') {
-    return { state: 'working', text: flow.phaseText };
+    return { state: 'working', text: '' };
   }
   if (drivesUnknown(flow)) {
     return { state: 'waiting', text: '' };
@@ -1180,30 +1303,15 @@ function unlockState(wizard, runningJob, attachedCount, lockedCount) {
     }
     return { state: 'done', text: unlockText, open: canUnlockMore };
   }
-  if (flow.stage === 'finished' && unlockFailed) {
+  // the reason stays while the gauge shows the failed unlock's result, which is all it says
+  if (unlockFailed && gaugeShowsResult(wizard)) {
     return { state: 'failed', text: unlockFailureText(job), open: canUnlock };
   }
   if (lockedCount > 0) {
-    return { state: 'open', text: `${lockedCount} drive(s) connected and locked` };
+    return { state: 'open', text: '' };
   }
   // the attach stage asks for the drive
   return { state: 'waiting', text: '' };
-}
-
-// A drive backup's outcome once its own eject phase has begun (Eject when finished),
-// from its backup phase's @POOL outcomes: { state: done or failed, text: "2 of 3 drive(s) backed up" }
-function backupPhaseState(job) {
-  const backupPhase = jobPhase(job, 'backup');
-  let poolOutcomes = [];
-  if (backupPhase !== null) {
-    poolOutcomes = Object.values(backupPhase.pools);
-  }
-  const donePools = poolOutcomes.filter(outcome => outcome === 'done');
-  let phaseState = 'failed';
-  if (poolOutcomes.length > 0 && donePools.length === poolOutcomes.length) {
-    phaseState = 'done';
-  }
-  return { state: phaseState, text: `${donePools.length} of ${poolOutcomes.length} drive(s) backed up` };
 }
 
 // true while a drive backup runs its own eject phase (Eject when finished)
@@ -1215,37 +1323,33 @@ function ejectingAfterBackup(flow, runningJob) {
   return phase.name === 'detach';
 }
 
-// The backup stage: { state, text, open }. A result stays on the line, with Start again
-// while there is something to back up to.
+// The drive backup stage: { state, text, open, hidden }; hidden for VMs/LXCs. A result
+// stays on the line, with Start again while there is something to back up to.
 function backupState(wizard, runningJob, attachedCount) {
   const flow = wizard.flow;
   const stage = flow.stage;
-  const vmsPicked = wizard.backupType === 'vms';
   const backupDone = wizard.lastBackupDone;
-  let backupDoneHere = false;
-  if (backupDone !== null) {
-    const doneVms = backupDone.name === 'vms';
-    backupDoneHere = doneVms === vmsPicked;
+  if (wizard.backupType === 'vms') {
+    return { state: 'skipped', hidden: true };
   }
+  // its backup phase over, while its own eject phase runs
   if (ejectingAfterBackup(flow, runningJob)) {
-    return backupPhaseState(flow.job);
+    const phaseOutcome = backupOutcome(flow.job);
+    return { state: resultState(phaseOutcome.result), text: phaseOutcome.summary };
   }
-  if (DRIVE_JOBS.includes(runningJob) || runningJob === 'vms') {
-    return { state: 'working', text: flow.phaseText };
+  if (DRIVE_JOBS.includes(runningJob)) {
+    return { state: 'working', text: '' };
   }
-  if (stage === 'loading' || stage === 'offline') {
+  if (drivesUnknown(flow)) {
     return { state: 'waiting', text: '' };
   }
   // the result stays through a later unlock or eject, without Start while that runs
-  if (backupDoneHere) {
-    const canStartAgain = stage !== 'running' && (vmsPicked || attachedCount > 0);
+  if (backupDone !== null) {
+    const canStartAgain = stage !== 'running' && attachedCount > 0;
     return { state: resultState(backupDone.result), text: backupDone.summary, open: canStartAgain };
   }
   if (stage === 'running') {
     return { state: 'waiting', text: '' };
-  }
-  if (vmsPicked) {
-    return { state: 'open', text: '' };
   }
   if (attachedCount === 0) {
     return { state: 'waiting', text: '' };
@@ -1253,21 +1357,101 @@ function backupState(wizard, runningJob, attachedCount) {
   return { state: 'open', text: 'Choose Standard or Checksum' };
 }
 
-// The eject stage: { state, text, open, hidden }; hidden for VMs/LXCs with nothing
-// unlocked, and after an eject that left every drive locked. An eject that left a drive
+// How a VM backup's phase ended, for its stage: { result, summary }, ok when every guest
+// of the phase was backed up, cancelled when a step was, failed otherwise. A phase a
+// cancelled job never reached is Not started; any other with no step is Completed when the
+// job went well (a log from before the VMs and LXCs were apart), else takes the job's own
+// result and summary (a failure before it began).
+// guestPhaseOutcome(job, 'vms') -> { result: 'failed', summary: '3 of 4 VM(s) completed' }
+function guestPhaseOutcome(job, stageKey) {
+  const phase = jobPhase(job, STAGE_PHASES[stageKey]);
+  let steps = [];
+  if (phase !== null) {
+    steps = phase.steps.filter(step => step);
+  }
+  if (phase === null && job.done.result === 'cancelled') {
+    return { result: 'cancelled', summary: 'Not started' };
+  }
+  if (steps.length === 0 && job.done.result === 'ok') {
+    return { result: 'ok', summary: 'Completed' };
+  }
+  if (steps.length === 0) {
+    return { result: job.done.result, summary: job.done.summary };
+  }
+  const guestCount = steps[0].count;
+  const doneSteps = steps.filter(step => STEP_GOOD_RESULTS.includes(step.result));
+  const cancelledSteps = steps.filter(step => step.result === 'cancelled');
+  let phaseResult = 'failed';
+  if (cancelledSteps.length > 0) {
+    phaseResult = 'cancelled';
+  } else if (doneSteps.length === guestCount) {
+    phaseResult = 'ok';
+  }
+  const phaseSummary = `${doneSteps.length} of ${guestCount} ${GUEST_STAGE_NOUNS[stageKey]} completed`;
+  return { result: phaseResult, summary: phaseSummary };
+}
+
+// A VM backup stage (vms or lxcs): { state, text, open, hidden }; hidden for external
+// drives. While the VM backup runs, the phase running is working, one before it shows its
+// outcome and one after it waits. A result stays on the line, the VMs backup stage keeping
+// Start; with none, the VMs backup stage holds Start and the LXCs backup stage waits on it.
+function guestStageState(wizard, stageKey, runningJob) {
+  const flow = wizard.flow;
+  const stage = flow.stage;
+  const guestJob = wizard.lastGuestJob;
+  const isFirstStage = stageKey === JOB_FIRST_STAGES.vms;
+  if (wizard.backupType !== 'vms') {
+    return { state: 'skipped', hidden: true };
+  }
+  if (runningJob === 'vms') {
+    // a job asked for and not begun: the model still holds the one before
+    if (flow.pending !== null) {
+      if (isFirstStage) {
+        return { state: 'working', text: '' };
+      }
+      return { state: 'waiting', text: '' };
+    }
+    const runningPhase = currentPhase(flow.job);
+    const stagePhase = jobPhase(flow.job, STAGE_PHASES[stageKey]);
+    const firstPhaseWaits = runningPhase === null && isFirstStage;
+    if (firstPhaseWaits || (runningPhase !== null && runningPhase === stagePhase)) {
+      return { state: 'working', text: '' };
+    }
+    if (stagePhase === null) {
+      return { state: 'waiting', text: '' };
+    }
+    const phaseOutcome = guestPhaseOutcome(flow.job, stageKey);
+    return { state: resultState(phaseOutcome.result), text: phaseOutcome.summary };
+  }
+  if (drivesUnknown(flow)) {
+    return { state: 'waiting', text: '' };
+  }
+  // the result stays through a later eject, without Start while that runs
+  if (guestJob !== null) {
+    const phaseOutcome = guestPhaseOutcome(guestJob, stageKey);
+    const canStartAgain = isFirstStage && stage !== 'running';
+    return { state: resultState(phaseOutcome.result), text: phaseOutcome.summary, open: canStartAgain };
+  }
+  if (stage === 'running' || !isFirstStage) {
+    return { state: 'waiting', text: '' };
+  }
+  return { state: 'open', text: '' };
+}
+
+// The eject stage: { state, text, open, hidden }; hidden for VMs/LXCs, which have nothing to
+// do with the drives, and after an eject that left every drive locked. An eject that left a drive
 // unlocked (busy) stays red with Eject now.
 function ejectState(wizard, runningJob, attachedCount) {
   const flow = wizard.flow;
   const jobRunning = flow.stage === 'running';
   const ejectDone = wizard.lastEjectDone;
-  const vmsPicked = wizard.backupType === 'vms';
+  if (wizard.backupType === 'vms') {
+    return { state: 'skipped', hidden: true };
+  }
   if (runningJob === 'detach' || ejectingAfterBackup(flow, runningJob)) {
-    return { state: 'working', text: flow.phaseText };
+    return { state: 'working', text: '' };
   }
   if (drivesUnknown(flow)) {
-    if (vmsPicked) {
-      return { state: 'skipped', hidden: true };
-    }
     return { state: 'waiting', text: '' };
   }
   const ejectWasLastJob = ejectDone !== null && ejectDone.started === flow.job.started;
@@ -1275,10 +1459,8 @@ function ejectState(wizard, runningJob, attachedCount) {
     if (ejectWasLastJob && ejectDone.result !== 'ok') {
       return { state: 'failed', text: ejectDone.summary, open: true };
     }
-    return { state: 'open', text: `${attachedCount} drive(s) still unlocked` };
-  }
-  if (vmsPicked && attachedCount === 0) {
-    return { state: 'skipped', hidden: true };
+    // Unlock drives says how many are unlocked
+    return { state: 'open', text: '' };
   }
   if (ejectDone !== null && attachedCount === 0 && !jobRunning) {
     // an eject that left nothing unlocked is over: the stage goes, a failed one stays red
@@ -1290,18 +1472,46 @@ function ejectState(wizard, runningJob, attachedCount) {
   return { state: 'waiting', text: '' };
 }
 
+// Goes back to the first stage once a drive check (or any status read) finds every drive
+// unplugged after an external drive job (unlock, backup or eject): the job's result leaves
+// the gauge and the stages, as noteJob()
+// no longer reads it, so Attach drive(s) asks for the drives again. Once per job, and
+// only from a status the host wrote after the job ended (not while a job runs, while its
+// status settles, or while the drives are unknown).
+function resetWhenUnplugged(wizard, driveCount) {
+  const flow = wizard.flow;
+  const job = flow.job;
+  const externalResult = job.done !== null && EXTERNAL_JOBS.includes(job.name);
+  if (!externalResult || job.started === wizard.unpluggedStarted) {
+    return;
+  }
+  const statusAfterJob = !drivesUnknown(flow) && flow.stage !== 'running' && !flow.statusBeforeJobEnd;
+  if (driveCount > 0 || !statusAfterJob) {
+    return;
+  }
+  wizard.unpluggedStarted = job.started;
+  wizard.resultClearedStarted = job.started;
+  wizard.lastBackupDone = null;
+  wizard.lastEjectDone = null;
+  wizard.attachChecked = false;
+  flow.forgetUnpluggedJob();
+}
+
 // Works out each stage's state: waiting, open (its controls), working, done, failed or
-// skipped, its line of text, and whether it is hidden.
+// skipped, its line of text, and whether it is hidden. Each fact is shown in one place: a
+// working stage has no line, as the gauge names the phase over the bar, and the drives'
+// counts are on the stage that changes them (connected on Attach, unlocked on Unlock).
 function stageStates(wizard) {
   const flow = wizard.flow;
+  const attachedCount = flow.poolsIn('attached').length;
+  const lockedCount = flow.poolsIn('connected').length + flow.poolsIn('unmounted').length;
+  const driveCount = attachedCount + lockedCount;
+  resetWhenUnplugged(wizard, driveCount);
   noteJob(wizard);
   let runningJob = null;
   if (flow.stage === 'running') {
     runningJob = flow.runningJob;
   }
-  const attachedCount = flow.poolsIn('attached').length;
-  const lockedCount = flow.poolsIn('connected').length + flow.poolsIn('unmounted').length;
-  const driveCount = attachedCount + lockedCount;
   // a scan that found no drive is forgotten once one is seen, so a drive gone later is
   // asked for afresh
   if (driveCount > 0) {
@@ -1313,16 +1523,18 @@ function stageStates(wizard) {
     attach: attachState(wizard, driveCount),
     unlock: unlockState(wizard, runningJob, attachedCount, lockedCount),
     backup: backupState(wizard, runningJob, attachedCount),
+    vms: guestStageState(wizard, 'vms', runningJob),
+    lxcs: guestStageState(wizard, 'lxcs', runningJob),
     eject: ejectState(wizard, runningJob, attachedCount)
   };
 }
 
-// Draws the ring and the stages: each node's state and line, and the open or working
+// Draws the gauge and the stages: each node's state and line, and the open or working
 // stages' bodies.
 function drawWizard(wizard) {
   const flow = wizard.flow;
   const states = stageStates(wizard);
-  drawGauge(wizard);
+  drawGauge(wizard, states);
   // the stages on show, numbered in order; the last draws no line down
   const shownKeys = STAGES.map(([key]) => key).filter(key => states[key].hidden !== true);
   const lastShownKey = shownKeys[shownKeys.length - 1];
@@ -1381,7 +1593,7 @@ function drawStageBodies(wizard, states) {
   drawTypeChoice();
   const attachOpen = states.attach.state === 'open' || states.attach.open === true;
   if (attachOpen) {
-    drawAttach();
+    drawAttach(states.attach.state === 'done');
   }
   const unlockOpen = states.unlock.state === 'open' || states.unlock.open === true;
   if (unlockOpen) {
@@ -1390,6 +1602,10 @@ function drawStageBodies(wizard, states) {
   const backupOpen = states.backup.state === 'open' || (states.backup.open && states.backup.state !== 'working');
   if (backupOpen) {
     drawBackupChoice(wizard);
+  }
+  const vmsOpen = states.vms.state === 'open' || (states.vms.open && states.vms.state !== 'working');
+  if (vmsOpen) {
+    document.getElementById('bkp__body-vms').innerHTML = startButtonTemplate();
   }
   STAGES.forEach(([key]) => {
     if (showsJobSteps(states, key)) {
@@ -1411,12 +1627,20 @@ function drawTypeChoice() {
   document.getElementById('bkp__body-type').innerHTML = `<div class="bkp__chips">${chips}</div>`;
 }
 
-// the attach stage's prompt and its check button, which moves on to Unlock drives
-function drawAttach() {
+// The attach stage's prompt and its check button, which looks for the drives: with none
+// connected it moves on to Unlock drives once one is found; with drives connected
+// (drivesConnected) it checks again for one plugged in or unplugged since.
+function drawAttach(drivesConnected) {
+  let promptText = 'Connect the backup drive(s), then continue';
+  let checkIcon = 'fas fa-check';
+  if (drivesConnected) {
+    promptText = 'Plugged in or unplugged a drive? Check again';
+    checkIcon = 'fad fa-search';
+  }
   document.getElementById('bkp__body-attach').innerHTML = `
     <div class="bkp__row">
-      <span class="bkp__prompt bkp__small">Connect the backup drive(s), then continue</span>
-      ${gridButtonTemplate({ buttonId: 'bkp__attach', icon: 'fas fa-check', buttonClass: 'bkp__go bkp__go--icon' })}
+      <span class="bkp__prompt bkp__small">${promptText}</span>
+      ${gridButtonTemplate({ buttonId: 'bkp__attach', icon: checkIcon, buttonClass: 'bkp__go bkp__go--icon' })}
     </div>`;
 }
 
@@ -1435,24 +1659,24 @@ function drawUnlock(wizard) {
   });
 }
 
-// The backup stage's controls: for drives, the Standard and Checksum chips and the
-// Eject when finished switch (on to begin with); then Start.
-function drawBackupChoice(wizard) {
-  const body = document.getElementById('bkp__body-backup');
-  const startButton = gridButtonTemplate({
+// the Start button of the drive backup and the VM backup
+function startButtonTemplate() {
+  return gridButtonTemplate({
     buttonId: 'bkp__start', icon: 'fad fa-play', label: 'Start', buttonClass: 'bkp__go'
   });
-  if (wizard.backupType !== 'external') {
-    body.innerHTML = startButton;
-    return;
-  }
+}
+
+// The drive backup stage's controls: the Standard and Checksum chips and the Eject when
+// finished switch (on to begin with), then Start.
+function drawBackupChoice(wizard) {
+  const body = document.getElementById('bkp__body-backup');
   const chips = DRIVE_BACKUPS.map(([action, name, icon]) => gridButtonTemplate({
     buttonId: `bkp__drive-${action}`, icon: icon, label: name, buttonClass: 'bkp__chip'
   })).join('');
   body.innerHTML = `
     <div class="bkp__chips">${chips}</div>
     <div class="bkp__switchrow"><span class="bkp__switchlabel bkp__small">Eject when finished</span><span id="bkp__switch"></span></div>
-    ${startButton}`;
+    ${startButtonTemplate()}`;
   wizard.ejectSwitch = new ToggleSwitch(document.getElementById('bkp__switch'), {
     id: 'bkp__eject-toggle',
     command: 'eject',
@@ -1483,10 +1707,11 @@ function updateChoices(wizard) {
   });
 }
 
-// a working stage's body: its step list and detail line, and Cancel for a backup
+// a working stage's body: its step list and detail line, and Cancel for a backup (the
+// drives', the VMs' or the LXCs')
 function drawWorking(stageKey) {
   let cancelMarkup = '';
-  if (stageKey === 'backup') {
+  if (CANCELLABLE_PHASES.includes(STAGE_PHASES[stageKey])) {
     cancelMarkup = gridButtonTemplate({
       buttonId: 'bkp__cancel', icon: 'fad fa-ban', label: 'Cancel', buttonClass: 'bkp__go bkp__go--danger'
     });
@@ -1509,7 +1734,8 @@ function resultClass(result) {
 }
 
 // One step's row: a spinner or its result's icon, its name, and its percent while it
-// runs or, on the unlock and eject stages, the drive's outcome once it ends.
+// runs or, on the unlock and eject stages, the drive's outcome once it ends (a backup's
+// steps have none).
 function stepRow(phase, stageKey, step) {
   let icon = '<span class="btn-spinner bkp__spinner"></span>';
   if (step.result) {
@@ -1632,6 +1858,7 @@ function startBackup(wizard) {
   }
   wizard.lastBackupDone = null;
   wizard.lastEjectDone = null;
+  wizard.lastGuestJob = null;
   wizard.flow.acknowledge();
   wizard.flow.backup(backupAction, wizard.ejectAfter);
 }
@@ -1648,11 +1875,11 @@ function dropEjectSwitch(wizard) {
 function pressButton(wizard, button) {
   const flow = wizard.flow;
   if (button.id.startsWith('bkp__type-')) {
-    // a finished job's result gives way to the new pick, on the line and on the ring
+    // a finished job's result gives way to the new pick, on the line and on the gauge
     if (flow.stage === 'finished') {
       flow.acknowledge();
     }
-    wizard.ringClearedStarted = flow.job.started;
+    wizard.resultClearedStarted = flow.job.started;
     wizard.backupType = button.id.replace('bkp__type-', '');
     drawWizard(wizard);
     return;
@@ -1663,9 +1890,6 @@ function pressButton(wizard, button) {
     return;
   }
   switch (button.id) {
-    case 'bkp__close':
-      closeBackupWizard();
-      break;
     case 'bkp__back':
       closeBackupWizard();
       if (wizard.onBack) {
@@ -1680,7 +1904,8 @@ function pressButton(wizard, button) {
       flow.refresh();
       break;
     case 'bkp__attach':
-      // moves on to Unlock drives once the host has found the drive just connected
+      // the host looks for the drives: one just connected moves on to Unlock drives, and
+      // every drive unplugged sends the wizard back to this stage
       wizard.attachChecked = true;
       flow.rescanDrives();
       break;

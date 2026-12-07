@@ -4,7 +4,7 @@
 // blower boxes, and the settings view (text colour, brightness, status and log).
 // openThermoWindow() and closeThermoWindow(); state is on App.thermoWindow while open.
 
-import { registerListeners, gridButtonTemplate, dropdownButtonTemplate,
+import { registerListeners, gridButtonTemplate, closeButtonTemplate, dropdownButtonTemplate,
   promptWindow, sendCmd, cleanString, isNumeric, makeElement,
   requestThrottle, picoReplyError, picoRequestQueue, parsePicoNumber, readPicoLog,
   setDisplayById, showSpinner, swatchesTemplate, markSwatches, SNAPPED_WINDOW_CLASS,
@@ -307,9 +307,9 @@ function thermoWindowTemplate(climateRooms) {
       })}
     </fieldset>
     <div class="thermo__actions">
-      ${gridButtonTemplate({
+      ${closeButtonTemplate({
         buttonId: 'temp__btn-close',
-        icon: 'fas fa-times'
+        onClose: () => closeThermoWindow()
       })}
       ${gridButtonTemplate({
         buttonId: 'thermo__btn-settings',
@@ -333,9 +333,9 @@ function thermoWindowTemplate(climateRooms) {
       </div>
     </fieldset>
     <div class="thermo__actions">
-      ${gridButtonTemplate({
+      ${closeButtonTemplate({
         buttonId: 'thermo__btn-logclose',
-        icon: 'fas fa-times'
+        onClose: () => closeThermoWindow()
       })}
       ${gridButtonTemplate({
         buttonId: 'thermo__btn-back',
@@ -349,8 +349,6 @@ function thermoWindowTemplate(climateRooms) {
   </div>`;
 }
 registerListeners({
-  'temp__btn-close':        () => closeThermoWindow(),
-  'thermo__btn-logclose':   () => closeThermoWindow(),
   'thermo__btn-up':         () => thermoStepSetpoint(App.thermoWindow, SETPOINT_STEP),
   'thermo__btn-down':       () => thermoStepSetpoint(App.thermoWindow, -SETPOINT_STEP),
   'thermo__btn-mode':       () => thermoOpenChoiceMenu(App.thermoWindow, 'mode'),

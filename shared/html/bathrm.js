@@ -1,7 +1,7 @@
 // Automate - bathroom: button grid, the Accent and Ambient buttons' menus, and the Settings
 // window for the lights' motion sensor.
 
-import { registerListeners, gridButtonTemplate, dropdownButtonTemplate,
+import { registerListeners, gridButtonTemplate, closeButtonTemplate, dropdownButtonTemplate,
   cleanString, isNumeric, menuRow, indicator, promptWindow, onButtons, picoReplyError,
   picoRequestQueue, parsePicoNumber, readPicoLog,
   swatchesTemplate, markSwatches, SETTINGS_WINDOW_CLASS, PICO_REFUSED } from './utils.js';
@@ -256,9 +256,9 @@ function bathroomSettingsPrompt() {
     <div id="bthr__settings">
       ${settingsMarkup}
       <div class="popup-actions settings-actions">
-        ${gridButtonTemplate({
+        ${closeButtonTemplate({
           buttonId: 'bthr__btn-close',
-          icon: 'fas fa-times',
+          onClose: () => closeBathroomSettings(),
           buttonClass: BTHR_BUTTON_CLASS
         })}
         ${gridButtonTemplate({
@@ -277,9 +277,9 @@ function bathroomSettingsPrompt() {
       <div class="btn-group-label bthr__log-title"><i id="bthr__log-icon"></i><span id="bthr__log-title"></span></div>
       <textarea readonly class="scroll-bar-style pico-logbox" id="bthr__logbox" spellcheck="false"></textarea>
       <div class="popup-actions settings-actions">
-        ${gridButtonTemplate({
+        ${closeButtonTemplate({
           buttonId: 'bthr__btn-logclose',
-          icon: 'fas fa-times',
+          onClose: () => closeBathroomSettings(),
           buttonClass: BTHR_BUTTON_CLASS
         })}
         ${gridButtonTemplate({
@@ -320,10 +320,6 @@ function bathroomSettingsPrompt() {
   BTHR_SETTINGS.forEach(setting => bthrBindSetting(settingsWindow, setting));
   onButtons(promptElement, (button) => {
     switch (button.id) {
-      case 'bthr__btn-close':
-      case 'bthr__btn-logclose':
-        closeBathroomSettings();
-        break;
       case 'bthr__btn-log':
         bthrShowLog(settingsWindow, BTHR_LOG_VIEW);
         break;

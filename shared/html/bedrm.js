@@ -2,7 +2,7 @@
 // window, relax sounds, power menus, the amp's volume and inputs).
 
 import { registerListeners, dropdownButtonTemplate, sendCmd, requestThrottle, promptWindow,
-  onButtons, gridButtonTemplate, onDemandModule } from './utils.js';
+  onButtons, gridButtonTemplate, closeButtonTemplate, onDemandModule } from './utils.js';
 import { volumeButtonsTemplate, volumeButtonListeners } from './volctrl.js';
 import { showPowerMenu, powerButtonTemplate, powerListeners, spinnerIds, showDynAPIMenu,
   showInputMenu } from './dropdowns.js';
@@ -155,12 +155,18 @@ function bedPrompt() {
       icon: 'fad fa-arrow-down bed__icon',
       buttonClass: 'bed__btn'
     })}
-    ${gridButtonTemplate({
+    ${closeButtonTemplate({
       buttonId: 'bed__btn-close',
-      icon: 'fas fa-times right-padding',
-      label: 'Close'
+      onClose: () => closeBedPrompt()
     })}
   `);
+  // Close: takes the window down, dropping any up or down press still waiting, which would
+  // otherwise go out after its window had gone
+  function closeBedPrompt() {
+    throttledBedUp.cancel();
+    throttledBedDown.cancel();
+    bedWindow.remove();
+  }
   onButtons(bedWindow, (button) => {
     switch (button.id) {
       case 'bed__btn-up':
@@ -168,12 +174,6 @@ function bedPrompt() {
         break;
       case 'bed__btn-down':
         throttledBedDown();
-        break;
-      case 'bed__btn-close':
-        // a trailing press would otherwise go out after its window had gone
-        throttledBedUp.cancel();
-        throttledBedDown.cancel();
-        bedWindow.remove();
         break;
     }
   });

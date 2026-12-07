@@ -1,101 +1,85 @@
-/* Automate: backup wizard (backup.js): a ring showing where the backup stands, over a
-   line of five stages. Every control ends on the window's inner right edge: the stage
-   buttons' walls, the chips, the eject switch and the Close / Log / Refresh row. */
+/* Automate: backup wizard (backup.js): a line of five stages over a gauge, a word over a
+   progress bar showing where the backup stands, each in a grey-edged box, then the Close /
+   Back / Log / Refresh row. Every space is --bkp-gap, the thermostat window's: the window's
+   edge to the boxes, between the boxes, a box's edge to what it holds, and a box to the
+   buttons' faces. The stage controls (the stage buttons' walls, the chips, the eject
+   switch) end on their box's inner right edge, the button row's walls on the boxes'
+   outer one. */
 
 #bkp__prompt {
+  --bkp-gap: 10px;
   width: 420px;
   max-width: 96vw;
   height: auto;
-  padding: 12px 18px 14px 18px;
+  padding: var(--bkp-gap);
   color: #fff;
 }
 
 .bkp__title {
   font-size: 22px;
   line-height: 28px;
-  margin-bottom: 12px;
+  margin-bottom: var(--bkp-gap);
 }
 
-/* the ring, as the room status light's countdown ring, with its word in the middle; its
-   margins put the stroke's outer edge the same distance (19 px) from the title's ink above
-   and the first stage title's ink below, which starts 7 px further down its box */
-.bkp__ring {
-  position: relative;
-  width: 214px;
-  height: 214px;
-  margin: 0 auto 5px auto;
+/* the line of stages' and the gauge's box: the thermostat's read-out edge (main.css
+   textarea.pico-logbox, .popup-ctn textarea) */
+.bkp__box {
+  margin-bottom: var(--bkp-gap);
+  padding: var(--bkp-gap);
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
 }
 
-.bkp__svg {
-  width: 100%;
-  height: 100%;
-  transform: rotate(-90deg);
-}
+/* the gauge: the state's word (with its icon) over main.css's progress bar, then a line
+   under the bar (the percent, the result's start time or the last backup) */
 
-.bkp__track {
-  fill: none;
-  stroke: var(--sec-60-black);
-  stroke-width: 9;
-}
-
-.bkp__arc {
-  fill: none;
-  stroke: var(--main-40-white);
-  stroke-width: 9;
-  stroke-linecap: round;
-  transition: stroke-dashoffset 0.8s ease, stroke 0.3s ease;
-}
-
-.bkp__ring.is-ok .bkp__arc {
-  stroke: var(--green-ind);
-}
-
-.bkp__ring.is-failed .bkp__arc {
-  stroke: var(--alert-red);
-}
-
-.bkp__ring.is-cancelled .bkp__arc {
-  stroke: var(--yellow-ind);
-}
-
-/* a running job's ring breathes */
-.bkp__ring.is-running .bkp__arc {
-  animation: bkp-breathe 2s ease-in-out infinite;
-}
-
-@keyframes bkp-breathe {
-  50% {
-    stroke: var(--main-75-white);
-  }
-}
-
-.bkp__centre {
-  position: absolute;
-  inset: 0;
+.bkp__gauge-head {
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  /* 3 px between the lines' text boxes */
-  gap: 3px;
+  gap: 10px;
 }
 
-.bkp__centre i {
-  font-size: 26px;
+.bkp__gauge-head i {
+  font-size: 24px;
   color: var(--main-40-white);
 }
 
-.bkp__centre i:not([class*="fa-"]) {
+.bkp__gauge-head i:not([class*="fa-"]) {
   display: none;
 }
 
-.bkp__centre-big {
+.bkp__gauge-big {
   font-size: 22px;
   line-height: 28px;
 }
 
-.bkp__centre-small {
-  max-width: 140px;
+/* across the window, always on, at the upload panel's height */
+.bkp__gauge .progress_grid {
+  display: block;
+  width: 100%;
+  height: 22px;
+  margin-top: 8px;
+  margin-bottom: 6px;
+}
+
+/* the last job's result: the bar full in its colour */
+.bkp__gauge.is-ok .progress_grid {
+  --bar-color: var(--green-ind);
+}
+
+.bkp__gauge.is-failed .progress_grid {
+  --bar-color: var(--alert-red);
+}
+
+.bkp__gauge.is-cancelled .progress_grid {
+  --bar-color: var(--yellow-ind);
+}
+
+/* kept one line tall while empty, so the stages do not move as it comes and goes */
+.bkp__gauge-small {
+  line-height: 17px;
+  min-height: 17px;
   color: #c1c1c1;
   text-align: center;
 }
@@ -106,12 +90,17 @@
   text-align: left;
 }
 
-/* one stage: its node on the line, its text and body beside it */
+/* one stage: its node on the line, its text and body beside it; the last on show ends
+   on its box's padding */
 .bkp__stage {
   position: relative;
   display: flex;
   gap: 14px;
   padding-bottom: 16px;
+}
+
+.bkp__stage.is-last {
+  padding-bottom: 0;
 }
 
 /* a stage that does not apply (attach, unlock and eject for VMs/LXCs); display: flex
@@ -250,7 +239,7 @@
   color: var(--alert-red);
 }
 
-/* a cancelled backup in the ring's yellow */
+/* a cancelled backup in the gauge's yellow */
 .bkp__stage.is-cancelled .bkp__sub {
   color: var(--yellow-ind);
 }
@@ -397,13 +386,13 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
   margin-top: 6px;
 }
 
-/* Close, Back, Log and Refresh: the line's full width, the first face level with the
-   nodes (a .button's face sits 5 px up and left of its box) and the last wall on the
-   edge */
+/* Close, Back, Log and Refresh: the boxes' full width, the first face level with their
+   left edge and one gap under the box above (a .button's face sits 5 px up and left of
+   its box), the last wall on their right edge */
 .bkp__actions {
   display: flex;
   gap: 12px;
-  padding: 6px 0 0 5px;
+  padding: 5px 0 0 5px;
 }
 
 .button.bkp__action {
@@ -421,7 +410,7 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
 /* the log box: a Pico read-out's black and grey edge (main.css .pico-logbox), in a
    wrapper with no padding of its own */
 .bkp__logwrap {
-  margin-bottom: 12px;
+  margin-bottom: var(--bkp-gap);
   padding: 0;
 }
 

@@ -6,7 +6,7 @@
 // count All, Online, Offline and Tracked, and pick which the list shows; Close, Back and
 // Refresh under it. State is on App.lanScanner while open.
 
-import { makeElement, onButtons, gridButtonTemplate, showSpinner, apiURL,
+import { makeElement, onButtons, gridButtonTemplate, closeButtonTemplate, showSpinner, apiURL,
   readEventStream } from './utils.js';
 import { spinnerIds } from './dropdowns.js';
 import { reportError, reportException, reportNotConnected } from './error.js';
@@ -113,9 +113,9 @@ export function lanScannerTemplate() {
       <div class="lanscan__message" id="${LANSCAN_MESSAGE_ID}"></div>
     </div>
     <div class="popup-actions lanscan__actions">
-      ${gridButtonTemplate({
+      ${closeButtonTemplate({
         buttonId: 'lanscan__btn-close',
-        icon: 'fas fa-times',
+        onClose: () => pressClose(),
         buttonClass: LANSCAN_BUTTON_CLASS
       })}
       ${gridButtonTemplate({
@@ -132,6 +132,16 @@ export function lanScannerTemplate() {
       })}
     </div>
   </div>`;
+}
+
+// what the panel's Close and Back do, as openLanScanner() was given them
+let panelActions = null;
+
+// Close: what openLanScanner() was given, once it has bound the panel
+function pressClose() {
+  if (panelActions) {
+    panelActions.onClose();
+  }
 }
 
 // Binds the panel lanScannerTemplate() drew and starts a scan. actions holds what Close
@@ -159,11 +169,8 @@ export function openLanScanner(actions) {
     scanSeq: 0
   };
   App.lanScanner = lanScanner;
+  panelActions = actions;
   onButtons(win, (button) => {
-    if (button.id === 'lanscan__btn-close') {
-      actions.onClose();
-      return;
-    }
     if (button.id === 'lanscan__btn-back') {
       actions.onBack();
       return;

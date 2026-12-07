@@ -4,7 +4,7 @@
 
 import { classDisplay, cleanString, base64URLSafeEncode, sendCmd,
   TIMEOUT_INTERVAL, setDisplayById, menuRow, registerListeners,
-  dispatchRegisteredListener, gridButtonTemplate, dropdownButtonTemplate,
+  dispatchRegisteredListener, gridButtonTemplate, closeButtonTemplate, dropdownButtonTemplate,
   GoToExtPage, onDemandModule, singleFlight } from './utils.js';
 import { clearVolumePopupTimer } from './volctrl.js';
 import { clearPopupTimer, installErrorHandlers } from './error.js';
@@ -718,9 +718,9 @@ function textScrollTemplate(f) {
     ${textScrollMenuTemplate('color', 'Colors', 'btn-tscolor', TEXT_SCROLL_COLORS)}
     ${textScrollMenuTemplate('font', 'Font', 'btn-tsfont', TEXT_SCROLL_FONTS)}
     ${textScrollMenuTemplate('speed', 'Speed', 'btn-tsspeed', TEXT_SCROLL_SPEEDS)}
-    ${gridButtonTemplate({
+    ${closeButtonTemplate({
       buttonId: 'btn-ts-close',
-      icon: 'fas fa-times',
+      onClose: () => closeTextScroll(),
       buttonClass: TEXT_SCROLL_BUTTON_CLASS
     })}
     ${gridButtonTemplate({
@@ -740,7 +740,6 @@ registerListeners({
   ...textScrollMenuListeners('color', 'btn-tscolor', TEXT_SCROLL_COLORS, 0),
   ...textScrollMenuListeners('font', 'btn-tsfont', TEXT_SCROLL_FONTS, 1),
   ...textScrollMenuListeners('speed', 'btn-tsspeed', TEXT_SCROLL_SPEEDS, 2),
-  'btn-ts-close':             () => closeTextScroll(),
   'btn-ts-clear':             () => clearLEDsMessage(),
   'btn-ts-send':              () => sendTextScroll()
 });
@@ -755,9 +754,9 @@ function cameraPopupTemplate() {
       <div id="cam-status"></div>
     </div>
     <div class="popup-actions">
-      ${gridButtonTemplate({
+      ${closeButtonTemplate({
         buttonId: 'btn-cam-close',
-        icon: 'fas fa-times',
+        onClose: () => closePopup(),
         buttonClass: 'button_left_txtwin'
       })}
       ${gridButtonTemplate({
@@ -772,7 +771,6 @@ function cameraPopupTemplate() {
 
 // the camera window's buttons
 registerListeners({
-  'btn-cam-close':      () => closePopup(),
   'btn-cam-fullscreen': () => App.cameraView.toggleFullscreen()
 });
 

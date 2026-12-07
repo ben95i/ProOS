@@ -9,6 +9,20 @@
         "8765"
       ],
       "port": 8765
+    },
+    {
+      "name": "automate-titles",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8766",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "/run/flatpak/app/com.anthropic.ClaudeDesktop/claude-1000/s/553497896132/scratchpad/site"
+      ],
+      "port": 8766
     }
   ]
 }

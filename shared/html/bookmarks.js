@@ -7,7 +7,7 @@ import { html, cleanString, fileRows, boundedText, base64URLSafeEncode,
   base64URLSafeToStandard, sendCmd, dragGripElement, DragSort, FileLock,
   readFile, writeFile, sendFileBeacon, LOCK_TAG, searchRowElement, searchTerm,
   searchMatches, makeElement, singleFlight, reportFileFailure,
-  textBoxTemplate } from './utils.js';
+  textBoxTemplate, closeButtonTemplate } from './utils.js';
 import { showPopup, reportException } from './error.js';
 import { removeDropdowns } from './dropdowns.js';
 
@@ -55,9 +55,9 @@ const EDIT_BTN_ICONS = {
   lookup: 'fad fa-search',
   down: 'fad fa-arrow-down',
   save: 'fad fa-save',
-  cancel: 'fas fa-times',
   remove: 'fad fa-trash-alt'
 };
+const EDIT_BUTTON_CLASS = 'editFav__button';
 const PREVIEW_EMPTY_CLASS = 'editFav__iconpreview--empty';
 const SELECTED_CLASS = 'dd-selected';
 const MAX_NAME_LENGTH = 30;
@@ -768,6 +768,21 @@ export default class Bookmarks {
     return true;
   }
 
+  // One of the edit window's buttons, its icon on the button itself; Cancel is the site's
+  // Close button, which closes the window, not the bookmarks menu.
+  editButtonMarkup(key) {
+    if (key === 'cancel') {
+      return closeButtonTemplate({
+        buttonId: EDIT_BTN_IDS.cancel,
+        onClose: () => this.endEditMode(),
+        buttonClass: EDIT_BUTTON_CLASS
+      });
+    }
+    return `
+      <button class="${EDIT_BUTTON_CLASS} button ${EDIT_BTN_ICONS[key]}" type="button"
+              id="${EDIT_BTN_IDS[key]}"></button>`;
+  }
+
   // draws the add / edit window for a row: banner and icon preview, name and URL boxes, six buttons
   drawPrompt(add, url, name, item) {
     // saving writes this back onto the row; a lookup replaces it
@@ -787,9 +802,7 @@ export default class Bookmarks {
       </div>
       ${textBoxTemplate({ boxId: 'editFav__namebox', boxClass: 'editFav__textbox' })}
       ${textBoxTemplate({ boxId: 'editFav__urlbox', boxClass: 'editFav__textbox' })}
-      ${Object.keys(EDIT_BTN_IDS).map(key => `
-      <button class="editFav__button button ${EDIT_BTN_ICONS[key]}" type="button"
-              id="${EDIT_BTN_IDS[key]}"></button>`).join('')}
+      ${Object.keys(EDIT_BTN_IDS).map(key => this.editButtonMarkup(key)).join('')}
     `;
     const editFavText = editFavPrompt.querySelector(".editFav__toplabel");
     const nameBox = editFavPrompt.querySelector("#editFav__namebox");
@@ -825,10 +838,6 @@ export default class Bookmarks {
           break;
         case EDIT_BTN_IDS.down:
           this.shiftItem(item, false);
-          break;
-        case EDIT_BTN_IDS.cancel:
-          // closes the window, not the bookmarks menu
-          this.endEditMode();
           break;
         case EDIT_BTN_IDS.lookup:
           this.lookupURL();

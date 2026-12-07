@@ -678,6 +678,23 @@ export function registerListeners(listeners) {
   }
 }
 
+// the Close / Cancel button's icon
+const CLOSE_BUTTON_ICON = 'fas fa-times';
+
+// The site's one Close or Cancel button: an icon-only ✕ whose press calls onClose, through
+// the page's delegated listener. Unlike registerListeners(), a button drawn again takes its
+// newest onClose, so a window drawn on each opening may close over its own state.
+// config: buttonId, onClose, optional buttonClass
+// closeButtonTemplate({ buttonId: 'pixels__btn-close', onClose: () => closePixelsWindow() })
+export function closeButtonTemplate(config) {
+  DELEGATED_LISTENERS[config.buttonId] = config.onClose;
+  return gridButtonTemplate({
+    buttonId: config.buttonId,
+    icon: CLOSE_BUTTON_ICON,
+    buttonClass: config.buttonClass
+  });
+}
+
 // Runs the handler of the nearest element with one, walking up from the click.
 // Answers true when one ran.
 export function dispatchRegisteredListener(clickedElement) {
