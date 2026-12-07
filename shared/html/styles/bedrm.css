@@ -5,14 +5,22 @@
  *  Bed Adjustment Prompt Style
  */
 
+/* 2px more padding on the left centres the buttons with their walls */
 #bed__prompt {
+  --bed-edge: 10px;
+  --bed-wall-offset: 2px;
   width: 200px;
   height: auto;
   padding-top: var(--window-title-top);
-  padding-left: 12px;
-  padding-right: 10px;
-  padding-bottom: 10px;
+  padding-left: calc(var(--bed-edge) - -1 * var(--bed-wall-offset));
+  padding-right: var(--bed-edge);
+  padding-bottom: var(--bed-edge);
   color: #fff;
+}
+
+/* the title gives the buttons' offset back, so it centres on the window */
+#bed__prompt .win-title {
+  margin-left: calc(-1 * var(--bed-wall-offset));
 }
 
 .bed__btn {

@@ -14,8 +14,8 @@
 //                                                    output was lost
 // The command is started as every server command is, through executeMain():
 // on the Proxmox host 'server' drops a trigger file that file-monitor.sh runs,
-// and on a Pi it runs servercmds.sh ('confwpa' with its argument, the Pi's
-// Wi-Fi setup). Both write the run's output between two marker lines:
+// and on a Pi it runs servercmds.sh ('wifijoin' with its argument, the Pi's
+// Wi-Fi selector joining a network). Both write the run's output between two marker lines:
 //   @START|<command>|<epoch ms>
 //   @END|<command>|<exit code>|<epoch ms>
 // A run is the one asked for when its @START names the command and is no older
@@ -54,8 +54,8 @@ const OUTPUT_PATTERN = /^[A-Za-z0-9_-]+\.out\.save$/;
 // the API's character set for a query value (server.js); free text comes as
 // URL-safe base64
 const ARG_PATTERN = /^[A-Za-z0-9_.#%@&-]*$/;
-// the Pi's Wi-Fi setup, the one command that takes an argument
-const WIFI_SETUP_COMMAND = 'confwpa';
+// the Pi's Wi-Fi join (the Wi-Fi selector), the one command that takes an argument
+const WIFI_JOIN_COMMAND = 'wifijoin';
 // how often the output file is read while following a run
 const POLL_MS = 250;
 // how long the run may take to begin once started (the host's own lock on the
@@ -80,8 +80,8 @@ function sleep(ms) {
 // controller does: "OK" from the server's trigger, the Pi's own answer, or a
 // failure's text. startServerCommand('syslog', '') -> "OK"
 function startServerCommand(command, commandArg) {
-    if (command === WIFI_SETUP_COMMAND) {
-        return executeMain(BASE_WWW, WIFI_SETUP_COMMAND, commandArg);
+    if (command === WIFI_JOIN_COMMAND) {
+        return executeMain(BASE_WWW, WIFI_JOIN_COMMAND, commandArg);
     }
     return executeMain(BASE_WWW, 'server', command);
 }

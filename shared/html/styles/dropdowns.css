@@ -36,9 +36,10 @@
   display: block;
 }
 
-/* room status menu: under the light, at the bar's right end; .dd-menu is fixed, so
-   it ends level with the bar's 5px margin */
-#roomstatus {
+/* room status menu (a Pi's network menu likewise): under the light, at the bar's right
+   end; .dd-menu is fixed, so it ends level with the bar's 5px margin */
+#roomstatus,
+#wifi-menu {
   right: 5px;
 }
 

@@ -1,6 +1,6 @@
 /* Automate: Server window (server.js): the options window, the command output window
-   and the prompts the options open. .svropt_button, .svrout__btn and .pinet__btn come
-   after .button to resize it. The Archive password over the options window takes the
+   and the prompts the options open. .svropt_button and .svrout__btn come after
+   .button to resize it. The Archive password over the options window takes the
    lists window's dialog rules (lists.css). */
 
 /*
@@ -161,72 +161,19 @@
   padding-bottom: 10px;
 }
 
-/* The Pi Wi-Fi prompt's button row: its buttons 14px apart, and centred as they look,
-   faces and walls together, under the text box and between it and the window's edge:
-   --prompt-row-space from the box to the faces and from the walls to the window's edge
-   (11px padding above, 5px below, as the box and window already keep 15px and 16px),
-   and the walls' 5px to the right made up on the left. */
-#pinet__btnrow {
-  /* how far a .button's face sits up and left of its walls (main.css) */
-  --prompt-row-wall: 5px;
-  /* the box's bottom margin above the row and the window's padding below it */
-  --prompt-row-box-margin: 15px;
-  --prompt-row-window-padding: 16px;
-  --prompt-row-space: 21px;
-  --prompt-row-space-above: calc(var(--prompt-row-space) - var(--prompt-row-box-margin));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding-top: calc(var(--prompt-row-space-above) - -1 * var(--prompt-row-wall));
-  padding-bottom: calc(var(--prompt-row-space) - var(--prompt-row-window-padding));
-  padding-left: var(--prompt-row-wall);
-}
-
-.pinet__btn {
-  margin: 0px 7px;
-  height: var(--window-button-height);
-}
-
-/*
- *  Pi WiFi Connection Manager
- */
-
-#pinet__prompt {
-  width: 350px;
-  height: auto;
-  padding: var(--window-title-top) 16px 16px;
-}
-
-/* the .text-box look, spaced from the labels and buttons */
-#pinet__ssidbox,
-#pinet__passbox {
-  margin: 15px auto;
-}
-
-.pinet__btn {
-  width: 127px;
-}
-
 /*
  *  WiFi SSID Display Prompt Style
  */
 
+/* an evenly spaced window (.prompt_win--even, main.css): the title, the QR code, the
+   password and Close */
 #wifi__prompt {
   width: auto;
-  height: auto;
-  padding: var(--window-title-top) 16px 16px;
-}
-
-#wifi__img {
-  margin: 10px;
 }
 
 #wifi__pwdtxt {
-  text-align: center;
-  margin: auto;
   color: #a6a9ad;
   font-size: 18px;
-  margin-bottom: 10px;
 }
 
 #wifipmt__btn {

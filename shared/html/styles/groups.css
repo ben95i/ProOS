@@ -107,8 +107,14 @@
   padding: 0 0 var(--window-title-gap);
 }
 
-/* the text gives back letter-spacing's trailing space, so it centres; one too long for
-   its window ends in an ellipsis, clipped across only, so no letter loses its foot */
+/* the icon keeps its own width, so the icon and the text centre together */
+.win-title > i:first-child {
+  flex: none;
+}
+
+/* the text gives back letter-spacing's trailing space, so the icon and the text centre
+   as they look; one too long for its window ends in an ellipsis, clipped across only, so
+   no letter loses its foot */
 .win-title span {
   min-width: 0;
   margin-right: -0.2em;

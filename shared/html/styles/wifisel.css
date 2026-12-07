@@ -1,0 +1,437 @@
+/* Automate - Wi-Fi selector (wifisel.js), opened by a Pi's top bar network icon: the LAN Scanner's size and
+   edges; a card with what the Pi is on, the hotspot switch's row, then the list of networks
+   or one network's page, over Close, Back (a network's page only) and Refresh. The disconnect prompt and the
+   change's progress sit over the window in the lists window's dialog style (lists.css),
+   so their rules are scoped to the window to stand after it. */
+
+/*
+ *  The window
+ */
+
+#wifisel__prompt {
+  --wifisel-gap: 10px;     /* the LAN Scanner's gap */
+  --wifisel-wall: 5px;     /* a .button's walls */
+  display: flex;
+  flex-direction: column;
+  width: 490px;
+  max-width: calc(96vw - 2px);
+  height: calc(79vh - 2px);
+  height: calc(79dvh - 2px);
+  padding: var(--wifisel-gap);
+  overflow: hidden;
+  color: #fff;
+}
+
+#wifisel__prompt > .win-title {
+  flex-shrink: 0;
+}
+
+/* Close, Back and Refresh under everything, a gap from what is over them */
+.wifisel__actions {
+  flex-shrink: 0;
+  justify-content: center;
+  gap: var(--wifisel-gap);
+  padding: var(--wifisel-gap) 0 0 0;
+}
+
+#wifisel__prompt .wifisel__act {
+  width: 120px;
+  height: var(--window-button-height);
+  margin: var(--wifisel-wall) 0 0 var(--wifisel-wall);
+}
+
+/*
+ *  The card and the hotspot switch
+ */
+
+.wifisel__card {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, var(--main-black-30), var(--main-black-50));
+  border: 1px solid var(--main-black-30);
+  text-align: left;
+}
+
+.wifisel__card-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  flex: none;
+  border-radius: 50%;
+  background-color: var(--main-75-white);
+  font-size: 26px;
+  color: #000;
+}
+
+.wifisel__card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wifisel__card-main {
+  font-size: 20px;
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wifisel__card-sub {
+  font-size: 14px;
+  color: #e0e0e0;
+}
+
+.wifisel__mode {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 6px 12px 16px;
+  text-align: left;
+}
+
+.wifisel__mode-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: 3px;
+}
+
+.wifisel__mode-main {
+  font-size: 18px;
+}
+
+.wifisel__mode-sub {
+  font-size: 13px;
+  color: #a6a9ad;
+}
+
+/* the switch's track, outlined so it shows on black */
+#wifisel__mode .toggle-track {
+  box-shadow: inset 0 0 0 1px var(--border-color);
+}
+
+/* before the Pi has said its mode, while it switches, with its Wi-Fi off, or while a
+   change runs */
+.wifisel__mode-slot.is-locked {
+  pointer-events: none;
+  filter: grayscale(1) brightness(0.6);
+}
+
+/*
+ *  The list, and a network's page in its place
+ */
+
+.wifisel__list,
+.wifisel__detail {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background-color: #000;
+  text-align: left;
+}
+
+.wifisel__detail {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  text-align: center;
+}
+
+#wifisel__prompt.is-detail .wifisel__list {
+  display: none;
+}
+
+#wifisel__prompt.is-detail .wifisel__detail {
+  display: flex;
+}
+
+/* Back only leads from a network's page to the list: the list has nothing under it */
+#wifisel__prompt:not(.is-detail) #wifisel__btn-back {
+  display: none;
+}
+
+/* signal with its lock | name over its line | chevron */
+.wifisel__row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--sec-50-black);
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .wifisel__row:hover {
+    background-color: var(--main-20-black);
+  }
+}
+
+.wifisel__icon {
+  position: relative;
+  width: 32px;
+  flex: none;
+  font-size: 26px;
+  text-align: center;
+  color: var(--main-40-white);
+}
+
+.wifisel__badge {
+  position: absolute;
+  right: -4px;
+  bottom: -2px;
+  font-size: 11px;
+  color: #fff;
+  text-shadow: 0 0 3px #000, 0 0 3px #000;
+}
+
+.wifisel__text {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 2px;
+}
+
+.wifisel__name {
+  font-size: 17px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wifisel__sub {
+  font-size: 13px;
+  color: #a6a9ad;
+}
+
+.wifisel__chev {
+  font-size: 13px;
+  color: #6f7075;
+}
+
+.wifisel__row.is-current {
+  background-color: var(--main-20-black);
+  cursor: default;
+}
+
+.wifisel__row.is-current .wifisel__sub {
+  color: var(--main-40-white);
+}
+
+.wifisel__row.is-current .wifisel__chev,
+.wifisel__row.is-disabled .wifisel__chev {
+  visibility: hidden;
+}
+
+.wifisel__row.is-disabled {
+  cursor: default;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .wifisel__row.is-disabled:hover {
+    background-color: transparent;
+  }
+}
+
+.wifisel__row.is-disabled .wifisel__icon,
+.wifisel__row.is-disabled .wifisel__name {
+  color: #5b5c61;
+}
+
+.wifisel__add .wifisel__name {
+  color: var(--main-40-white);
+}
+
+.wifisel__add.is-disabled .wifisel__name {
+  color: #5b5c61;
+}
+
+.wifisel__message {
+  padding: 18px;
+  font-size: 16px;
+  text-align: center;
+  color: #c1c1c1;
+}
+
+.wifisel__message.is-error {
+  color: var(--alert-red);
+}
+
+/* a scan kept from before the hotspot started: a quiet line over its rows */
+.wifisel__message.is-note {
+  padding: 8px 10px;
+  font-size: 13px;
+  color: #a6a9ad;
+  border-bottom: 1px solid var(--sec-50-black);
+}
+
+.wifisel__detail-icon {
+  font-size: 44px;
+  color: var(--main-40-white);
+}
+
+.wifisel__detail-name {
+  max-width: 100%;
+  font-size: 22px;
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+
+.wifisel__chips {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  width: 100%;
+}
+
+.wifisel__chips:empty {
+  display: none;
+}
+
+.wifisel__chip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background-color: var(--sec-black-40);
+  text-align: left;
+}
+
+.wifisel__chip-name {
+  font-size: 12px;
+  color: #a6a9ad;
+}
+
+.wifisel__chip-value {
+  font-size: 15px;
+}
+
+.wifisel__box {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 18px;
+}
+
+.wifisel__pwd {
+  position: relative;
+  width: 100%;
+}
+
+.wifisel__pwd .wifisel__box {
+  padding-right: 44px;
+}
+
+.wifisel__eye {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 100%;
+  border: none;
+  background: none;
+  font-size: 18px;
+  color: #c1c1c1;
+  cursor: pointer;
+}
+
+#wifisel__prompt .wifisel__problem {
+  min-height: 18px;
+  padding: 0;
+  font-size: 15px;
+}
+
+#wifisel__prompt .wifisel__connect {
+  width: 200px;
+  height: 56px;
+  flex: none;
+  font-size: 20px;
+}
+
+/*
+ *  The disconnect prompt and the change's progress
+ */
+
+#wifisel__prompt .wifisel__overlay {
+  display: flex;
+  z-index: 20;
+  background-color: rgba(0, 0, 0, 0.9);
+}
+
+#wifisel__prompt .wifisel__dialog {
+  width: 360px;
+  max-width: 90%;
+}
+
+.wifisel__dialog-warn {
+  margin-bottom: 10px;
+  font-size: 15px;
+  font-weight: bold;
+  letter-spacing: 0.05em;
+  color: var(--yellow-ind);
+}
+
+.wifisel__dialog-msg {
+  padding-bottom: 16px;
+  font-size: 17px;
+  line-height: 1.35;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+
+/* the change's state: the shared .btn-spinner (main.css) centred in it while it works,
+   then its outcome's icon */
+.wifisel__progress-icon {
+  position: relative;
+  height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 44px;
+}
+
+.wifisel__progress-icon.is-done {
+  color: var(--green-ind);
+}
+
+.wifisel__progress-icon.is-failed {
+  color: var(--alert-red);
+}
+
+.wifisel__progress-icon.is-handoff {
+  color: var(--main-40-white);
+}
+
+.wifisel__progress-count {
+  min-height: 18px;
+  padding-bottom: 8px;
+  font-size: 14px;
+  color: #a6a9ad;
+}
+
+/* the Pi's page on the network it went to */
+.wifisel__progress-link {
+  display: inline-block;
+  margin-bottom: 14px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--main-black-30);
+  background-color: var(--main-20-black);
+  font-size: 17px;
+  color: #fff;
+  text-decoration: none;
+}

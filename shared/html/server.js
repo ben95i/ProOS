@@ -3,13 +3,14 @@
 // command runs at once and its output streams into the command output window
 // (/api/svrcmd), which goes back to the panel it came from once closed; the Archive's
 // attach asks for its password first, over the options window. Also the windows the
-// panels open: guest Wi-Fi, a Pi's Wi-Fi setup, and the LAN Scanner and upload panels.
-// The main panel's Backup button opens the backup wizard.
+// panels open: guest Wi-Fi, and the LAN Scanner and upload panels. The main panel's
+// Backup button opens the backup wizard.
 
-import { classDisplay, base64URLSafeEncode, html, savePOST, promptWindow, onButtons,
+import { classDisplay, html, savePOST, promptWindow, onButtons,
   setDisplayById, registerListeners, gridButtonTemplate, closeButtonTemplate,
   dropdownButtonTemplate, textBoxTemplate, GoToExtPage, onDemandModule, apiURL,
-  readEventStream, windowTitleTemplate, setWindowTitle } from './utils.js';
+  readEventStream, windowTitleTemplate, setWindowTitle, EVEN_WINDOW_CLASS,
+  TRIMMED_TEXT_CLASS } from './utils.js';
 import { removeDropdowns, openDropdown } from './dropdowns.js';
 import { reportError, reportException, reportNotConnected,
   showPopup } from './error.js';
@@ -45,13 +46,9 @@ const SERVER_COMMANDS = {
   mnt_arch_region:   { title: 'Archive Attach', outputFile: ARCHIVE_OUTPUT_FILE },
   unmnt_arch_region: { title: 'Archive Detach', outputFile: ARCHIVE_OUTPUT_FILE },
   pve_listsnaps:     { title: 'Snapshots List' },
-  client:            { title: 'Client Mode' },
-  apd:               { title: 'Hotspot Mode' },
-  wifiscan:          { title: 'WiFi Scanner' },
   showwpa:           { title: 'Network' },
   temp:              { title: 'Temperature' },
-  resetbt:           { title: 'Bluetooth Reset' },
-  confwpa:           { title: 'WiFi Setup' }
+  resetbt:           { title: 'Bluetooth Reset' }
 };
 
 // the command output window
@@ -217,29 +214,22 @@ registerListeners({
   'btn-ext-router':       () => GoToExtPage(EXT_PAGES.router)
 });
 
-// the Pi models' options panel
+// the Pi models' options panel; the Pi's Wi-Fi is the top bar icon's (wifistatus.js)
 function piOptionsTemplate() {
   return `
 <div class="svropt__panel">
-  ${optionMenu('piwifi', 'fad fa-wifi', 'WiFi', `
-      <a id="btn-show-piwifiprompt"> Setup WiFi</a>
-      <a id="btn-svr-client"> Client Mode</a>
-      <a id="btn-svr-apd"> Hotspot Mode</a>
-      <a id="btn-svr-wifiscan"> WiFi Scanner</a>`)}
   ${optionButton('btn-svr-showwpa', '', 'Network')}
   ${optionButton('btn-svr-temp', '', 'Temperature')}
+  ${optionButton('btn-svr-resetbt', 'fab fa-bluetooth', 'Reset')}
   ${closeButtonTemplate({
     buttonId: 'btn-close-svr-opt4',
     onClose: () => closeServerOptions(),
     buttonClass: OPTION_BUTTON_CLASS
   })}
-  ${optionButton('btn-svr-resetbt', 'fab fa-bluetooth', 'Reset')}
 </div>`;
 }
 registerListeners({
-  ...menuOpeners(['piwifi']),
-  ...commandButtons(['client', 'apd', 'wifiscan', 'showwpa', 'temp', 'resetbt']),
-  'btn-show-piwifiprompt': () => showPiWiFiPrompt()
+  ...commandButtons(['showwpa', 'temp', 'resetbt'])
 });
 
 // the command output window: the command's name over a Pico read-out's box (as the
@@ -403,10 +393,9 @@ function commandStillRunning() {
 }
 
 // Runs a panel's command: closes the options window and opens the output window, which
-// shows the command's output as it runs. commandArg is the Pi Wi-Fi setup's settings.
-// Refused while another command runs; a finished one's window is replaced.
-// runServerCommand('syslog'), runServerCommand('confwpa', encodedSettings)
-function runServerCommand(command, commandArg = '') {
+// shows the command's output as it runs. Refused while another command runs; a finished
+// one's window is replaced. runServerCommand('syslog')
+function runServerCommand(command) {
   if (commandStillRunning()) {
     return;
   }
@@ -433,7 +422,7 @@ function runServerCommand(command, commandArg = '') {
       openLastPanel();
     }
   });
-  followCommandOutput(run, command, commandArg, outputFileName(command));
+  followCommandOutput(run, command, outputFileName(command));
 }
 
 // A command's window title: 'mnt_arch_region' -> 'Archive Attach'; one the page does not
@@ -456,17 +445,17 @@ function outputFileName(command) {
   return `${fileName}.out.save`;
 }
 
-// the stream's address: /api/svrcmd?cmd=syslog&out=syslog.out.save&arg=
-function outputStreamURL(command, commandArg, outputFile) {
-  return apiURL(OUTPUT_PATH, { cmd: command, out: outputFile, arg: commandArg });
+// the stream's address: /api/svrcmd?cmd=syslog&out=syslog.out.save
+function outputStreamURL(command, outputFile) {
+  return apiURL(OUTPUT_PATH, { cmd: command, out: outputFile });
 }
 
 // Starts the command and writes its output into the window as each event arrives (one
 // JSON event per line, see shared/nodeapi/svrcmd.js), shown or hidden, until it ends or
 // fails.
-async function followCommandOutput(run, command, commandArg, outputFile) {
+async function followCommandOutput(run, command, outputFile) {
   try {
-    const streamURL = outputStreamURL(command, commandArg, outputFile);
+    const streamURL = outputStreamURL(command, outputFile);
     const finished = await readEventStream(streamURL, run.abortController.signal,
       (outputEvent) => readOutputEvent(run, outputEvent));
     if (!finished) {
@@ -609,84 +598,6 @@ registerListeners({
   'svropt__btn-running': () => restoreCommandOutput()
 });
 
-/////// Pi Wi-Fi Window ///////
-
-const PI_WIFI_PROMPT_ID = 'pinet__prompt';
-
-// Pi options, Setup WiFi: asks for a network and password and sends them to the Pi.
-async function showPiWiFiPrompt() {
-  removeDropdowns();
-  if (document.getElementById(PI_WIFI_PROMPT_ID) || commandStillRunning()) {
-    return;
-  }
-  const encodedSettings = await piWiFiPrompt(PI_WIFI_PROMPT_ID);
-  if (encodedSettings !== null && encodedSettings !== "") {
-    runServerCommand('confwpa', encodedSettings);
-  }
-}
-
-// the Pi Wi-Fi window's buttons
-const PI_WIFI_CANCEL_BUTTON_ID = 'pinet__btn-cancel';
-const PI_WIFI_SAVE_BUTTON_ID = 'pinet__btn-save';
-
-// Asks for an SSID and password; resolves with them base64 encoded as "ssid|$|password",
-// or null when cancelled.
-function piWiFiPrompt(windowId) {
-  return new Promise((resolve) => {
-    const promptElement = promptWindow(windowId, html`
-      ${windowTitleTemplate({ icon: 'fad fa-wifi', text: 'WiFi Setup' })}
-      <div id="pinet__ssidlabel">Network (SSID):</div>
-      ${textBoxTemplate({ boxId: 'pinet__ssidbox' })}
-      <div>Password:</div>
-      ${textBoxTemplate({ boxId: 'pinet__passbox', type: 'password' })}
-      <div id="pinet__btnrow">
-        ${closeButtonTemplate({
-          buttonId: PI_WIFI_CANCEL_BUTTON_ID,
-          onClose: () => closeWiFiPrompt(),
-          buttonClass: 'pinet__btn'
-        })}
-        ${gridButtonTemplate({
-          buttonId: PI_WIFI_SAVE_BUTTON_ID,
-          label: 'Save',
-          buttonClass: 'pinet__btn'
-        })}
-      </div>
-    `);
-    const ssidLabel = document.getElementById("pinet__ssidlabel");
-    const ssidBox = document.getElementById("pinet__ssidbox");
-    const passwordBox = document.getElementById("pinet__passbox");
-    ssidBox.focus();
-    // empties the boxes, closes the window and settles the promise as null, which a
-    // save has already settled
-    function closeWiFiPrompt() {
-      ssidBox.value = "";
-      passwordBox.value = "";
-      promptElement.remove();
-      resolve(null);
-    }
-    // settles with the two values, or says which is missing
-    function saveWiFiSettings() {
-      if (ssidBox.value === "") {
-        ssidLabel.innerHTML = "enter SSID!";
-        return;
-      }
-      if (passwordBox.value === "") {
-        ssidLabel.innerHTML = "enter password!";
-        return;
-      }
-      resolve(base64URLSafeEncode(`${ssidBox.value}|$|${passwordBox.value}`));
-      closeWiFiPrompt();
-    }
-    onButtons(promptElement, (button) => {
-      if (button.id === PI_WIFI_SAVE_BUTTON_ID) {
-        saveWiFiSettings();
-      }
-    });
-    promptKeys(ssidBox, () => passwordBox.focus(), closeWiFiPrompt);
-    promptKeys(passwordBox, saveWiFiSettings, closeWiFiPrompt);
-  });
-}
-
 /////// guest Wi-Fi window ///////
 
 const GUEST_WIFI_PROMPT_ID = 'wifi__prompt';
@@ -699,12 +610,12 @@ function wifiPrompt() {
   const promptElement = promptWindow(GUEST_WIFI_PROMPT_ID, html`
     ${windowTitleTemplate({ icon: 'fad fa-wifi', text: 'Scan for WiFi Access' })}
     <img src="img/wifi.png" id="wifi__img">
-    <div id="wifi__pwdtxt"></div>
+    <div class="${TRIMMED_TEXT_CLASS}" id="wifi__pwdtxt"></div>
     ${closeButtonTemplate({
       buttonId: 'wifipmt__btn',
       onClose: () => promptElement.remove()
     })}
-  `);
+  `, EVEN_WINDOW_CLASS);
   // set separately: the value is data, not markup
   document.getElementById("wifi__pwdtxt").innerHTML = atob(SSIDpwd());
 }
@@ -751,17 +662,6 @@ function archivePasswordTemplate() {
 registerListeners({
   'svropt__btn-pwd-unlock': () => submitPassword()
 });
-
-// runs onEnter or onEscape as a box's keys are released
-function promptKeys(box, onEnter, onEscape) {
-  box.addEventListener("keyup", (keyEvent) => {
-    if (keyEvent.key === "Enter") {
-      onEnter();
-    } else if (keyEvent.key === "Escape") {
-      onEscape();
-    }
-  });
-}
 
 // Archive > Attach: asks for the password over the options window; not while
 // another command runs. getPassword(ARCHIVE_PASSWORD_FILE)

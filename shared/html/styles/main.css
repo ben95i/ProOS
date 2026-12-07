@@ -82,6 +82,11 @@
      set as the window's top padding, and its capitals to what is under them */
   --window-title-top: 10px;
   --window-title-gap: 8px;
+  /* an evenly spaced window's gap (.prompt_win--even): between its parts and from its
+     edges, the title's own distance from the top edge */
+  --window-even-gap: var(--window-title-top);
+  /* how far a .button's face sits up and left of its place, its walls filling the rest */
+  --button-wall: 5px;
 }
 
 body {
@@ -460,6 +465,58 @@ input[type="checkbox"] {
   transform: translate(round(-50%, 1px), var(--prompt-lift));
 }
 
+/* A window whose parts stand evenly (EVEN_WINDOW_CLASS, utils.js: the guest Wi-Fi and
+   About windows): a column of its title and parts, one --window-even-gap
+   apart and as far from its edges, so the space over its title's capitals is the space
+   under its buttons' walls. */
+.prompt_win.prompt_win--even {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--window-even-gap);
+  height: auto;
+  padding: var(--window-even-gap);
+}
+
+/* every part keeps no margin of its own: the column's gap spaces them */
+.prompt_win--even > * {
+  margin: 0;
+}
+
+/* a title or label (.win-title, groups.css) across the window, the gap the column's */
+.prompt_win--even > .win-title {
+  align-self: stretch;
+  padding: 0;
+}
+
+/* A button, or a row of them (.popup-actions), centred as it looks, faces and walls
+   together: its face sits a wall up and left of its place, so its place stands a wall
+   lower, the gap over it measuring to its face, and half a wall right. Its walls end at
+   its place's bottom, so the gap under it measures to them. */
+.prompt_win--even > .button,
+.prompt_win--even > .popup-actions {
+  position: relative;
+  margin-top: var(--button-wall);
+  left: calc(0.5 * var(--button-wall));
+}
+
+/* a row's buttons: the gap's black between one's walls and the next one's face */
+.prompt_win--even > .popup-actions {
+  justify-content: center;
+  gap: calc(var(--window-even-gap) - -1 * var(--button-wall));
+  padding: 0;
+}
+
+.prompt_win--even > .popup-actions .button {
+  margin: 0;
+}
+
+/* a line of text trimmed to its capitals and baseline (TRIMMED_TEXT_CLASS), so the gaps
+   round it measure to its letters */
+.text-trim {
+  text-box: trim-both cap alphabetic;
+}
+
 /* A settings window: the bathroom settings and Pixels windows (SETTINGS_WINDOW_CLASS),
    as wide as three window buttons (260px, face to wall) plus 20px padding and 1px
    border each side. */
@@ -618,40 +675,30 @@ html.theme-light .button:not(.red_btn_menu) {
  *  About Prompt Style
  */
 
-/* As tall as its content: the title, logo and two lines, then Close as far under the
-   release line as over the window's bottom edge (--about-gap), faces and walls
-   together. */
+/* An evenly spaced window (.prompt_win--even): the title, logo, two lines and Close.
+   The logo's gaps measure to the house, not to the clear rows above and below it in
+   automate.png, and it sits closer under the title than the even gap. */
 #about__prompt {
-  --about-gap: 15px;
-  /* a .button's wall depth (its translate, above) */
-  --about-wall: 5px;
-  width: 260px;
-  height: auto;
-  padding: var(--window-title-top) 15px var(--about-gap);
-  color: #fff;
+  /* clear rows above and below the house in the 128px automate.png */
+  --about-logo-clear: 14px;
+  /* the title's capitals to the top of the house */
+  --about-logo-top-gap: 5px;
+  width: 190px;
 }
 
-/* A block, centred as it looks: its face sits a wall up and left of its place, so a
-   wall more above it and half a wall to the right. Its walls end at its place's
-   bottom, the window's padding under them. */
+#about__img {
+  margin-top: calc(var(--about-logo-top-gap) - var(--window-even-gap) - var(--about-logo-clear));
+  margin-bottom: calc(-1 * var(--about-logo-clear));
+}
+
 #about__btn {
-  display: block;
   width: 150px;
   height: var(--window-button-height);
-  margin: calc(var(--about-gap) - -1 * var(--about-wall)) auto 0 auto;
-  left: calc(0.5 * var(--about-wall));
 }
 
 .about__text {
-  text-align: center;
-  margin: auto;
   color: #a6a9ad;
   font-size: 19px;
-}
-
-/* the last line ends at its baseline, so the gap under it measures to its letters */
-.about__release {
-  text-box: trim-end cap alphabetic;
 }
 
 /*

@@ -5,6 +5,8 @@
 
 ## Network mode script whose commands the watchdog runs (see NETMODE)
 NETMODE_SCRIPT="/etc/netmode.sh"
+## present while netmode.sh joins a network for the website (its joinMarkerPath)
+NETMODE_JOIN_MARKER="/run/netmode-join.active"
 
 ## Tunables for WATCHDOG (rpi-netwatchdog.service)
 wdInterval=30            ## seconds between checks while the LAN is healthy
@@ -49,8 +51,9 @@ wdNmLimit=150            ## seconds allowed to restart NetworkManager
 ##                The watchdog only acts in Wi-Fi CLIENT mode. It idles while:
 ##                  the hotspot is active or /boot/firmware/apd.enable exists,
 ##                  /boot/firmware/disable.wifi exists, there is no
-##                  /boot/firmware/wpa.conf, or eth0 is connected
-##                  (wdSkipOnEth=1). When it returns to client mode it
+##                  /boot/firmware/wpa.conf, eth0 is connected
+##                  (wdSkipOnEth=1), or the website is joining a network
+##                  (netmode.sh join, which goes back on its own if it fails). When it returns to client mode it
 ##                  waits wdSettle seconds before checking again.
 ##  2. Access   - On any failed check, scan for our network name (SSID in
 ##     point      wpa.conf):
@@ -164,6 +167,7 @@ WD_ELIGIBLE() {
 [ -e "/boot/firmware/disable.wifi" ] && return 1
 [ -e "/boot/firmware/apd.enable" ] && return 1
 [ -e "/boot/firmware/wpa.conf" ] || return 1
+[ -e "$NETMODE_JOIN_MARKER" ] && return 1
 NETMODE inapd && return 1
 if [ "$wdSkipOnEth" = "1" ] && \
    nmcli -t -f DEVICE,STATE device status 2>/dev/null | grep -q '^eth0:connected'; then

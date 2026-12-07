@@ -16,12 +16,13 @@ async function executeMain(baseWWW, firstArg, secondArg) {
             return `pi server exception: ${error.message}|${error.stderr}`;
         }
     }
-    if (firstArg === 'confwpa') {
+    // the Wi-Fi selector joining a network: its settings as URL-safe base64, or none
+    if (firstArg === 'wifijoin') {
         try {
-            const { stdout } = await execFileAsync('/usr/bin/sudo', ['/opt/rpi/servercmds.sh', 'confwpa', secondArg], { timeout: SERVER_CMD_TIMEOUT });
+            const { stdout } = await execFileAsync('/usr/bin/sudo', ['/opt/rpi/servercmds.sh', 'wifijoin', secondArg], { timeout: SERVER_CMD_TIMEOUT });
             return stdout;
         } catch (error) {
-            return `pi confwpa exception: ${error.message}|${error.stderr}`;
+            return `pi wifijoin exception: ${error.message}|${error.stderr}`;
         }
     }
     return await exeCustom(baseWWW, firstArg, secondArg);

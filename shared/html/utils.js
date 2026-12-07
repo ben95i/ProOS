@@ -476,6 +476,11 @@ export function removeWindow(id) {
 export const SNAPPED_WINDOW_CLASS = 'prompt_win prompt_win--snapped';
 // a settings window in the bathroom settings' size, also centred on whole pixels
 export const SETTINGS_WINDOW_CLASS = `${SNAPPED_WINDOW_CLASS} settings_win`;
+// A prompt window whose title and parts stand evenly, one --window-even-gap apart and as
+// far from its top and bottom edges (main.css), and the class that trims a line of text in
+// it to its capitals and baseline, so the gaps measure to its letters.
+export const EVEN_WINDOW_CLASS = 'prompt_win prompt_win--even';
+export const TRIMMED_TEXT_CLASS = 'text-trim';
 
 // Draws a centred prompt window: promptWindow('bed__prompt', '<div>Bed</div>'), or with
 // its classes: promptWindow('pixels__prompt', markup, SETTINGS_WINDOW_CLASS)

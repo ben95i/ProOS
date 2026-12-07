@@ -12,7 +12,11 @@
 ## (shared/nodeapi/svrcmd.js) follows it:
 ##   @START|<command>|<epoch ms>
 ##   @END|<command>|<exit code>|<epoch ms>
-##   confwpa <base64>   saves the Wi-Fi network and password (Setup WiFi)
+##   wifilist           the Wi-Fi selector's status and scan (netmode.sh wifilist)
+##   wifistatus         the Wi-Fi selector's status alone (netmode.sh wifistatus)
+##   wifijoin [base64]  saves a Wi-Fi network and password ("NAME|$|PASSWORD",
+##                      URL-safe base64) and joins it, or with none rejoins the
+##                      saved one; netmode.sh join goes back if it fails
 ##   showwpa            the saved Wi-Fi settings and the network interfaces
 ##   <rpi command>      anything else is run as rpi.sh <command> (client, apd,
 ##                      wifiscan, temp, resetbt ...)
@@ -77,17 +81,26 @@ fi
 
 OUTPUT_TO_FILE "$commandName"
 
-## Wi-Fi setup API
-if [ "$commandName" == "confwpa" ]; then
-  ## Decode base64
-  base64Text=$(echo "$commandArg" | sed "s|-|+|g" | sed "s|_|/|g" | sed "s|@|=|g")
-  wpaData=$(openssl enc -base64 -d <<< "$base64Text")
+## Wi-Fi selector: status lines and a scan, or the status alone
+if [ "$commandName" == "wifilist" ] || [ "$commandName" == "wifistatus" ]; then
+  /etc/netmode.sh "$commandName"
+  EXIT_ROUTINE
+fi
+
+## Wi-Fi selector: join a network. The settings go to /tmp/wifidata for
+## netmode.sh join, which runs on after this script (the network goes down
+## under it) and keeps no lock of this one ({lockFd}>&-).
+if [ "$commandName" == "wifijoin" ]; then
   rm -f /tmp/wifidata
-  echo -e "$wpaData" > /tmp/wifidata
-  ## Copy configuration to boot partition
-  /opt/rpi/rpi.sh cpwifi
-  echo "set Wi-Fi configuration, select Client Mode to apply it."
-  echo " "
+  if [ "$commandArg" != "" ]; then
+    base64Text=$(echo "$commandArg" | sed "s|-|+|g" | sed "s|_|/|g" | sed "s|@|=|g")
+    openssl enc -base64 -d -A <<< "$base64Text" > /tmp/wifidata
+    chmod 600 /tmp/wifidata
+    echo "joining a new Wi-Fi network."
+  else
+    echo "rejoining the saved Wi-Fi network."
+  fi
+  nohup systemd-cat -t netmode /etc/netmode.sh join > /dev/null 2>&1 {lockFd}>&- &
   EXIT_ROUTINE
 fi
 

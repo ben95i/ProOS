@@ -24,6 +24,7 @@ import RoomSwipe, { roomCubeTemplate } from './roomswipe.js';
 import AnimatedBackground from './stars.js';
 import MainMenu from './mainmenu.js';
 import WeatherWidget from './weather.js';
+import { WiFiNavIcon } from './wifistatus.js';
 
 // The feature windows, loaded by their first use. A server page loads them once it is idle
 // (preloadFeatureWindows()), so a press does not wait on the network; a Pi loads only what
@@ -34,6 +35,8 @@ const loadColorPrompt = onDemandModule(() => import('./colorprompt.js'), 'the co
 const loadLists = onDemandModule(() => import('./lists.js'), 'the lists window');
 const loadBookmarks = onDemandModule(() => import('./bookmarks.js'), 'the bookmarks menu');
 const loadCamera = onDemandModule(() => import('./camera.js'), 'the camera window');
+// a Pi's Wi-Fi selector, opened by its top bar icon; never on the server page
+const loadWiFiSelector = onDemandModule(() => import('./wifisel.js'), 'the Wi-Fi selector');
 const SERVER_PRELOADS = [loadThermo, loadPixels, loadColorPrompt, loadLists, loadBookmarks, loadCamera,
   loadLanScanner, loadBackupWizard];
 // the longest a server page waits for an idle moment before preloading them
@@ -121,7 +124,11 @@ function loadPage() {
 
 // starts what the page runs: the server's services, stars and timers
 function loadFeatures() {
-  if (serverMode) serverFeatures();
+  if (serverMode) {
+    serverFeatures();
+  } else {
+    piFeatures();
+  }
   App.starBackground = new AnimatedBackground('star-field', starsAnimationEnabled());
   App.starBackground.activate();
   document.addEventListener('click', handleClicks);
@@ -144,6 +151,23 @@ function serverFeatures() {
   // the Pixels window reaches every LED host through the server's API
   configureMenus({ openPixels: openPixelsWindow });
   preloadFeatureWindows();
+}
+
+// starts a Pi page's own service: the network icon in the top bar, which reads the Pi's
+// status once now
+function piFeatures() {
+  App.wifiNavIcon = new WiFiNavIcon('wifi_anchor', 'wifi-menu', { openSelector: openWiFiSelector });
+  App.wifiNavIcon.activate();
+}
+
+// The top bar's Wi-Fi icon: puts the Server windows away and opens the Wi-Fi selector,
+// which hands each status it reads to onStatus, the icon's redraw.
+async function openWiFiSelector(onStatus) {
+  closeServerWindows();
+  const selectorModule = await loadWiFiSelector();
+  if (selectorModule) {
+    selectorModule.openWiFiSelector({ onStatus: onStatus });
+  }
 }
 
 // loads the server page's windows ahead of their first use, once the page has gone idle
@@ -389,6 +413,11 @@ function topNavTemplate(f) {
       <i class="fad fa-star"></i>
     </a>` : ''}
   </div>
+  ${f.isServer ? '' : `
+  <div id="topnav-right">
+    <a id="wifi_anchor" class="nav-icon">
+    </a>
+  </div>`}
   ${f.isServer ? `
   <div id="room_center">
     <a id="room_anchor">
@@ -407,10 +436,12 @@ registerListeners({
   'btn-mainmenu':        () => App.mainMenu && App.mainMenu.showMenu(),
   'btn-show-bookmarks':  () => showBookmarks(),
   'room_anchor':         () => openRoomDropdown(),
-  'btn-add-bookmark':    () => App.bookmarks && App.bookmarks.addBookmark()
+  'btn-add-bookmark':    () => App.bookmarks && App.bookmarks.addBookmark(),
+  'wifi_anchor':         () => App.wifiNavIcon && App.wifiNavIcon.press()
 });
 
-// The menus' containers; MainMenu fills mainmenu with its own rows.
+// The menus' containers; MainMenu fills mainmenu with its own rows. wifi-menu is a Pi's
+// network icon's (Ethernet connected.).
 function navDropdownsTemplate() {
   return `
 <div class="nav_dd_left">
@@ -420,6 +451,7 @@ function navDropdownsTemplate() {
 </div>
 <div class="nav_dd_right">
   <div class="dd-content dd-menu" id="roomstatus"></div>
+  <div class="dd-content dd-menu" id="wifi-menu"></div>
 </div>`;
 }
 registerListeners({
@@ -956,6 +988,11 @@ App.destroyAll = function() {
   if (backupModule) {
     backupModule.closeBackupWizard();
   }
+  const wifiModule = loadWiFiSelector.loaded();
+  if (wifiModule) {
+    wifiModule.closeWiFiSelector();
+  }
+  endService('wifiNavIcon', 'destroy');
   endService('bookmarks', 'close');
   endService('cameraView', 'close');
   endService('weatherWidget', 'remove');
