@@ -21,7 +21,7 @@ import { fileRows, boundedText, cleanString, isNumeric, removeWindow,
   dragGripElement, DragSort, FileLock, readFile, writeFile, sendFileBeacon,
   html, searchRowElement, searchTerm, searchMatches, makeElement,
   singleFlight, trackPromise, awaitQuiet, gridButtonTemplate, closeButtonTemplate,
-  textBoxTemplate,
+  textBoxTemplate, windowTitleTemplate, setWindowTitle,
   reportFileFailure } from './utils.js';
 import { showPopup, reportException } from './error.js';
 import { FileCrypt, cryptoReady, isCryptBlob, cryptContext,
@@ -31,6 +31,8 @@ const FILE_NAME = 'lists.save';
 const LOCK_FILE = 'lists-lock.save';
 const PWD_FILE = 'lists-pwd.save';
 const WIN_TITLE = 'Lists';
+// the title's icon, the Lists button's
+const WIN_TITLE_ICON = 'fad fa-list-ol';
 // element IDs
 const WIN_ID = 'list__win';
 const LIST_ID = 'list__list';
@@ -960,7 +962,7 @@ export default class Lists {
         <i class="fad fa-lock" id="${LOCK_ICON_ID}"></i>
       </button>
     </div>
-    <div class="list__title" id="${TITLE_ID}">${WIN_TITLE}</div>
+    ${windowTitleTemplate({ titleId: TITLE_ID, icon: WIN_TITLE_ICON, text: WIN_TITLE, titleClass: 'list__title' })}
     <div class="list__side list__side--end">
       <button type="button" class="list__navbtn ${NAVBTN_OFF_CLASS}" id="${DEL_BTN_ID}">
         <i class="fad fa-trash-alt" id="${DEL_ICON_ID}"></i>
@@ -1025,7 +1027,7 @@ export default class Lists {
   </div>
   <div class="list__overlay" id="${PWD_OVERLAY_ID}">
     <div class="list__dialog">
-      <div class="list__dialog-msg" id="${PWD_MSG_ID}">Enter password</div>
+      ${windowTitleTemplate({ titleId: PWD_MSG_ID, icon: 'fad fa-lock', text: 'Enter password' })}
       ${textBoxTemplate({ boxId: PWD_BOX_ID, type: 'password' })}
       ${textBoxTemplate({
         boxId: PWD_BOX2_ID,
@@ -1208,7 +1210,7 @@ export default class Lists {
     if (items && entry) {
       title = entry.name;
     }
-    byId(TITLE_ID).innerText = title;
+    setWindowTitle(byId(TITLE_ID), title);
   }
 
   // the rows, the no-match placeholder and the total beneath them
@@ -2014,7 +2016,7 @@ export default class Lists {
     }
     this.pwdMode = mode;
     const [first, second, third] = this.pwdBoxes();
-    byId(PWD_MSG_ID).innerText = form.heading;
+    setWindowTitle(byId(PWD_MSG_ID), form.heading);
     byId(PWD_OK_BTN_ID).querySelector('.button__text').innerText = form.action;
     this.pwdBoxes().forEach(box => { box.value = ""; });
     first.placeholder = form.first;

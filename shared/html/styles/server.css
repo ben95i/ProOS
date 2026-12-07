@@ -22,8 +22,8 @@
   --svropt-button-width: 135px;
   --svropt-button-height: 100px;
   --svropt-row-step: calc(var(--svropt-gap) - -1 * var(--svropt-wall));
-  /* a window's title capitals to what is under them */
-  --svropt-title-gap: 8px;
+  /* a window's title capitals to what is under them (main.css) */
+  --svropt-title-gap: var(--window-title-gap);
   /* the options window's title band: the edge and the title's capitals (8.4px),
      rounded to a whole pixel so the windows' heights are whole */
   --svropt-title-height: 18px;
@@ -50,18 +50,6 @@
 .svrout__log {
   height: 100%;
   padding: 0;
-}
-
-/* The command's name and icon over the box, as the bathroom settings title their log
-   (a .btn-group-label, groups.css): centred, with the title gap under its capitals. */
-#svrout__prompt .svrout__title {
-  justify-content: center;
-  padding: 0 0 var(--svropt-title-gap);
-}
-
-/* the text gives back letter-spacing's trailing space, so it centres */
-#svrout__prompt .svrout__title span {
-  margin-right: -0.2em;
 }
 
 /* Close and Back centred under the box, as far from it as from the window's edge,
@@ -107,22 +95,16 @@
   padding-bottom: var(--svropt-edge);
 }
 
-/* The panel's title (server.js, drawPanelTitle()), in the command output window's
-   title style: centred, the window's edge above its capitals and the title gap under
-   them to the first row's faces, which the panel's padding sets an edge down. Its band
-   is the title height, so the command output window can grow by the same. The
-   window's class beats .btn-group-label's padding (groups.css, loaded later). */
+/* The panel's title (server.js, drawPanelTitle(), a .win-title, groups.css): the
+   window's edge above its capitals and the title gap under them to the first row's
+   faces, which the panel's padding sets an edge down. Its band is the title height, so
+   the command output window can grow by the same. The window's class beats .win-title's
+   padding (groups.css, loaded later). */
 .svropt__prompt .svropt__title {
   flex-shrink: 0;
-  justify-content: center;
   height: var(--svropt-title-height);
   padding: var(--svropt-edge) 0 0;
   margin-bottom: calc(var(--svropt-title-gap) - var(--svropt-edge));
-}
-
-/* the text gives back letter-spacing's trailing space, so it centres */
-.svropt__prompt .svropt__title span {
-  margin-right: -0.2em;
 }
 
 /* a panel without a title (the LAN Scanner, the upload) */
@@ -212,7 +194,7 @@
 #pinet__prompt {
   width: 350px;
   height: auto;
-  padding: 16px;
+  padding: var(--window-title-top) 16px 16px;
 }
 
 /* the .text-box look, spaced from the labels and buttons */
@@ -232,7 +214,7 @@
 #wifi__prompt {
   width: auto;
   height: auto;
-  padding: 16px;
+  padding: var(--window-title-top) 16px 16px;
 }
 
 #wifi__img {

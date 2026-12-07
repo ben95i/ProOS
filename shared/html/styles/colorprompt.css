@@ -44,13 +44,6 @@
   flex-shrink: 0;
 }
 
-.color-popup-title {
-  color: #fff;
-  text-align: center;
-  margin-top: 0;
-  margin-bottom: 8px;
-}
-
 #color-map {
   position: relative;
   width: 100%;

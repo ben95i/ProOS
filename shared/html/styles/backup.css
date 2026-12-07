@@ -15,12 +15,6 @@
   color: #fff;
 }
 
-.bkp__title {
-  font-size: 22px;
-  line-height: 28px;
-  margin-bottom: var(--bkp-gap);
-}
-
 /* the line of stages' and the gauge's box: the thermostat's read-out edge (main.css
    textarea.pico-logbox, .popup-ctn textarea) */
 .bkp__box {

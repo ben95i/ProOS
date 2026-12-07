@@ -59,17 +59,12 @@
   justify-content: flex-end;
 }
 
+/* the window's title (.win-title, groups.css) between the two sides, centred on the
+   header's buttons rather than standing over them */
 .list__title {
   flex-grow: 1;
   min-width: 0px;
-  text-align: center;
-  color: #fff;
-  font-size: 25px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  user-select: none;
-  -webkit-user-select: none;
+  padding: 0;
 }
 
 .list__list {

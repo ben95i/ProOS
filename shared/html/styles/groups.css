@@ -99,6 +99,23 @@
   text-box: trim-both cap alphabetic;
 }
 
+/* A window's title (windowTitleTemplate(), utils.js): the label centred over its
+   window, --window-title-gap (main.css) under its capitals; the window's top padding
+   is --window-title-top, so the capitals sit as far from every window's edge. */
+.win-title {
+  justify-content: center;
+  padding: 0 0 var(--window-title-gap);
+}
+
+/* the text gives back letter-spacing's trailing space, so it centres; one too long for
+   its window ends in an ellipsis, clipped across only, so no letter loses its foot */
+.win-title span {
+  min-width: 0;
+  margin-right: -0.2em;
+  overflow-x: clip;
+  text-overflow: ellipsis;
+}
+
 /* only the margins differ: with the -5px translate, the face lands one clear in.
    Top-aligned so a .dropdown's line box is no taller. */
 .btn-group .button {

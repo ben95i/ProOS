@@ -7,7 +7,7 @@ import { html, cleanString, fileRows, boundedText, base64URLSafeEncode,
   base64URLSafeToStandard, sendCmd, dragGripElement, DragSort, FileLock,
   readFile, writeFile, sendFileBeacon, LOCK_TAG, searchRowElement, searchTerm,
   searchMatches, makeElement, singleFlight, reportFileFailure,
-  textBoxTemplate, closeButtonTemplate } from './utils.js';
+  textBoxTemplate, closeButtonTemplate, windowTitleTemplate, setWindowTitle } from './utils.js';
 import { showPopup, reportException } from './error.js';
 import { removeDropdowns } from './dropdowns.js';
 
@@ -797,14 +797,14 @@ export default class Bookmarks {
     }
     editFavPrompt.innerHTML = html`
       <div class="editFav__toptext">
-        <span class="editFav__toplabel">${bannerText}</span>
+        ${windowTitleTemplate({ icon: 'fad fa-star', text: bannerText })}
         <span class="editFav__iconpreview" id="${PREVIEW_ID}"></span>
       </div>
       ${textBoxTemplate({ boxId: 'editFav__namebox', boxClass: 'editFav__textbox' })}
       ${textBoxTemplate({ boxId: 'editFav__urlbox', boxClass: 'editFav__textbox' })}
       ${Object.keys(EDIT_BTN_IDS).map(key => this.editButtonMarkup(key)).join('')}
     `;
-    const editFavText = editFavPrompt.querySelector(".editFav__toplabel");
+    const editFavTitle = editFavPrompt.querySelector(".win-title");
     const nameBox = editFavPrompt.querySelector("#editFav__namebox");
     const urlBox = editFavPrompt.querySelector("#editFav__urlbox");
     this.lookupBtn = editFavPrompt.querySelector(`#${EDIT_BTN_IDS.lookup}`);
@@ -846,7 +846,7 @@ export default class Bookmarks {
           if (!this.savePrompt(item, nameBox, urlBox)) {
             return;
           }
-          editFavText.innerHTML = "Changes Saved";
+          setWindowTitle(editFavTitle, "Changes Saved");
           // the new row is a real bookmark now
           if (this.pendingAdd === item) {
             this.pendingAdd = null;

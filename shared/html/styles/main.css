@@ -78,6 +78,10 @@
   /* the height of every prompt window's own buttons (Close, Refresh, Send …); the
      bookmark edit window's keep their own */
   --window-button-height: 70px;
+  /* a window's title (.win-title, groups.css): its window's border to its capitals,
+     set as the window's top padding, and its capitals to what is under them */
+  --window-title-top: 10px;
+  --window-title-gap: 8px;
 }
 
 body {
@@ -614,22 +618,28 @@ html.theme-light .button:not(.red_btn_menu) {
  *  About Prompt Style
  */
 
+/* As tall as its content: the title, logo and two lines, then Close as far under the
+   release line as over the window's bottom edge (--about-gap), faces and walls
+   together. */
 #about__prompt {
+  --about-gap: 15px;
+  /* a .button's wall depth (its translate, above) */
+  --about-wall: 5px;
   width: 260px;
-  height: 340px;
-  padding: 15px;
+  height: auto;
+  padding: var(--window-title-top) 15px var(--about-gap);
   color: #fff;
 }
 
+/* A block, centred as it looks: its face sits a wall up and left of its place, so a
+   wall more above it and half a wall to the right. Its walls end at its place's
+   bottom, the window's padding under them. */
 #about__btn {
+  display: block;
   width: 150px;
   height: var(--window-button-height);
-  left: 3px;
-  top: 10px;
-}
-
-.about__title {
-  font-size: 30px;
+  margin: calc(var(--about-gap) - -1 * var(--about-wall)) auto 0 auto;
+  left: calc(0.5 * var(--about-wall));
 }
 
 .about__text {
@@ -637,6 +647,11 @@ html.theme-light .button:not(.red_btn_menu) {
   margin: auto;
   color: #a6a9ad;
   font-size: 19px;
+}
+
+/* the last line ends at its baseline, so the gap under it measures to its letters */
+.about__release {
+  text-box: trim-end cap alphabetic;
 }
 
 /*
@@ -647,7 +662,7 @@ html.theme-light .button:not(.red_btn_menu) {
   overflow-y: visible;
   width: 400px;
   height: auto;
-  padding: 5px;
+  padding: var(--window-title-top) 5px 5px;
 }
 
 #textScrollBox {
@@ -662,14 +677,15 @@ html.theme-light .button:not(.red_btn_menu) {
   resize: none;
 }
 
-#textScrollTitle {
-  user-select: none;
-  -webkit-user-select: none;
-  text-align: center;
-  color: #000;
-  font-size: 25px;
-  padding-top: 3px;
-  padding-bottom: 5px;
+/* the scroller's colour, a dot after its title (.win-title, groups.css), centred on the
+   capitals and taking no height, so the title stands as tall as every window's; the id
+   beats .btn-group-label i, which groups.css sets later */
+#textScrollTitle .textscroll__dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 -5px 8px;
+  border-radius: 50%;
 }
 
 /*

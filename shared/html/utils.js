@@ -617,6 +617,58 @@ export function gridButtonTemplate(config) {
   </button>`;
 }
 
+// A window's title: a group label (.btn-group-label, groups.css) centred over the window
+// as .win-title, its icon then its text in capitals. setWindowTitle() changes it later.
+// config: text, optional icon, titleId, iconId, titleClass, trailing (markup after the text)
+// windowTitleTemplate({ icon: 'fad fa-stars', text: 'Pixels' })
+export function windowTitleTemplate(config) {
+  let titleClass = 'btn-group-label win-title';
+  if (config.titleClass) {
+    titleClass = `${titleClass} ${config.titleClass}`;
+  }
+  let titleIdAttribute = '';
+  if (config.titleId) {
+    titleIdAttribute = ` id="${config.titleId}"`;
+  }
+  let iconIdAttribute = '';
+  if (config.iconId) {
+    iconIdAttribute = ` id="${config.iconId}"`;
+  }
+  let iconClass = '';
+  if (config.icon) {
+    iconClass = config.icon;
+  }
+  let iconMarkup = '';
+  if (config.icon || config.iconId) {
+    iconMarkup = `<i class="${iconClass}"${iconIdAttribute}></i>`;
+  }
+  let titleText = '';
+  if (config.text) {
+    titleText = config.text;
+  }
+  let trailingMarkup = '';
+  if (config.trailing) {
+    trailingMarkup = config.trailing;
+  }
+  return `<div class="${titleClass}"${titleIdAttribute}>${iconMarkup}<span>${titleText}</span>${trailingMarkup}</div>`;
+}
+
+// Sets a windowTitleTemplate() title's text, and its icon when one is given (added to a
+// title drawn without one), as plain text:
+// setWindowTitle(titleElement, 'Light Log', 'fad fa-envelope-open-text')
+export function setWindowTitle(titleElement, text, icon) {
+  titleElement.querySelector('span').textContent = text;
+  if (!icon) {
+    return;
+  }
+  let iconElement = titleElement.querySelector(':scope > i:first-child');
+  if (!iconElement) {
+    iconElement = document.createElement('i');
+    titleElement.prepend(iconElement);
+  }
+  iconElement.className = icon;
+}
+
 // A prompt window's text box in the site's one style (.text-box, .text-box--prompt):
 // textBoxTemplate({ boxId: 'svropt__pwd-box', type: 'password' })
 // config: boxId, optional type ("text" by default), placeholder, boxClass

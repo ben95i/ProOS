@@ -4,7 +4,8 @@
 import { registerListeners, gridButtonTemplate, closeButtonTemplate, dropdownButtonTemplate,
   cleanString, isNumeric, menuRow, indicator, promptWindow, onButtons, picoReplyError,
   picoRequestQueue, parsePicoNumber, readPicoLog,
-  swatchesTemplate, markSwatches, SETTINGS_WINDOW_CLASS, PICO_REFUSED } from './utils.js';
+  swatchesTemplate, markSwatches, windowTitleTemplate, setWindowTitle,
+  SETTINGS_WINDOW_CLASS, PICO_REFUSED } from './utils.js';
 import { openDeviceMenu, inputMenuRows, removeDropdowns, spinnerIds } from './dropdowns.js';
 
 // The room's config. key names its API commands (bthrstatus, bthron, bthroff). No amp, so
@@ -177,7 +178,7 @@ function showMainMenu() {
 // must come to turn the light on) in cm, and the fade time is 1-5 (BTHR_FADE_TIMES). kind
 // is how it is drawn: a slider for a range or delay, a row of dots for the fade. group is
 // the box the setting is drawn in, label its name there, and name how a change or error
-// names it in the heading.
+// names it in the title.
 const BTHR_CONFIG_FIELDS = 7;
 const BTHR_GROUPS = [
   { id: 'main', title: 'Ambient Light' },
@@ -197,7 +198,7 @@ const BTHR_SETTINGS = [
 ];
 
 // The accent's fade times, one dot each, shortest first: code is what the light takes and
-// answers, label its name beside the dots and in the heading, and the comment how long a
+// answers, label its name beside the dots and in the title, and the comment how long a
 // fade from off to full takes (the firmware's LED0_FADE_STEP_MS). Picking one, even the one
 // set, makes the light fade to the opposite state and back.
 const BTHR_FADE_TIMES = [
@@ -215,9 +216,11 @@ const BTHR_FADE_TIMES = [
 // (4 in - 10 ft). A value set outside min-max shows as it is, with the slider at the nearer end.
 const BTHR_SLIDER_STEPS = 1000;
 
+// the window's title over the settings, with the room's icon
 const BTHR_TITLE_SETTINGS = 'Bathroom';
-// The log box's read-outs: what reads each, its name over the box (capitals by CSS) and
-// icon, also its button's, and whether it opens at its end.
+const BTHR_TITLE_ICON = 'fad fa-bath';
+// The log box's read-outs: what reads each, its name in the window's title and its icon,
+// also its button's, and whether it opens at its end.
 const BTHR_LOG_VIEW = {
   command: `${BTHR_DEVICE}_log`,
   title: 'Light Log',
@@ -231,10 +234,10 @@ const BTHR_SENSOR_VIEW = {
   scrollToEnd: false
 };
 const BTHR_DISABLED_CLASS = 'is-disabled';
-// how long a change or error stands in place of the heading
+// how long a change or error stands in place of the title
 const BTHR_MESSAGE_MS = 3000;
 const BTHR_TITLE_ERROR_CLASS = 'bthr__title--error';
-// on the heading while a message stands in its place
+// on the title while a message stands in its place
 const BTHR_TITLE_MESSAGE_CLASS = 'bthr__title--message';
 const BTHR_WIDE_CLASS = 'bthr__prompt--wide';
 const BTHR_PROMPT_ID = 'bthr__prompt';
@@ -252,7 +255,11 @@ function bathroomSettingsPrompt() {
     settingsMarkup += bthrGroupHTML(group);
   });
   const promptElement = promptWindow(BTHR_PROMPT_ID, `
-    <div class="bthr__title" id="bthr__title"></div>
+    ${windowTitleTemplate({
+      titleId: 'bthr__title',
+      icon: BTHR_TITLE_ICON,
+      text: BTHR_TITLE_SETTINGS
+    })}
     <div id="bthr__settings">
       ${settingsMarkup}
       <div class="popup-actions settings-actions">
@@ -274,7 +281,6 @@ function bathroomSettingsPrompt() {
       </div>
     </div>
     <div class="popup-ctn bthr__log" id="bthr__log">
-      <div class="btn-group-label bthr__log-title"><i id="bthr__log-icon"></i><span id="bthr__log-title"></span></div>
       <textarea readonly class="scroll-bar-style pico-logbox" id="bthr__logbox" spellcheck="false"></textarea>
       <div class="popup-actions settings-actions">
         ${closeButtonTemplate({
@@ -303,8 +309,6 @@ function bathroomSettingsPrompt() {
     settingsPanel: document.getElementById('bthr__settings'),
     logPanel: document.getElementById('bthr__log'),
     logBox: document.getElementById('bthr__logbox'),
-    logTitle: document.getElementById('bthr__log-title'),
-    logIcon: document.getElementById('bthr__log-icon'),
     controls: {},     // per setting key: its box, slider and value label
     values: {},       // per setting key: what the light last confirmed
     // per setting key, bumped on each save, so an older reply cannot pull a slider back
@@ -465,20 +469,17 @@ function bthrBindSetting(settingsWindow, setting) {
   });
 }
 
-// Swaps between the settings ('settings') and the log box ('log'). The settings show
-// under the heading; the log box carries its read-out's own title instead.
+// Swaps between the settings ('settings') and the log box ('log'), the window's title
+// naming the one shown: the room over the settings, the read-out over the log box.
 function bthrShowPanel(settingsWindow, name) {
   let settingsDisplay = 'none';
   let logDisplay = 'flex';
-  let titleDisplay = 'none';
   if (name === 'settings') {
     settingsDisplay = 'block';
     logDisplay = 'none';
-    titleDisplay = 'block';
   }
   settingsWindow.settingsPanel.style.display = settingsDisplay;
   settingsWindow.logPanel.style.display = logDisplay;
-  settingsWindow.title.style.display = titleDisplay;
   // the log and sensor status run wide
   settingsWindow.win.classList.toggle(BTHR_WIDE_CLASS, name !== 'settings');
   settingsWindow.panel = name;
@@ -491,8 +492,6 @@ function bthrShowPanel(settingsWindow, name) {
 function bthrShowLog(settingsWindow, logView) {
   settingsWindow.logView = logView;
   bthrShowPanel(settingsWindow, 'log');
-  settingsWindow.logTitle.textContent = logView.title;
-  settingsWindow.logIcon.className = logView.icon;
   settingsWindow.logBox.value = 'Loading...';
   settingsWindow.logBox.scrollTop = 0;
   readPicoLog(settingsWindow, bthrRequest, bthrReplyError, logView.command, logView.scrollToEnd);
@@ -503,16 +502,20 @@ function bthrRefreshLog(settingsWindow) {
   bthrShowLog(settingsWindow, settingsWindow.logView);
 }
 
-// puts the heading back, dropping any message in its place
+// puts the title back for the panel shown, dropping any message in its place
 function bthrRestoreTitle(settingsWindow) {
   clearTimeout(settingsWindow.messageTimer);
   settingsWindow.messageTimer = null;
-  settingsWindow.title.textContent = BTHR_TITLE_SETTINGS;
+  if (settingsWindow.panel === 'settings') {
+    setWindowTitle(settingsWindow.title, BTHR_TITLE_SETTINGS, BTHR_TITLE_ICON);
+  } else {
+    setWindowTitle(settingsWindow.title, settingsWindow.logView.title, settingsWindow.logView.icon);
+  }
   settingsWindow.title.classList.remove(BTHR_TITLE_ERROR_CLASS);
   settingsWindow.title.classList.remove(BTHR_TITLE_MESSAGE_CLASS);
 }
 
-// Shows a message in place of the settings heading: 'Off delay: 6 min 8 s', an error in
+// Shows a message in place of the settings title: 'Off delay: 6 min 8 s', an error in
 // red. It gives way after BTHR_MESSAGE_MS, or held, to the next message. A closed window,
 // or the log box showing, leaves it unshown.
 function bthrShowMessage(settingsWindow, text, isError = false, held = false) {
@@ -524,7 +527,7 @@ function bthrShowMessage(settingsWindow, text, isError = false, held = false) {
   }
   clearTimeout(settingsWindow.messageTimer);
   settingsWindow.messageTimer = null;
-  settingsWindow.title.textContent = text;
+  setWindowTitle(settingsWindow.title, text);
   settingsWindow.title.classList.add(BTHR_TITLE_MESSAGE_CLASS);
   settingsWindow.title.classList.toggle(BTHR_TITLE_ERROR_CLASS, isError === true);
   if (held === true) {

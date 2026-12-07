@@ -9,7 +9,7 @@
 import { classDisplay, base64URLSafeEncode, html, savePOST, promptWindow, onButtons,
   setDisplayById, registerListeners, gridButtonTemplate, closeButtonTemplate,
   dropdownButtonTemplate, textBoxTemplate, GoToExtPage, onDemandModule, apiURL,
-  readEventStream } from './utils.js';
+  readEventStream, windowTitleTemplate, setWindowTitle } from './utils.js';
 import { removeDropdowns, openDropdown } from './dropdowns.js';
 import { reportError, reportException, reportNotConnected,
   showPopup } from './error.js';
@@ -161,7 +161,10 @@ function commandButtons(commands) {
 export function serverOptionsTemplate(f) {
   return `
 <div class="svropt__prompt prompt_win">
-  ${f.isServer ? `<div class="btn-group-label svropt__title ${OUTPUT_HIDDEN_CLASS}" id="${OPTIONS_TITLE_ID}"></div>` : ''}
+  ${f.isServer ? windowTitleTemplate({
+    titleId: OPTIONS_TITLE_ID,
+    titleClass: `svropt__title ${OUTPUT_HIDDEN_CLASS}`
+  }) : ''}
   <div class="svropt__running-row ${OUTPUT_HIDDEN_CLASS}" id="${RUNNING_BAR_ROW_ID}"></div>
   ${f.isServer ? `<div id="svropt-panel-container"></div>${archivePasswordTemplate()}` : piOptionsTemplate()}
 </div>`;
@@ -244,7 +247,7 @@ registerListeners({
 function outputWindowTemplate() {
   return `
   <div class="popup-ctn svrout__log">
-    <div class="btn-group-label svrout__title"><i class="fad fa-terminal"></i><span id="${OUTPUT_TITLE_ID}"></span></div>
+    ${windowTitleTemplate({ titleId: OUTPUT_TITLE_ID, icon: 'fad fa-terminal', titleClass: 'svrout__title' })}
     <textarea readonly class="scroll-bar-style pico-logbox" id="${OUTPUT_BOX_ID}" spellcheck="false"
       placeholder="${OUTPUT_STARTING_TEXT}"></textarea>
     <div class="popup-actions svrout__actions">
@@ -312,10 +315,9 @@ function drawPanelTitle(panelTemplate) {
   const panelTitle = PANEL_TITLES.get(panelTemplate);
   if (!panelTitle) {
     titleRow.classList.add(OUTPUT_HIDDEN_CLASS);
-    titleRow.innerHTML = '';
     return;
   }
-  titleRow.innerHTML = `<i class="${panelTitle.icon}"></i><span>${panelTitle.text}</span>`;
+  setWindowTitle(titleRow, panelTitle.text, panelTitle.icon);
   titleRow.classList.remove(OUTPUT_HIDDEN_CLASS);
 }
 
@@ -423,7 +425,7 @@ function runServerCommand(command, commandArg = '') {
     finished: false,
     hidden: false
   };
-  document.getElementById(OUTPUT_TITLE_ID).textContent = commandSpec.title;
+  setWindowTitle(document.getElementById(OUTPUT_TITLE_ID), commandSpec.title);
   outputRun = run;
   onButtons(win, (button) => {
     if (button.id === OUTPUT_BACK_BUTTON_ID) {
@@ -632,7 +634,8 @@ const PI_WIFI_SAVE_BUTTON_ID = 'pinet__btn-save';
 function piWiFiPrompt(windowId) {
   return new Promise((resolve) => {
     const promptElement = promptWindow(windowId, html`
-      <div>Network (SSID):</div>
+      ${windowTitleTemplate({ icon: 'fad fa-wifi', text: 'WiFi Setup' })}
+      <div id="pinet__ssidlabel">Network (SSID):</div>
       ${textBoxTemplate({ boxId: 'pinet__ssidbox' })}
       <div>Password:</div>
       ${textBoxTemplate({ boxId: 'pinet__passbox', type: 'password' })}
@@ -649,7 +652,7 @@ function piWiFiPrompt(windowId) {
         })}
       </div>
     `);
-    const ssidLabel = promptElement.querySelector("div");
+    const ssidLabel = document.getElementById("pinet__ssidlabel");
     const ssidBox = document.getElementById("pinet__ssidbox");
     const passwordBox = document.getElementById("pinet__passbox");
     ssidBox.focus();
@@ -694,7 +697,7 @@ function wifiPrompt() {
     return;
   }
   const promptElement = promptWindow(GUEST_WIFI_PROMPT_ID, html`
-    <div>Scan for WiFi Access</div>
+    ${windowTitleTemplate({ icon: 'fad fa-wifi', text: 'Scan for WiFi Access' })}
     <img src="img/wifi.png" id="wifi__img">
     <div id="wifi__pwdtxt"></div>
     ${closeButtonTemplate({
@@ -710,7 +713,7 @@ function wifiPrompt() {
 
 // The Archive password, drawn over the options window as the lists window asks for its
 // password (lists.js), with the lists window's own dialog rules (lists.css): a dimmed
-// cover, the heading, one password box, a line for a missing password, then Cancel and
+// cover, the title, one password box, a line for a missing password, then Cancel and
 // Unlock.
 const PASSWORD_OVERLAY_ID = 'svropt__pwd';
 const PASSWORD_BOX_ID = 'svropt__pwd-box';
@@ -727,7 +730,7 @@ function archivePasswordTemplate() {
   return `
   <div class="list__overlay" id="${PASSWORD_OVERLAY_ID}">
     <div class="list__dialog">
-      <div class="list__dialog-msg">Enter Archive password</div>
+      ${windowTitleTemplate({ icon: 'fad fa-lock', text: 'Archive Password' })}
       ${textBoxTemplate({ boxId: PASSWORD_BOX_ID, type: 'password', placeholder: 'Password' })}
       <div class="list__pwerr" id="${PASSWORD_ERROR_ID}"></div>
       <div class="list__dialog-btns">

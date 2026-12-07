@@ -14,7 +14,7 @@
 // and a window opened later picks it up from its log.
 
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate, textBoxTemplate,
-  makeElement, showSpinner, apiURL } from './utils.js';
+  makeElement, showSpinner, apiURL, windowTitleTemplate } from './utils.js';
 import { removeDropdowns, spinnerIds } from './dropdowns.js';
 import { HttpError, reportError, reportException, showPopup } from './error.js';
 import ToggleSwitch from './switch.js';
@@ -901,7 +901,7 @@ export function openBackupWizard(actions = {}) {
       </div>
     </div>`).join('');
   const win = promptWindow(WIZARD_ID, `
-    <div class="bkp__title">Server Backup</div>
+    ${windowTitleTemplate({ icon: 'fad fa-sync', text: 'Server Backup' })}
     <div class="bkp__line ${BOX_CLASS}">${stageRows}</div>
     <div class="${GAUGE_CLASS} ${BOX_CLASS}" id="bkp__gauge">
       <div class="bkp__gauge-head">

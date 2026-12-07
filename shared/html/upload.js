@@ -6,7 +6,8 @@
 // chunk at a time, in order, so the API can append each as it lands.
 
 import { html, makeElement, onButtons, base64URLSafeEncode, sleep,
-  gridButtonTemplate, closeButtonTemplate, apiURL } from './utils.js';
+  gridButtonTemplate, closeButtonTemplate, apiURL, windowTitleTemplate,
+  setWindowTitle } from './utils.js';
 import { showPopup, reportException } from './error.js';
 
 const CHUNK_BYTES = 1024 * 1024;
@@ -337,7 +338,7 @@ export default class Uploader {
     return html`
     <div class="svropt__panel upl__panel" id="${WIN_ID}">
       <div class="upl__progress">
-        <div class="upl__title" id="${TITLE_ID}"></div>
+        ${windowTitleTemplate({ titleId: TITLE_ID, icon: 'fad fa-cloud-upload', text: this.heading, titleClass: 'upl__title' })}
         <div class="upl__list scroll-bar-style" id="${LIST_ID}"></div>
         <div class="progress_grid">
           <div class="bar_progress" id="${BAR_ID}"></div>
@@ -394,7 +395,7 @@ export default class Uploader {
     this.heading = text;
     const title = document.getElementById(TITLE_ID);
     if (title) {
-      title.innerText = text;
+      setWindowTitle(title, text);
     }
   }
 

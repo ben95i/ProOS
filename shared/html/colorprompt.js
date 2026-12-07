@@ -3,7 +3,7 @@
 // hex without the "#", throttled while dragging.
 
 import { hexToRgb, rgbToHex, rgbToHexFromStyle, hsvToRgb, rgbToHsv,
-    sendCmd, closeButtonTemplate } from './utils.js';
+    sendCmd, closeButtonTemplate, windowTitleTemplate } from './utils.js';
 import { DEVICE_COLORS } from './opts.js';
 
 const PROMPT_ANCHOR_ID = 'color-popup';
@@ -18,8 +18,8 @@ export function closeColorPrompt() {
 }
 
 // Opens the page's one prompt on startHex, without sending that colour.
-// options: name (in the heading), palette (its swatches, [hex, name] each, DEVICE_COLORS
-// in opts.js when left out), onClose
+// options: name (in the title, 'Bed Lights' -> BED LIGHTS COLOR), palette (its swatches,
+// [hex, name] each, DEVICE_COLORS in opts.js when left out), onClose
 export function showColorPrompt(startHex, onColorChange, options) {
   closeColorPrompt();
   const colorPrompt = new ColorPrompt(onColorChange, options);
@@ -66,7 +66,7 @@ class ColorPrompt {
     if (options.palette) {
       this.palette = options.palette;
     }
-    this.promptTitle = `Select ${options.name} Color`;
+    this.promptTitle = `${options.name} Color`;
     this.onCloseCallback = options.onClose;
     this.currentHue = 0;
     this.currentSaturation = 1;
@@ -82,7 +82,7 @@ class ColorPrompt {
   show() {
     this.anchorElement.innerHTML = `
       <div class="color-popup-content">
-        <div class="color-popup-title" id="color-popup-title"></div>
+        ${windowTitleTemplate({ icon: 'fad fa-palette', text: this.promptTitle })}
         
         <div id="color-map">
           <div id="color-map-bg" class="color-map-layer"></div>
@@ -111,7 +111,6 @@ class ColorPrompt {
         </div>
       </div>
     `;
-    this.titleElement              = this.anchorElement.querySelector('#color-popup-title');
     this.colorMapElement           = this.anchorElement.querySelector('#color-map');
     this.colorMapBackgroundElement = this.anchorElement.querySelector('#color-map-bg');
     this.colorPointerElement       = this.anchorElement.querySelector('#color-pointer');
@@ -119,7 +118,6 @@ class ColorPrompt {
     this.presetGridElement         = this.anchorElement.querySelector('#preset-color-grid');
     this.hexInputElement           = this.anchorElement.querySelector('#hex-color');
     this.hexLabelElement           = this.anchorElement.querySelector('#hex-color-label');
-    this.titleElement.innerText = this.promptTitle;
     this.setPresets(this.palette);
     this.buildPresetGrid();
     this.bindEvents();

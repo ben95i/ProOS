@@ -5,7 +5,7 @@
 import { classDisplay, cleanString, base64URLSafeEncode, sendCmd,
   TIMEOUT_INTERVAL, setDisplayById, menuRow, registerListeners,
   dispatchRegisteredListener, gridButtonTemplate, closeButtonTemplate, dropdownButtonTemplate,
-  GoToExtPage, onDemandModule, singleFlight } from './utils.js';
+  GoToExtPage, onDemandModule, singleFlight, windowTitleTemplate, setWindowTitle } from './utils.js';
 import { clearVolumePopupTimer } from './volctrl.js';
 import { clearPopupTimer, installErrorHandlers } from './error.js';
 import { installViewportScale } from './viewport.js';
@@ -713,7 +713,12 @@ function textScrollTemplate(f) {
   return `
 <div>
   <div class="textscroll__prompt prompt_win">
-    <div id="textScrollTitle">TextScroll</div>
+    ${windowTitleTemplate({
+      titleId: 'textScrollTitle',
+      icon: 'fad fa-text',
+      text: 'Textscroll',
+      trailing: '<i class="textscroll__dot" id="textScrollDot"></i>'
+    })}
     <textarea class="scroll-bar-style" id="textScrollBox" spellcheck="false"></textarea>
     ${textScrollMenuTemplate('color', 'Colors', 'btn-tscolor', TEXT_SCROLL_COLORS)}
     ${textScrollMenuTemplate('font', 'Font', 'btn-tsfont', TEXT_SCROLL_FONTS)}
@@ -776,12 +781,13 @@ registerListeners({
 
 /////// LEDScroll ///////
 
-// writes the scroller's settings into its title, in its colour
+// writes the scroller's font and speed into its title, and its colour into the dot after
+// them: "TEXTSCROLL · 8X8 · 12.0X ●"
 function setTextScrollTitle() {
   const title = document.getElementById('textScrollTitle');
   const [color, font, speed] = App.ledScrollData;
-  title.style.color = '#' + color;
-  title.textContent = "Textscroll " + font + ' ' + speed + 'x';
+  setWindowTitle(title, `Textscroll · ${font} · ${speed}x`);
+  document.getElementById('textScrollDot').style.backgroundColor = '#' + color;
 }
 
 // empties the scroller's box

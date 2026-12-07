@@ -5,12 +5,6 @@
    settings window's size; each host is a .settings-box, its name line a
    .settings-box__head, and its button row .settings-actions. */
 
-.pixels__title {
-  font-size: 22px;
-  line-height: 28px;
-  margin-bottom: 8px;
-}
-
 /* many hosts scroll on their own, keeping the buttons in view */
 .pixels__hosts {
   max-height: 60vh;

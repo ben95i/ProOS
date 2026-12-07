@@ -5,7 +5,7 @@
 
 import { sendCmd, promptWindow, onButtons,
   makeElement, requestThrottle, gridButtonTemplate, closeButtonTemplate, showSpinner,
-  SETTINGS_WINDOW_CLASS } from './utils.js';
+  windowTitleTemplate, SETTINGS_WINDOW_CLASS } from './utils.js';
 import { removeDropdowns, spinnerIds, SLIDER_MS } from './dropdowns.js';
 import { LED_EFFECTS } from './opts.js';
 
@@ -24,7 +24,9 @@ const PIXELS_SET_CMD = 'fc_host_set';
 const PIXELS_SET_OK = 'OK';
 
 const PIXELS_PROMPT_ID = 'pixels__prompt';
+// the window's title, with the Pixels group's icon
 const PIXELS_TITLE = 'Pixels';
+const PIXELS_TITLE_ICON = 'fad fa-stars';
 const PIXELS_LOADING = 'Loading...';
 const PIXELS_NO_LIST = 'Could not read the host list';
 const PIXELS_NO_HOSTS = 'No LED hosts listed';
@@ -66,7 +68,7 @@ export function openPixelsWindow() {
   }
   removeDropdowns();
   const promptElement = promptWindow(PIXELS_PROMPT_ID, `
-    <div class="pixels__title">${PIXELS_TITLE}</div>
+    ${windowTitleTemplate({ icon: PIXELS_TITLE_ICON, text: PIXELS_TITLE })}
     <div class="pixels__hosts scroll-bar-style" id="pixels__hosts"></div>
     <div class="popup-actions settings-actions pixels__actions">
       ${closeButtonTemplate({

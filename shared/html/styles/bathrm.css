@@ -14,25 +14,21 @@
   padding: 10px;
 }
 
-/* The heading, also showing a change or error for a few seconds; one line, so the
-   boxes never move. */
-.bthr__title {
-  font-size: 22px;
-  /* the smaller message stands as tall as the heading */
-  line-height: 28px;
-  margin-bottom: 8px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* a change just made: label-sized light grey; an error turns red, below */
-.bthr__title--message {
-  font-size: 18px;
+/* The window's title (.win-title, groups.css) also shows a change or error for a few
+   seconds: as typed and light grey, so a long one stays readable on one line; an error
+   turns red. The id beats .btn-group-label, which groups.css sets later. */
+#bthr__prompt .bthr__title--message {
+  text-transform: none;
+  letter-spacing: .05em;
   color: #c1c1c1;
 }
 
-.bthr__title--error {
+/* the text gives back its own letter-spacing's trailing space, so it centres */
+#bthr__prompt .bthr__title--message span {
+  margin-right: -0.05em;
+}
+
+#bthr__prompt .bthr__title--error {
   color: var(--alert-red);
 }
 
@@ -103,22 +99,11 @@
 /* centred under the boxes */
 /* 18px above the buttons, as below them: a button's 8px margin plus the window's
    10px padding */
-/* a window column (.popup-ctn, main.css) cut down; hidden until Log or Sensor shows it */
+/* a window column (.popup-ctn, main.css) cut down; hidden until Log or Sensor shows it.
+   Under the window's title, so 16px shorter than the 440px it was with its own title
+   inside, and the window keeps its height. */
 .bthr__log {
   display: none;
-  height: 440px;
+  height: 424px;
   padding: 0;
-}
-
-/* The read-out's name and icon over the box, as the thermostat titles its status
-   (a .btn-group-label, groups.css): centred, the window's 10px padding above its
-   capitals and the thermostat's 8px under them. */
-#bthr__prompt .bthr__log-title {
-  justify-content: center;
-  padding: 0 0 8px;
-}
-
-/* the text gives back letter-spacing's trailing space, so it centres */
-#bthr__prompt .bthr__log-title span {
-  margin-right: -0.2em;
 }

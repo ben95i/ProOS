@@ -8,7 +8,7 @@ import { registerListeners, gridButtonTemplate, closeButtonTemplate, dropdownBut
   promptWindow, sendCmd, cleanString, isNumeric, makeElement,
   requestThrottle, picoReplyError, picoRequestQueue, parsePicoNumber, readPicoLog,
   setDisplayById, showSpinner, swatchesTemplate, markSwatches, SNAPPED_WINDOW_CLASS,
-  PICO_REFUSED, PICO_NO_REPLY } from './utils.js';
+  windowTitleTemplate, PICO_REFUSED, PICO_NO_REPLY } from './utils.js';
 import { openDropdown, removeDropdowns, beginMenuRequest,
   menuRequestCurrent, spinnerIds } from './dropdowns.js';
 import { reportNotConnected, reportException } from './error.js';
@@ -324,7 +324,7 @@ function thermoWindowTemplate(climateRooms) {
     </div>
   </div>
   <div class="thermo__logview ${THERMO_HIDDEN_CLASS}" id="thermo__log">
-    <div class="btn-group-label thermo__setup-title"><i class="fad fa-thermometer-half"></i><span>HVAC Setup</span></div>
+    ${windowTitleTemplate({ icon: 'fad fa-thermometer-half', text: 'HVAC Setup', titleClass: 'thermo__setup-title' })}
     ${thermoDisplayPanelTemplate()}
     <fieldset class="btn-group thermo__log">
       <div class="btn-group-label">${thermoViewTitleTemplate()}</div>

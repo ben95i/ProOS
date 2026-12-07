@@ -40,9 +40,9 @@
   overflow: hidden;
 }
 
+/* the panel's title (.win-title, groups.css), which the rows never squeeze */
 .upl__title {
   flex: none;
-  padding-bottom: 6px;
 }
 
 /*

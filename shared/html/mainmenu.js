@@ -2,7 +2,7 @@
 // new MainMenu({ isServer }) then .load() applies the saved colour; showMenu() opens the
 // menu. The stars row is a 'chk' row drawn by drawMenu().
 
-import { hexToRgb, closeButtonTemplate,
+import { hexToRgb, closeButtonTemplate, windowTitleTemplate,
   onDemandModule } from './utils.js';
 import { openDropdown, drawMenu } from './dropdowns.js';
 import { THEME_COLORS } from './opts.js';
@@ -193,10 +193,10 @@ export default class MainMenu {
     const curQtr = Math.ceil((curDate.getMonth() + 1) / monthsPerQuarter);
     const promptHTML = `
   <div id="${winId}" class="prompt_win">
-    <div class="about__title">${App.sysModel}</div>
+    ${windowTitleTemplate({ icon: 'fad fa-info', text: App.sysModel })}
     <img src="img/automate.png" id="about__img" />
     <div class="about__text">by Ben Provenzano III</div>
-    <div class="about__text">${curYear}.${curQtr} Release</div>
+    <div class="about__text about__release">${curYear}.${curQtr} Release</div>
     ${closeButtonTemplate({
       buttonId: MainMenu.ABOUT_CLOSE_ID,
       onClose: () => MainMenu.closeAboutPrompt()

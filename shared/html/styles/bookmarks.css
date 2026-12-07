@@ -168,6 +168,7 @@
 
 #editFav__prompt {
   display: inline-block;
+  padding-top: var(--window-title-top);
   padding-bottom: 10px;
   height: auto;
   width: 360px;
@@ -200,16 +201,12 @@
   margin-top: -18px;
 }
 
-/* banner row: title centred, favicon on the right, 330px as the text boxes */
+/* banner row: the window's title (.win-title, groups.css) centred, the favicon on the
+   right, 330px as the text boxes */
 .editFav__toptext {
   position: relative;
-  padding-top: 10px;
-  padding-bottom: 10px;
-  text-align: center;
   margin: 0px auto;
   width: 330px;
-  color: #fff;
-  font-size: 24px;
 }
 
 /* the .text-box look, as wide as the banner */
@@ -218,12 +215,12 @@
   margin-bottom: 10px;
 }
 
-/* pinned right and centred on the banner, so the title stays centred; a click clears
-   the icon */
+/* pinned right and centred on the title's capitals, the banner less the title's gap
+   under them, so the title stays centred; a click clears the icon */
 .editFav__iconpreview {
   position: absolute;
   right: 0px;
-  top: 50%;
+  top: calc(50% - 0.5 * var(--window-title-gap));
   transform: translateY(-50%);
   display: flex;
   align-items: center;

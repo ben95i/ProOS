@@ -2,7 +2,8 @@
 // window, relax sounds, power menus, the amp's volume and inputs).
 
 import { registerListeners, dropdownButtonTemplate, sendCmd, requestThrottle, promptWindow,
-  onButtons, gridButtonTemplate, closeButtonTemplate, onDemandModule } from './utils.js';
+  onButtons, gridButtonTemplate, closeButtonTemplate, windowTitleTemplate,
+  onDemandModule } from './utils.js';
 import { volumeButtonsTemplate, volumeButtonListeners } from './volctrl.js';
 import { showPowerMenu, powerButtonTemplate, powerListeners, spinnerIds, showDynAPIMenu,
   showInputMenu } from './dropdowns.js';
@@ -144,7 +145,7 @@ function bedPrompt() {
     return;
   }
   const bedWindow = promptWindow(BED_PROMPT_ID, `
-    <div class="bed__title">Bed Adjustment</div>
+    ${windowTitleTemplate({ icon: 'fad fa-sort-circle-up', text: 'Bed Adjustment' })}
     ${gridButtonTemplate({
       buttonId: 'bed__btn-up',
       icon: 'fad fa-arrow-up bed__icon',
