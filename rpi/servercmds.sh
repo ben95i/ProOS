@@ -2,14 +2,14 @@
 ##
 ## Pi Web Server System Configuration API
 ##
-## Run by the node API (rpi/controller.js) through sudo for the Pi options
-## panel: servercmds.sh <command> [argument]. Each command's output goes to
-## its own file, ram/<command>.out.save.txt (wifiscan -> wifiscan.out.save.txt),
-## emptied first so it holds only the newest run, which the website reads
-## through /api/read?file=<command>.out.save. Two runs of one command take
-## turns under a lock on that file. As on pve (file-monitor.sh), the run's
-## output sits between two marker lines, by which the website's /api/svrcmd
-## (shared/nodeapi/svrcmd.js) follows it:
+## Run by the node API (rpi/controller.js) through sudo for the website's
+## Wi-Fi selector: servercmds.sh <command> [argument]. Each command's output
+## goes to its own file, ram/<command>.out.save.txt (wifilist ->
+## wifilist.out.save.txt), emptied first so it holds only the newest run,
+## which the website reads through /api/read?file=<command>.out.save. Two
+## runs of one command take turns under a lock on that file. As on pve
+## (file-monitor.sh), the run's output sits between two marker lines, by
+## which the website's /api/svrcmd (shared/nodeapi/svrcmd.js) follows it:
 ##   @START|<command>|<epoch ms>
 ##   @END|<command>|<exit code>|<epoch ms>
 ##   wifilist           the Wi-Fi selector's status and scan (netmode.sh wifilist)
@@ -17,9 +17,9 @@
 ##   wifijoin [base64]  saves a Wi-Fi network and password ("NAME|$|PASSWORD",
 ##                      URL-safe base64) and joins it, or with none rejoins the
 ##                      saved one; netmode.sh join goes back if it fails
-##   showwpa            the saved Wi-Fi settings and the network interfaces
-##   <rpi command>      anything else is run as rpi.sh <command> (client, apd,
-##                      wifiscan, temp, resetbt ...)
+##   apd                starts the hotspot (rpi.sh apd)
+## Any other command is refused with exit code 1 before it has a file, which
+## the API reports as a command that could not be run.
 ##
 
 ramPath="/var/www/html/ram"
@@ -46,7 +46,7 @@ EXIT_ROUTINE() {
 ## it with the website's owner, waits for any other run of the same command,
 ## empties it and writes the @START line; the @END line is written as the
 ## script exits (FINISH_OUTPUT). lockFd stays open until the script ends.
-## Usage: OUTPUT_TO_FILE <command>   e.g. OUTPUT_TO_FILE wifiscan
+## Usage: OUTPUT_TO_FILE <command>   e.g. OUTPUT_TO_FILE wifilist
 OUTPUT_TO_FILE() {
   local outputPath="$ramPath/$1.out.save.txt"
   local startTime
@@ -79,6 +79,16 @@ if [ "$commandName" == "" ]; then
   exit
 fi
 
+## Only the Wi-Fi selector's commands are run.
+case "$commandName" in
+  wifilist|wifistatus|wifijoin|apd)
+    ;;
+  *)
+    echo "unknown command: $commandName"
+    exit 1
+    ;;
+esac
+
 OUTPUT_TO_FILE "$commandName"
 
 ## Wi-Fi selector: status lines and a scan, or the status alone
@@ -104,17 +114,10 @@ if [ "$commandName" == "wifijoin" ]; then
   EXIT_ROUTINE
 fi
 
-if [ "$commandName" == "showwpa" ]; then
-  echo "current Wi-Fi configuration:"
-  cat /boot/firmware/wpa.conf
-  echo " "
-  echo "network configuration:"
-  ifconfig
+## Wi-Fi selector: start the hotspot. rpi.sh gets the lock's descriptor
+## closed ({lockFd}>&-): netmode.sh, which it starts, keeps running after it
+## and must not keep holding the lock.
+if [ "$commandName" == "apd" ]; then
+  /opt/rpi/rpi.sh apd {lockFd}>&-
   EXIT_ROUTINE
 fi
-
-## rpi.sh gets the lock's descriptor closed ({lockFd}>&-): a service or
-## process it starts keeps running after it, and must not keep holding the lock.
-echo "sent $commandName system command."
-/opt/rpi/rpi.sh "$commandName" {lockFd}>&-
-EXIT_ROUTINE

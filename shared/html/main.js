@@ -160,10 +160,9 @@ function piFeatures() {
   App.wifiNavIcon.activate();
 }
 
-// The top bar's Wi-Fi icon: puts the Server windows away and opens the Wi-Fi selector,
-// which hands each status it reads to onStatus, the icon's redraw.
+// The top bar's Wi-Fi icon: opens the Wi-Fi selector, which hands each status it reads
+// to onStatus, the icon's redraw.
 async function openWiFiSelector(onStatus) {
-  closeServerWindows();
   const selectorModule = await loadWiFiSelector();
   if (selectorModule) {
     selectorModule.openWiFiSelector({ onStatus: onStatus });
@@ -207,7 +206,7 @@ function buildPageHTML(model) {
     navDropdownsTemplate(),
     '<p class="pg-top"></p>',
     mainGridTemplate(select),
-    serverOptionsTemplate(select),
+    serverMode ? serverOptionsTemplate() : '',
     textScrollTemplate(select),
     '<div id="color-popup"></div>',
     cameraPopupTemplate(),
@@ -455,9 +454,8 @@ function navDropdownsTemplate() {
 </div>`;
 }
 registerListeners({
-  'btn-about':       () => App.mainMenu && App.mainMenu.aboutPrompt(),
-  'btn-open-svr-pi': () => openServerWindow(),
-  'btn-home-pi':     () => GoToHomePage()
+  'btn-about':   () => App.mainMenu && App.mainMenu.aboutPrompt(),
+  'btn-home-pi': () => GoToHomePage()
 });
 
 // the main grid (server + LED Pi): the server-only APT group, Pixels, then the
@@ -914,7 +912,7 @@ function showBookmarks() {
   });
 }
 
-// Server button, or System on the Pi models: the options window, over nothing else
+// Server button: the options window, over nothing else
 function openServerWindow() {
   closePopup();
   openServerOptions();

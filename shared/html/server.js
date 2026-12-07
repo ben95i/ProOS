@@ -1,6 +1,5 @@
-// Automate - Server window: the options window and its panels (the server's main, or a
-// Pi's one), opened by the Server button or a Pi's System row. A panel's
-// command runs at once and its output streams into the command output window
+// Automate - Server window (server page only): the options window and its panels,
+// opened by the Server button. A panel's command runs at once and its output streams into the command output window
 // (/api/svrcmd), which goes back to the panel it came from once closed; the Archive's
 // attach asks for its password first, over the options window. Also the windows the
 // panels open: guest Wi-Fi, and the LAN Scanner and upload panels. The main panel's
@@ -45,10 +44,7 @@ const SERVER_COMMANDS = {
   rebootrouter:      { title: 'Router Reboot' },
   mnt_arch_region:   { title: 'Archive Attach', outputFile: ARCHIVE_OUTPUT_FILE },
   unmnt_arch_region: { title: 'Archive Detach', outputFile: ARCHIVE_OUTPUT_FILE },
-  pve_listsnaps:     { title: 'Snapshots List' },
-  showwpa:           { title: 'Network' },
-  temp:              { title: 'Temperature' },
-  resetbt:           { title: 'Bluetooth Reset' }
+  pve_listsnaps:     { title: 'Snapshots List' }
 };
 
 // the command output window
@@ -152,18 +148,19 @@ function commandButtons(commands) {
   return listeners;
 }
 
-// The options window: on the server, the panel's title (drawn by drawPanelTitle()) over
-// the bar for a hidden command output window, over the container for the server's
-// panels and the Archive password over them; on a Pi, the bar over its one panel.
-export function serverOptionsTemplate(f) {
+// The options window: the panel's title (drawn by drawPanelTitle()) over the bar for a
+// hidden command output window, over the container for the panels and the Archive
+// password over them.
+export function serverOptionsTemplate() {
   return `
 <div class="svropt__prompt prompt_win">
-  ${f.isServer ? windowTitleTemplate({
+  ${windowTitleTemplate({
     titleId: OPTIONS_TITLE_ID,
     titleClass: `svropt__title ${OUTPUT_HIDDEN_CLASS}`
-  }) : ''}
+  })}
   <div class="svropt__running-row ${OUTPUT_HIDDEN_CLASS}" id="${RUNNING_BAR_ROW_ID}"></div>
-  ${f.isServer ? `<div id="svropt-panel-container"></div>${archivePasswordTemplate()}` : piOptionsTemplate()}
+  <div id="${OPTIONS_PANEL_CONTAINER_ID}"></div>
+  ${archivePasswordTemplate()}
 </div>`;
 }
 
@@ -214,24 +211,6 @@ registerListeners({
   'btn-ext-router':       () => GoToExtPage(EXT_PAGES.router)
 });
 
-// the Pi models' options panel; the Pi's Wi-Fi is the top bar icon's (wifistatus.js)
-function piOptionsTemplate() {
-  return `
-<div class="svropt__panel">
-  ${optionButton('btn-svr-showwpa', '', 'Network')}
-  ${optionButton('btn-svr-temp', '', 'Temperature')}
-  ${optionButton('btn-svr-resetbt', 'fab fa-bluetooth', 'Reset')}
-  ${closeButtonTemplate({
-    buttonId: 'btn-close-svr-opt4',
-    onClose: () => closeServerOptions(),
-    buttonClass: OPTION_BUTTON_CLASS
-  })}
-</div>`;
-}
-registerListeners({
-  ...commandButtons(['showwpa', 'temp', 'resetbt'])
-});
-
 // the command output window: the command's name over a Pico read-out's box (as the
 // thermostat's status), then Close and Back, as the bathroom settings' log view
 function outputWindowTemplate() {
@@ -257,8 +236,8 @@ function outputWindowTemplate() {
 
 //// options window ////
 
-// Server button, or a Pi's System row: the options window on the server's main panel, or
-// the Pi's panel, with the bar for a hidden command output window over it.
+// Server button: the options window on its main panel, with the bar for a hidden command
+// output window over it.
 export function openServerOptions() {
   openServerPanel(svrOptMainTemplate);
 }
@@ -273,35 +252,30 @@ export function closeServerWindows() {
   closeServerOptions();
 }
 
-// Opens the options window on one of the server's panels; a Pi's panel is already in it.
-// afterDraw(panelContainer) runs once the panel is drawn, as the LAN Scanner and upload
-// panels bind themselves. openServerPanel(svrOptMainTemplate)
+// Opens the options window on one of its panels. afterDraw(panelContainer) runs once the
+// panel is drawn, as the LAN Scanner and upload panels bind themselves.
+// openServerPanel(svrOptMainTemplate)
 function openServerPanel(panelTemplate, afterDraw = null) {
   closeServerOptions();
   lastPanelTemplate = panelTemplate;
   lastPanelAfterDraw = afterDraw;
   const panelContainer = document.getElementById(OPTIONS_PANEL_CONTAINER_ID);
-  if (panelContainer) {
-    panelContainer.innerHTML = panelTemplate();
-  }
+  panelContainer.innerHTML = panelTemplate();
   drawPanelTitle(panelTemplate);
   drawRunningBar();
   // a column (server.css), so a panel that sizes itself by the window (the LAN Scanner)
   // takes the height the running bar leaves
   classDisplay(OPTIONS_WINDOW_CLASS, "flex");
-  if (panelContainer && afterDraw) {
+  if (afterDraw) {
     afterDraw(panelContainer);
   }
 }
 
 // Titles the options window for the panel drawn from panelTemplate, or hides the title
-// for a panel PANEL_TITLES does not list; a Pi's window has no title to draw.
+// for a panel PANEL_TITLES does not list.
 // drawPanelTitle(svrOptMainTemplate) -> the server icon and "SERVER OPTIONS"
 function drawPanelTitle(panelTemplate) {
   const titleRow = document.getElementById(OPTIONS_TITLE_ID);
-  if (!titleRow) {
-    return;
-  }
   const panelTitle = PANEL_TITLES.get(panelTemplate);
   if (!panelTitle) {
     titleRow.classList.add(OUTPUT_HIDDEN_CLASS);
@@ -327,9 +301,7 @@ function closeServerOptions() {
   }
   classDisplay(OPTIONS_WINDOW_CLASS, "none");
   const panelContainer = document.getElementById(OPTIONS_PANEL_CONTAINER_ID);
-  if (panelContainer) {
-    panelContainer.innerHTML = "";
-  }
+  panelContainer.innerHTML = "";
 }
 
 // Main panel, Backup: closes the options window and opens the backup wizard (backup.js),

@@ -5,7 +5,7 @@
 ### Set CPU clock speed scaling
 echo "schedutil" > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 
-### Website RAM folder: each Pi option command's output file (servercmds.sh)
+### Website RAM folder: each Wi-Fi selector command's output file (servercmds.sh)
 mkdir -p /var/www/html/ram
 chown www-data:www-data /var/www/html/ram
 
