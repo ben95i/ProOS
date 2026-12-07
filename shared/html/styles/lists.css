@@ -59,12 +59,33 @@
   justify-content: flex-end;
 }
 
-/* the window's title (.win-title, groups.css) between the two sides, centred on the
-   header's buttons rather than standing over them */
+/* The window's title between the two sides, centred on the header's buttons: the
+   Lists button's icon, the header buttons' size, before the list's name, both in the
+   header buttons' colour. setWindowTitle() (utils.js) changes the name. */
 .list__title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   flex-grow: 1;
   min-width: 0px;
-  padding: 0;
+  color: var(--main-40-white);
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.list__title i {
+  flex: none;
+  font-size: 22px;
+}
+
+/* a name too long for the header ends in an ellipsis */
+.list__title span {
+  min-width: 0px;
+  font-size: 25px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .list__list {

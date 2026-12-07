@@ -31,8 +31,9 @@ const FILE_NAME = 'lists.save';
 const LOCK_FILE = 'lists-lock.save';
 const PWD_FILE = 'lists-pwd.save';
 const WIN_TITLE = 'Lists';
-// the title's icon, the Lists button's
+// the title's icon: the Lists button's over the lists, a checklist inside one
 const WIN_TITLE_ICON = 'fad fa-list-ol';
+const LIST_TITLE_ICON = 'fad fa-tasks';
 // element IDs
 const WIN_ID = 'list__win';
 const LIST_ID = 'list__list';
@@ -962,7 +963,7 @@ export default class Lists {
         <i class="fad fa-lock" id="${LOCK_ICON_ID}"></i>
       </button>
     </div>
-    ${windowTitleTemplate({ titleId: TITLE_ID, icon: WIN_TITLE_ICON, text: WIN_TITLE, titleClass: 'list__title' })}
+    <div class="list__title" id="${TITLE_ID}"><i class="${WIN_TITLE_ICON}"></i><span>${WIN_TITLE}</span></div>
     <div class="list__side list__side--end">
       <button type="button" class="list__navbtn ${NAVBTN_OFF_CLASS}" id="${DEL_BTN_ID}">
         <i class="fad fa-trash-alt" id="${DEL_ICON_ID}"></i>
@@ -1203,14 +1204,16 @@ export default class Lists {
     }
   }
 
-  // the header's title: the open list's name, or the window's
+  // the header's title: the open list's name and a checklist, or the window's own
   renderHeader(items) {
     const entry = this.openList();
     let title = WIN_TITLE;
+    let icon = WIN_TITLE_ICON;
     if (items && entry) {
       title = entry.name;
+      icon = LIST_TITLE_ICON;
     }
-    setWindowTitle(byId(TITLE_ID), title);
+    setWindowTitle(byId(TITLE_ID), title, icon);
   }
 
   // the rows, the no-match placeholder and the total beneath them
