@@ -23,11 +23,7 @@ export const HOME_PAGE_URL = 'https://automate.home';
 // GoToExtPage(EXT_PAGES.media)
 export const EXT_PAGES = {
   media: 'media.home',
-  youtube: 'youtube.com',
-  unifi: 'unifi:11443/network/ff7gqlig/dashboard',
-  proxmox: 'pve:8006',
-  edgeswitch: 'edgeswitch.home',
-  router: 'router.home'
+  youtube: 'youtube.com'
 };
 
 // The Pixels group's Animated menu, in menu order, one [command, name] per effect: the

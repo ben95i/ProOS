@@ -53,7 +53,7 @@ IS_IGNORED() {
 ## Every command's output (stdout and stderr) goes to a file of its own
 ## in the ramdisk, which the website reads through
 ## /api/read?file=<file name without .txt>. A command with no row below
-## goes to <command>.out.save.txt (startxana -> startxana.out.save.txt);
+## goes to <command>.out.save.txt (syslog -> syslog.out.save.txt);
 ## the .out.save.txt ending keeps it apart from every data file, and
 ## *.save.txt keeps it from being taken for a trigger.
 ##
@@ -83,7 +83,7 @@ outputRoutes=(
 ## Prints the output file name and mode for a command: its row in
 ## outputRoutes, or <command>.out.save.txt with replace.
 ## Usage: ROUTE_OUTPUT <command>
-##   e.g. ROUTE_OUTPUT startxana       -> startxana.out.save.txt|replace
+##   e.g. ROUTE_OUTPUT syslog          -> syslog.out.save.txt|replace
 ##        ROUTE_OUTPUT mnt_arch_region -> regions.out.save.txt|replace
 ROUTE_OUTPUT() {
     local commandName="$1"
@@ -123,7 +123,7 @@ outputMode="0644"
 
 ## Creates an output file when it is missing and sets its owner and mode.
 ## Mode lives on the inode, so emptying and appending keep it.
-## Usage: ENSURE_OUTPUT <path>   e.g. ENSURE_OUTPUT /mnt/ramdisk/startxana.out.save.txt
+## Usage: ENSURE_OUTPUT <path>   e.g. ENSURE_OUTPUT /mnt/ramdisk/syslog.out.save.txt
 ENSURE_OUTPUT() {
     local outputPath="$1"
     : >> "$outputPath"                          # create if missing, else no-op
@@ -170,7 +170,7 @@ trap SHUTDOWN TERM INT
 ## Runs one claimed command into its output file (ROUTE_OUTPUT), then
 ## deletes the claim. Run in the background, one per trigger.
 ## Usage: DISPATCH <command> <claimed trigger path>
-##   e.g. DISPATCH startxana /mnt/ramdisk/spool/812.1764340000.startxana.txt
+##   e.g. DISPATCH syslog /mnt/ramdisk/spool/812.1764340000.syslog.txt
 DISPATCH() {
     local commandName="$1"
     local claimPath="$2"

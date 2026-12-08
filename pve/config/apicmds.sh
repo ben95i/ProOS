@@ -106,56 +106,6 @@ if [ "$CMD" == "pve_listsnaps" ]; then
   END_ROUTINE
 fi
 
-### START LXC/VMs #####################################
-if [ "$CMD" == "startcifs" ]; then
-  echo "starting legacy CIFS server..."
-  lxc-start -n 104
-  END_ROUTINE
-fi
-if [ "$CMD" == "stopcifs" ]; then
-  echo "shutting down legacy CIFS server..."
-  lxc-stop -n 104
-  END_ROUTINE
-fi
-#######################################################
-if [ "$CMD" == "startxana" ]; then
-  echo "starting xana..."
-  qm start 105
-  END_ROUTINE
-fi
-if [ "$CMD" == "stopxana" ]; then
-  echo "shutting down xana..."
-  qm stop 105
-  END_ROUTINE
-fi
-#######################################################
-if [ "$CMD" == "startunifi" ]; then
-  echo "starting unifi..."
-  qm start 107
-  END_ROUTINE
-fi
-if [ "$CMD" == "stopunifi" ]; then
-  echo "shutting down unifi..."
-  qm stop 107
-  END_ROUTINE
-fi
-#######################################################
-if [ "$CMD" == "startatalk" ]; then
-  echo "starting legacy AppleTalk server..."
-  qm start 103
-  END_ROUTINE
-fi
-if [ "$CMD" == "stopatalk" ]; then
-  echo "shutting down legacy AppleTalk server..."
-  qm stop 103
-  END_ROUTINE
-fi
-#######################################################
-if [ "$CMD" == "rebootrouter" ]; then
-  echo "rebooting router, may take up to 5-minutes."
-  qm reboot 100
-  END_ROUTINE
-fi
 ### System Status (sys-check) ########################   
 if [ "$CMD" == "syslog" ]; then
   /usr/bin/sys-check

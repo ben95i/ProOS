@@ -7,13 +7,12 @@
 
 import { classDisplay, html, savePOST, promptWindow, onButtons,
   setDisplayById, registerListeners, gridButtonTemplate, closeButtonTemplate,
-  dropdownButtonTemplate, textBoxTemplate, GoToExtPage, onDemandModule, apiURL,
+  dropdownButtonTemplate, textBoxTemplate, onDemandModule, apiURL,
   readEventStream, windowTitleTemplate, setWindowTitle, EVEN_WINDOW_CLASS,
   TRIMMED_TEXT_CLASS } from './utils.js';
 import { removeDropdowns, openDropdown } from './dropdowns.js';
 import { reportError, reportException, reportNotConnected,
   showPopup } from './error.js';
-import { EXT_PAGES } from './opts.js';
 import Uploader from './upload.js';
 import { SSIDpwd } from './wifi.js';
 
@@ -32,16 +31,7 @@ const OPTION_BUTTON_CLASS = 'svropt_button';
 // the file regions.out.save.txt)
 const ARCHIVE_OUTPUT_FILE = 'regions';
 const SERVER_COMMANDS = {
-  startatalk:        { title: 'AFP Start' },
-  stopatalk:         { title: 'AFP Stop' },
-  startcifs:         { title: 'CIFS Start' },
-  stopcifs:          { title: 'CIFS Stop' },
-  startxana:         { title: 'Xana Start' },
-  stopxana:          { title: 'Xana Stop' },
-  startunifi:        { title: 'UniFi Start' },
-  stopunifi:         { title: 'UniFi Stop' },
   syslog:            { title: 'System Status' },
-  rebootrouter:      { title: 'Router Reboot' },
   mnt_arch_region:   { title: 'Archive Attach', outputFile: ARCHIVE_OUTPUT_FILE },
   unmnt_arch_region: { title: 'Archive Detach', outputFile: ARCHIVE_OUTPUT_FILE },
   pve_listsnaps:     { title: 'Snapshots List' }
@@ -123,13 +113,6 @@ function optionMenu(name, icon, label, menuContent) {
   });
 }
 
-// Start and Stop rows for a service: btn-svr-start<name>, btn-svr-stop<name>
-function startStopRows(name) {
-  return `
-      <a id="btn-svr-start${name}"><i class="fad fa-play"></i> Start</a>
-      <a id="btn-svr-stop${name}"><i class="fad fa-stop"></i> Stop</a>`;
-}
-
 // handlers that open the menus optionMenu() draws
 function menuOpeners(names) {
   const listeners = {};
@@ -168,24 +151,13 @@ export function serverOptionsTemplate() {
 function svrOptMainTemplate() {
   return `
 <div class="svropt__panel svropt__main">
-  ${optionMenu('atalk', 'fab fa-apple', 'AFP', startStopRows('atalk'))}
-  ${optionMenu('cifs', 'fad fa-save', 'CIFS', startStopRows('cifs'))}
-  ${optionMenu('xana', 'fab fa-linux', 'Xana', startStopRows('xana'))}
   ${optionMenu('archive', 'fad fa-th', 'Archive', `
       <a id="btn-pwd-fusearch"><i class="fad fa-link"></i> Attach</a>
       <a id="btn-svr-unmnt_arch_region"><i class="fad fa-eject"></i> Detach</a>`)}
-  ${optionMenu('system', 'fad fa-microchip', 'System', `
-      <a id="btn-ext-system"><i class="fad fa-link"></i> Open</a>
-      <a id="btn-svr-syslog"><i class="fad fa-tachometer"></i> Status</a>
-      <a id="btn-svr-pve_listsnaps"><i class="fad fa-list"></i> Snapshots</a>`)}
+  ${optionButton('btn-svr-syslog', 'fad fa-tachometer', 'Status')}
+  ${optionButton('btn-svr-pve_listsnaps', 'fad fa-list', 'Snapshots')}
   ${optionButton('btn-open-backup', 'fad fa-sync', 'Backup')}
-  ${optionMenu('router', 'fad fa-ethernet', 'Router', `
-      <a id="btn-ext-router"><i class="fad fa-link"></i> Open</a>
-      <a id="btn-ext-edgeswitch"><i class="fad fa-sitemap"></i> Switch</a>
-      <a id="btn-svr-rebootrouter"><i class="fad fa-redo"></i> Reboot</a>`)}
   ${optionButton('btn-svr-netscan', 'fad fa-chart-network', 'Scanner')}
-  ${optionMenu('unifi', 'fad fa-router', 'UniFi', `
-      <a id="btn-ext-unifi"><i class="fad fa-link"></i> Open</a>${startStopRows('unifi')}`)}
   ${closeButtonTemplate({
     buttonId: 'btn-close-svr-opt1',
     onClose: () => closeServerOptions(),
@@ -197,18 +169,12 @@ function svrOptMainTemplate() {
 }
 registerListeners({
   'btn-upload':           () => showUpload(),
-  ...menuOpeners(['atalk', 'cifs', 'unifi', 'xana', 'archive', 'system', 'router']),
-  ...commandButtons(['startatalk', 'stopatalk', 'startcifs', 'stopcifs', 'startunifi',
-    'stopunifi', 'startxana', 'stopxana', 'unmnt_arch_region', 'syslog', 'pve_listsnaps',
-    'rebootrouter']),
+  ...menuOpeners(['archive']),
+  ...commandButtons(['unmnt_arch_region', 'syslog', 'pve_listsnaps']),
   'btn-pwd-fusearch':     () => getPassword(ARCHIVE_PASSWORD_FILE),
   'btn-svr-netscan':      () => openLanScanner(),
-  'btn-ext-unifi':        () => GoToExtPage(EXT_PAGES.unifi),
-  'btn-ext-system':       () => GoToExtPage(EXT_PAGES.proxmox),
   'btn-open-backup':      () => openBackupWizard(),
-  'btn-wifi-prompt':      () => wifiPrompt(),
-  'btn-ext-edgeswitch':   () => GoToExtPage(EXT_PAGES.edgeswitch),
-  'btn-ext-router':       () => GoToExtPage(EXT_PAGES.router)
+  'btn-wifi-prompt':      () => wifiPrompt()
 });
 
 // the command output window: the command's name over a Pico read-out's box (as the
@@ -580,7 +546,7 @@ function wifiPrompt() {
     return;
   }
   const promptElement = promptWindow(GUEST_WIFI_PROMPT_ID, html`
-    ${windowTitleTemplate({ icon: 'fad fa-wifi', text: 'Scan for WiFi Access' })}
+    ${windowTitleTemplate({ icon: 'fad fa-wifi', text: 'Scan QR Code' })}
     <img src="img/wifi.png" id="wifi__img">
     <div class="${TRIMMED_TEXT_CLASS}" id="wifi__pwdtxt"></div>
     ${closeButtonTemplate({
