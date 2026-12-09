@@ -1,9 +1,11 @@
-/* Automate: LAN Scanner panel of the options window (lanscan.js, server.js). Four count
-   boxes in a flat group, drawn as
+/* Automate: LAN Scanner panel of the options window (lanscan.js, server.js). Under the
+   window's title, four count boxes in a flat group, drawn as
    the thermostat window's mode and blower boxes, over a list in a Pico log box's black
    and grey edge. Every space between the window's edge, the group, the list and the
    buttons is --lanscan-gap, to a button's walls rather than its face, as in the
-   thermostat window. Rules resizing shared classes win by loading after them. */
+   thermostat window. Rules resizing shared classes win by loading after them. The
+   panel is the backup wizard's width (backup.css), and its parts are sized to 0.85 of
+   what they were at the old 490px width. */
 
 /* The panel, the size the scanner's own window was: most of the screen's height, the
    list taking what the group and buttons leave; never wider than the screen. It
@@ -15,20 +17,26 @@
 #lanscan__prompt {
   --lanscan-gap: 10px;     /* the thermostat window's gap */
   --lanscan-wall: 5px;     /* a .button's walls */
-  --lanscan-logo-height: 12px;   /* a maker's logo in a row (ASUS 56 px, GIGABYTE 88 px wide) */
+  --lanscan-stat-gap: 7px; /* between the count boxes, and from them to the group's border */
+  --lanscan-logo-height: 10px;   /* a maker's logo in a row (ASUS 47 px, GIGABYTE 74 px wide) */
   display: flex;
   flex-direction: column;
-  /* the narrowest that still fits the longest maker nmap gives ("Proxmox Server
-     Solutions GmbH") on one line, inside the options window's 1px border, which makes
-     the window 492px: even, so the centred window lands on whole pixels */
-  width: 490px;
+  /* inside the options window's 1px border, which makes the window the backup
+     wizard's 420px: even, so the centred window lands on whole pixels */
+  width: 418px;
   max-width: calc(96vw - 2px);
   flex: 0 1 auto;
   min-height: 0;
   height: calc(79vh - 2px);
   height: calc(79dvh - 2px);
-  padding: var(--lanscan-gap);
+  padding: var(--window-title-top) var(--lanscan-gap) var(--lanscan-gap) var(--lanscan-gap);
   color: #fff;
+}
+
+/* the window's title (windowTitleTemplate(), utils.js) over the group's border, as on
+   every window; the range scanned after its name */
+#lanscan__prompt > .win-title {
+  flex-shrink: 0;
 }
 
 /* the options window's panel container while it holds the scanner: a column in the
@@ -39,37 +47,32 @@
   min-height: 0;
 }
 
-/* the group, flat with the settings windows' thin grey edge */
+/* the group, flat with the settings windows' thin grey edge, the title above it */
 .lanscan__panel {
   flex-shrink: 0;
   width: auto;
   grid-template-columns: 1fr;
   margin: 0;
-  padding: 0 10px 10px 10px;
+  padding: var(--lanscan-stat-gap);
   border: 1px solid var(--border-color);
   border-radius: 8px;
   box-shadow: none;
 }
 
-.lanscan__panel .btn-group-label {
-  justify-content: center;
-  padding-left: 0;
-}
-
 .lanscan__stats {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  gap: var(--lanscan-stat-gap);
 }
 
 /* a count box: the thermostat's state box */
 .button.lanscan__stat {
   width: 100%;
-  height: 71px;
+  height: 60px;
   margin: 0;
   transform: none;
   border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border-radius: 7px;
   background-color: var(--nav-menus-color);
   background-image: none;
   box-shadow: none;
@@ -95,8 +98,8 @@
     "icon caption";
   justify-content: center;
   align-items: center;
-  column-gap: 5px;
-  row-gap: 6px;
+  column-gap: 4px;
+  row-gap: 5px;
 }
 
 .lanscan__stat .button__text > i {
@@ -107,7 +110,7 @@
 
 .lanscan__count {
   grid-area: count;
-  font-size: 26px;
+  font-size: 25px;
   line-height: 1;
 }
 
@@ -143,9 +146,9 @@
 
 /* Scanning..., Scan failed or No hosts, while no row is shown */
 .lanscan__message {
-  padding: 20px 10px;
+  padding: 17px 8px;
   text-align: center;
-  font-size: 18px;
+  font-size: 15px;
   color: #c1c1c1;
 }
 
@@ -156,13 +159,14 @@
 /* indicator | address over MAC | device icon | name over maker */
 .lanscan__row {
   display: grid;
-  grid-template-columns: 26px 138px 26px 1fr;
+  /* the address column holds a MAC at the text's 13px */
+  grid-template-columns: 22px 138px 22px 1fr;
   grid-template-areas:
     "ind ip icon host"
     "ind mac icon vendor";
-  column-gap: 10px;
+  column-gap: 8px;
   align-items: center;
-  padding: 7px 10px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--sec-50-black);
 }
 
@@ -187,8 +191,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   overflow: visible;
 }
@@ -197,7 +201,7 @@
    rather than the font's line box, which each browser places differently */
 .lanscan__ind-text {
   font-family: 'JosefinSans', system-ui;
-  font-size: 9px;
+  font-size: 8px;
   font-weight: bold;
   line-height: 1;
   color: #fff;
@@ -219,9 +223,9 @@
 
 .lanscan__icon {
   grid-area: icon;
-  width: 26px;
-  font-size: 26px;
-  line-height: 26px;
+  width: 22px;
+  font-size: 22px;
+  line-height: 22px;
   text-align: center;
   color: var(--main-40-white);
 }
@@ -230,7 +234,7 @@
    wordmark in the icon's place, --lanscan-logo-height tall and as wide as its shape, so on
    that row the name starts after it. */
 .lanscan__row--logo {
-  grid-template-columns: 26px 138px auto 1fr;
+  grid-template-columns: 22px 138px auto 1fr;
 }
 
 .lanscan__row > .lanscan__logo {
@@ -274,8 +278,8 @@
 
 /* the tracked pin before the name */
 .lanscan__host i {
-  padding-right: 5px;
-  font-size: 12px;
+  padding-right: 4px;
+  font-size: 10px;
   color: var(--main-40-white);
 }
 
@@ -309,6 +313,6 @@
 /* The face starts at the row's top, moved up and left by the button's own transform,
    and the walls end at its bottom, so the row is the button's height and nothing more. */
 #lanscan__prompt .lanscan__actions .button_left_txtwin {
-  width: 120px;
+  width: 102px;
   margin: var(--lanscan-wall) 0 0 var(--lanscan-wall);
 }

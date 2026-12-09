@@ -38,7 +38,7 @@ apt-get --yes update
 apt-get install -y --no-upgrade --ignore-missing rsync cron zip screen \
  libsasl2-modules intel-microcode postfix ethtool htop apt-transport-https \
  lm-sensors zfs-auto-snapshot smartmontools apcupsd chrony mailutils \
- fastfetch fuse gocryptfs inotify-tools nmap curl rclone
+ fastfetch fuse gocryptfs inotify-tools nmap curl rclone jq
 
 ## Ethernet Interface Pinning
 cp -fR $TMPDIR/50-pve-*.link /usr/local/lib/systemd/network/
@@ -171,6 +171,9 @@ chown root:root /usr/bin/tank-backup.sh
 cp -f $TMPDIR/pve-backup.sh /usr/bin/
 chmod +x /usr/bin/pve-backup.sh
 chown root:root /usr/bin/pve-backup.sh
+cp -f $TMPDIR/vm-control.sh /usr/bin/
+chmod +x /usr/bin/vm-control.sh
+chown root:root /usr/bin/vm-control.sh
 cp -f $TMPDIR/file-monitor.sh /usr/bin/
 chmod +x /usr/bin/file-monitor.sh
 chown root:root /usr/bin/file-monitor.sh

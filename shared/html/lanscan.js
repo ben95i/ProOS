@@ -7,7 +7,7 @@
 // Refresh under it. State is on App.lanScanner while open.
 
 import { makeElement, onButtons, gridButtonTemplate, closeButtonTemplate, showSpinner, apiURL,
-  readEventStream } from './utils.js';
+  readEventStream, windowTitleTemplate, setWindowTitle } from './utils.js';
 import { spinnerIds } from './dropdowns.js';
 import { reportError, reportException, reportNotConnected } from './error.js';
 
@@ -105,8 +105,8 @@ export function lanScannerTemplate() {
   })).join('');
   return `
   <div class="lanscan__window" id="${LANSCAN_PROMPT_ID}">
+    ${windowTitleTemplate({ icon: 'fad fa-chart-network', text: LANSCAN_TITLE, titleId: LANSCAN_TITLE_ID })}
     <fieldset class="btn-group lanscan__panel">
-      <div class="btn-group-label"><i class="fad fa-chart-network"></i><span id="${LANSCAN_TITLE_ID}">${LANSCAN_TITLE}</span></div>
       <div class="lanscan__stats">${statButtons}</div>
     </fieldset>
     <div class="lanscan__list scroll-bar-style" id="${LANSCAN_LIST_ID}">
@@ -252,7 +252,7 @@ async function startLanScan(lanScanner) {
 function readScanEvent(lanScanner, scanEvent) {
   switch (scanEvent.type) {
     case LANSCAN_EVENT_START:
-      lanScanner.title.textContent = `${LANSCAN_TITLE} · ${fieldText(scanEvent.range)}`;
+      setWindowTitle(lanScanner.title, `${LANSCAN_TITLE} · ${fieldText(scanEvent.range)}`);
       return false;
     case LANSCAN_EVENT_HOST:
       showHost(lanScanner, scanEvent.host);

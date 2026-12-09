@@ -3,7 +3,7 @@
 // (/api/svrcmd), which goes back to the panel it came from once closed; the Archive's
 // attach asks for its password first, over the options window. Also the windows the
 // panels open: guest Wi-Fi, and the LAN Scanner and upload panels. The main panel's
-// Backup button opens the backup wizard.
+// Backup button opens the backup wizard, and its VMs button the VMs window.
 
 import { classDisplay, html, savePOST, promptWindow, onButtons,
   setDisplayById, registerListeners, gridButtonTemplate, closeButtonTemplate,
@@ -66,10 +66,11 @@ const RUNNING_BAR_STATES = {
   [RUN_FAILED]:  { icon: 'fas fa-exclamation-triangle', text: 'Failed', className: 'is-failed' }
 };
 
-// the LAN Scanner (Scanner) and the backup wizard (Backup), each loaded by
-// its first use; main.js preloads them
+// the LAN Scanner (Scanner), the backup wizard (Backup) and the VMs window (VMs), each
+// loaded by its first use; main.js preloads them
 export const loadLanScanner = onDemandModule(() => import('./lanscan.js'), 'the LAN scanner');
 export const loadBackupWizard = onDemandModule(() => import('./backup.js'), 'the backup wizard');
+export const loadVmsWindow = onDemandModule(() => import('./vms.js'), 'the VMs window');
 
 // The options window's title over a panel, per panel template: the icon of the button
 // that opens it and its name, shown in capitals; a panel not listed (the LAN Scanner,
@@ -158,6 +159,7 @@ function svrOptMainTemplate() {
   ${optionButton('btn-svr-pve_listsnaps', 'fad fa-list', 'Snapshots')}
   ${optionButton('btn-open-backup', 'fad fa-sync', 'Backup')}
   ${optionButton('btn-svr-netscan', 'fad fa-chart-network', 'Scanner')}
+  ${optionButton('btn-open-vms', 'fad fa-cubes', 'VMs')}
   ${closeButtonTemplate({
     buttonId: 'btn-close-svr-opt1',
     onClose: () => closeServerOptions(),
@@ -174,6 +176,7 @@ registerListeners({
   'btn-pwd-fusearch':     () => getPassword(ARCHIVE_PASSWORD_FILE),
   'btn-svr-netscan':      () => openLanScanner(),
   'btn-open-backup':      () => openBackupWizard(),
+  'btn-open-vms':         () => openVmsWindow(),
   'btn-wifi-prompt':      () => wifiPrompt()
 });
 
@@ -277,6 +280,16 @@ async function openBackupWizard() {
   const backupModule = await loadBackupWizard();
   if (backupModule) {
     backupModule.openBackupWizard({ onBack: () => openServerPanel(svrOptMainTemplate) });
+  }
+}
+
+// Main panel, VMs: closes the options window and opens the VMs window (vms.js), whose
+// Back comes back to the main panel.
+async function openVmsWindow() {
+  closeServerOptions();
+  const vmsModule = await loadVmsWindow();
+  if (vmsModule) {
+    vmsModule.openVmsWindow({ onBack: () => openServerPanel(svrOptMainTemplate) });
   }
 }
 

@@ -82,9 +82,14 @@ function RUN_SCRIPT() {
 
 ## Backup wizard jobs (tank-backup.sh): every bkp_* command. file-monitor appends
 ## their output to bkplog.save.txt (its outputRoutes).
+## VMs window (vm-control.sh): every vm_* command, the guests' status and their start,
+## shutdown, reboot and stop. file-monitor appends their output to vmlog.save.txt.
 case "$CMD" in
   bkp_*)
     RUN_SCRIPT /usr/bin/tank-backup.sh "$CMD" "$RAMDISK"
+    ;;
+  vm_*)
+    RUN_SCRIPT /usr/bin/vm-control.sh "$CMD" "$RAMDISK"
     ;;
 esac
 

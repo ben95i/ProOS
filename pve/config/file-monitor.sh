@@ -27,7 +27,8 @@ maxJobs=4                        # safety valve against a flood of triggers
 ignorePatterns=(
     "*.save.txt"        # data files: saved state, every command's output
                         # (<command>.out.save.txt, regions.out.save.txt), the
-                        # backup wizard's bkpstatus / bkplog, the bkppwd and
+                        # backup wizard's bkpstatus / bkplog, the VMs window's
+                        # vmstatus / vmlog / vmjob-<id>, the bkppwd and
                         # fusearch passfiles
     "*.lock"            # bkpjob.lock / pvebackup.lock
     "*.tmp"
@@ -78,6 +79,10 @@ outputRoutes=(
     ## (tank-backup.sh), and a refusal or a cancel must reach the running
     ## job's log at once, so it is never emptied or waited on here
     "bkp_*|bkplog.save.txt|append"
+    ## the VMs window: its status runs every few seconds while the window is
+    ## open, and each guest's job runs in its own unit (vm-control.sh), so
+    ## none of them waits on another here
+    "vm_*|vmlog.save.txt|append"
 )
 
 ## Prints the output file name and mode for a command: its row in

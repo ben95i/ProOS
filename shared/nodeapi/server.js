@@ -7,6 +7,7 @@
 //   POST /api/write?file=         writes a saved file (text/plain body)
 //   GET  /api/camera/<name>       live camera stream (camstream.js)
 //   GET  /api/svrcmd?cmd=&out=    a server command, its output streamed (svrcmd.js)
+//   GET  /api/vms/status           the Proxmox guests, and POST /api/vms/<action>/<id> (vms.js)
 
 const os = require('os');
 const path = require('path');
@@ -19,6 +20,7 @@ const { registerUploadRoutes } = require('./upload');
 const { registerCameraRoutes } = require('./camstream');
 const { registerNetscanRoutes } = require('./netscan');
 const { registerBackupRoutes } = require('./backup');
+const { registerVmRoutes } = require('./vms');
 const { registerSvrCmdRoutes } = require('./svrcmd');
 
 const app = express();
@@ -123,6 +125,7 @@ registerUploadRoutes(app);
 registerCameraRoutes(app);
 registerNetscanRoutes(app);
 registerBackupRoutes(app);
+registerVmRoutes(app);
 registerSvrCmdRoutes(app);
 
 app.listen(httpPort, '127.0.0.1', () => {

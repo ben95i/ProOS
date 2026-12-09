@@ -1,6 +1,6 @@
 /* Automate: upload progress panel of the Server options window (upload.js, server.js).
    A .svropt__panel the size of the main panel: the heading, file rows, bar and
-   percentage in a box, over a centred row of icon-only buttons the LAN Scanner's size
+   percentage in a box, over a centred row of icon-only buttons 120 x 70px
    (Close, Back, and Cancel while the upload runs). The bar is main.css's
    .progress_grid. Only the percentage line sets a font size, as the * rule sizes
    every element directly. */
@@ -131,7 +131,7 @@
   gap: var(--svropt-row-step);
 }
 
-/* the LAN Scanner's buttons' size (lanscan.css) */
+/* the panel's buttons' size, the LAN Scanner's before it was narrowed */
 .upl__btn {
   width: 120px;
   height: var(--window-button-height);

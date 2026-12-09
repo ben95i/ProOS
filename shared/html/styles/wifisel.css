@@ -1,5 +1,5 @@
-/* Automate - Wi-Fi selector (wifisel.js), opened by a Pi's top bar network icon: the LAN Scanner's size and
-   edges; a card with what the Pi is on, the hotspot switch's row, then the list of networks
+/* Automate - Wi-Fi selector (wifisel.js), opened by a Pi's top bar network icon: the LAN Scanner's old size
+   (490px wide) and edges; a card with what the Pi is on, the hotspot switch's row, then the list of networks
    or one network's page, over Close, Back (a network's page only) and Refresh. The disconnect prompt and the
    change's progress sit over the window in the lists window's dialog style (lists.css),
    so their rules are scoped to the window to stand after it. */

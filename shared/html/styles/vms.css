@@ -1,0 +1,344 @@
+/* Automate: VMs window (vms.js), titled Virtual Machines: a grid of guest tiles three to
+   a row under the title, then the Close / Back / Refresh row. The window is the backup
+   wizard's width (backup.css) and as tall as its rows, so it grows with the guests Proxmox has, up to
+   the space a prompt window may take (.prompt_win, main.css), past which it scrolls.
+   Every space is --vms-gap: the window's edge to the tiles, the tiles to the buttons'
+   faces. Until the first read lands, a loading gauge stands in the tiles' place; a
+   reboot-only guest's Reboot asks first in a dialog over the window. */
+
+#vms__prompt {
+  --vms-gap: 10px;
+  --vms-tile-gap: 7px;
+  /* a tile's height, 30px over what its parts once took (112.6px) */
+  --vms-tile-height: 143px;
+  /* the switch's height (SWITCH_HEIGHT in vms.js), and the reboot-only guest's Reboot's */
+  --vms-control-height: 40px;
+  --vms-off-color: #6f7075;
+  --vms-sub-color: #a6a9ad;
+  display: flex;
+  flex-direction: column;
+  /* the backup wizard's window (backup.css), its border included, so the tiles span
+     398px as its boxes do */
+  width: 420px;
+  max-width: 96vw;
+  height: auto;
+  padding: var(--window-title-top) var(--vms-gap) var(--vms-gap) var(--vms-gap);
+  box-sizing: border-box;
+  color: #fff;
+}
+
+#vms__prompt > .win-title,
+.vms__actions {
+  flex-shrink: 0;
+}
+
+/* the loading gauge, in the tiles' place until the first read lands: the backup
+   wizard's (backup.css .bkp__box, .bkp__gauge), a word with its icon over main.css's
+   progress bar, then a line under the bar, in a grey-edged box */
+.vms__gauge {
+  margin: 0 0 var(--vms-gap) 0;
+  padding: var(--vms-gap);
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+}
+
+.vms__gauge-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.vms__gauge-head i {
+  font-size: 24px;
+  color: var(--main-40-white);
+}
+
+.vms__gauge-big {
+  font-size: 22px;
+  line-height: 28px;
+}
+
+/* across the box, always on, at the backup wizard's height */
+.vms__gauge .progress_grid {
+  display: block;
+  width: 100%;
+  height: 22px;
+  margin-top: 8px;
+  margin-bottom: 6px;
+}
+
+/* no answer in red, no guests in yellow */
+.vms__gauge.is-failed .progress_grid {
+  --bar-color: var(--alert-red);
+}
+
+.vms__gauge.is-warn .progress_grid {
+  --bar-color: var(--yellow-ind);
+}
+
+.vms__gauge-small {
+  font-size: 14px;
+  line-height: 17px;
+  min-height: 17px;
+  color: #c1c1c1;
+  text-align: center;
+}
+
+/* the tiles: three columns, as many rows as there are guests */
+.vms__tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
+  gap: var(--vms-tile-gap);
+  margin: 0 0 var(--vms-gap) 0;
+}
+
+.vms__tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: var(--vms-tile-height);
+  box-sizing: border-box;
+  padding: 8px 8px 9px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background-color: var(--nav-menus-color);
+  text-align: left;
+}
+
+.vms__tile.is-busy {
+  border-color: var(--yellow-ind);
+}
+
+.vms__tile.is-off {
+  background-color: #1b1b1f;
+}
+
+.vms__tile.is-off .vms__tile-icon,
+.vms__tile.is-off .vms__tile-name {
+  color: var(--vms-off-color);
+}
+
+/* the guest's icon, its type and id, and its indicator on the right */
+.vms__tile-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vms__tile-icon {
+  font-size: 19px;
+  color: var(--main-40-white);
+}
+
+.vms__tile-kind {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--vms-sub-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* each part sets its own size: main.css gives every element the site's 22px */
+.vms__tile-name,
+.vms__tile-name-text {
+  font-size: 18px;
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vms__tile-lock {
+  font-size: 12px;
+  color: var(--yellow-ind);
+  vertical-align: 2px;
+}
+
+/* the state's line: Up 2 d 4 h, Stopped, what a job is doing */
+.vms__tile-sub {
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  line-height: 1.3;
+  color: var(--vms-sub-color);
+}
+
+.vms__tile-line {
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vms__tile.is-busy .vms__tile-sub,
+.vms__tile.is-warn .vms__tile-sub {
+  color: var(--yellow-ind);
+}
+
+/* the switch and Reboot, or a reboot-only guest's wide Reboot */
+.vms__tile-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  /* at the tile's foot, level across a row */
+  margin-top: auto;
+  padding-top: 3px;
+}
+
+/* the indicator: the LAN Scanner's dot (lanscan.css): blue SSH, green up by ping, plus
+   busy and not answering */
+.vms__ind {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 10px;
+}
+
+.vms__ind-text {
+  font-size: 8px;
+  font-weight: bold;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+
+.vms__ind--ssh {
+  background-color: var(--cool-ind);
+}
+
+.vms__ind--ping {
+  background-color: var(--green-ind);
+}
+
+.vms__ind--warn {
+  background-color: var(--yellow-ind);
+  color: #000;
+}
+
+.vms__ind--off {
+  border: 3px solid var(--vms-off-color);
+}
+
+.vms__ind--busy {
+  border: 3px solid var(--yellow-ind);
+  border-right-color: transparent;
+  animation: vms-turn 1.1s linear infinite;
+}
+
+@keyframes vms-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* the switch across the tile's foot, outlined, greyed while it takes no presses */
+.vms__switch {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+.vms__switch .toggle-track {
+  box-shadow: inset 0 0 0 1px var(--border-color);
+}
+
+/* no shadow under the handle: the switch's paint containment (switch.js) clipped it to a
+   hard dark edge at the track's foot */
+.vms__switch .toggle-handle {
+  box-shadow: none;
+}
+
+.vms__switch.is-locked .toggle-switch {
+  pointer-events: none;
+  filter: grayscale(1) brightness(0.6);
+}
+
+/* a reboot-only guest's Reboot: a flat button, the thermostat boxes' face, across the
+   tile's foot at the switch's height */
+.button.vms__reboot {
+  flex: 1 1 auto;
+  width: auto;
+  height: var(--vms-control-height);
+  margin: 0;
+  transform: none;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background-color: var(--main-black-30);
+  background-image: none;
+  box-shadow: none;
+  font-size: 15px;
+}
+
+.button.vms__reboot .button__text {
+  font-size: 15px;
+}
+
+/* the reboot icon at the text's size, not the site's 22px (main.css) */
+.button.vms__reboot i {
+  font-size: 15px;
+}
+
+.button.vms__reboot.is-disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* Close, Back and Refresh, the backup wizard's row */
+.vms__actions {
+  display: flex;
+  gap: 12px;
+  padding: 5px 0 0 5px;
+}
+
+.button.vms__action {
+  flex: 1;
+  width: auto;
+  height: var(--window-button-height);
+  margin: 0;
+}
+
+/* the reboot prompt over the window: the lists window's dialog (lists.css .list__overlay,
+   .list__dialog), shown as it is added, as the Wi-Fi selector's (wifisel.css) */
+#vms__prompt .vms__overlay {
+  display: flex;
+  z-index: 20;
+  background-color: rgba(0, 0, 0, 0.9);
+}
+
+#vms__prompt .vms__dialog {
+  width: 360px;
+  max-width: 90%;
+}
+
+.vms__dialog-warn {
+  margin-bottom: 10px;
+  font-size: 15px;
+  font-weight: bold;
+  letter-spacing: 0.05em;
+  color: var(--yellow-ind);
+}
+
+.vms__dialog-warn span,
+.vms__dialog-warn i {
+  font-size: 15px;
+}
+
+.vms__dialog-msg {
+  padding-bottom: 16px;
+  font-size: 17px;
+  line-height: 1.35;
+  color: #fff;
+  overflow-wrap: anywhere;
+}

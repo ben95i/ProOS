@@ -36,7 +36,7 @@ const PCT_ID = 'upl__pct';
 const CLOSE_BTN_ID = 'upl__btn-close';
 const BACK_BTN_ID = 'upl__btn-back';
 const CANCEL_BTN_ID = 'upl__btn-cancel';
-// the panel's buttons, the LAN Scanner's size (upload.css)
+// the panel's buttons, 120 x 70px (upload.css)
 const PANEL_BUTTON_CLASS = 'upl__btn';
 // Cancel once the uploads are done, leaving Close and Back centred
 const CANCEL_GONE_CLASS = 'is-gone';
@@ -332,7 +332,7 @@ export default class Uploader {
   }
 
   // The panel's markup: the heading, rows, bar and percentage in a box, over a centred
-  // row of icon-only buttons the LAN Scanner's size: Close, Back, and Cancel while the
+  // row of icon-only buttons, 120 x 70px: Close, Back, and Cancel while the
   // upload runs.
   panelTemplate() {
     return html`
