@@ -4,11 +4,13 @@
    and grey edge. Every space between the window's edge, the group, the list and the
    buttons is --lanscan-gap, to a button's walls rather than its face, as in the
    thermostat window. Rules resizing shared classes win by loading after them. The
-   panel is the backup wizard's width (backup.css), and its parts are sized to 0.85 of
-   what they were at the old 490px width. */
+   panel is at least the backup wizard's width (backup.css), wider when a row needs it,
+   and its parts are sized to 0.85 of what they were at the old 490px width. */
 
 /* The panel, the size the scanner's own window was: most of the screen's height, the
-   list taking what the group and buttons leave; never wider than the screen. It
+   list taking what the group and buttons leave. It is the backup wizard's width, or as
+   wide as its widest row (a long name or maker) so none is cut short, never wider than
+   the screen, where a row's text ends in an ellipsis. It
    shrinks, list first, to the height the options window (a .prompt_win, a column)
    has under the running bar, so the buttons always show whole: the window is no
    taller than the space between the top bar and the screen's edge. dvh is the screen
@@ -21,9 +23,11 @@
   --lanscan-logo-height: 10px;   /* a maker's logo in a row (ASUS 47 px, GIGABYTE 74 px wide) */
   display: flex;
   flex-direction: column;
-  /* inside the options window's 1px border, which makes the window the backup
-     wizard's 420px: even, so the centred window lands on whole pixels */
-  width: 418px;
+  /* at least 418px inside the options window's 1px border, which makes the window
+     the backup wizard's 420px (even, so the centred window lands on whole pixels);
+     the options window (width auto) follows the panel as it grows */
+  width: max-content;
+  min-width: 418px;
   max-width: calc(96vw - 2px);
   flex: 0 1 auto;
   min-height: 0;
@@ -178,9 +182,15 @@
   text-overflow: ellipsis;
 }
 
-/* hidden by the picked box */
+/* Hidden by the picked box: no height, but still as wide as its text, so the window
+   keeps the widest row's width whichever box is picked rather than changing size. */
 .lanscan__row--hide {
-  display: none;
+  height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 
 /* The indicator and the device icon, one size, each spanning both lines. The indicator

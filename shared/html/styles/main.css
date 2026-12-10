@@ -672,36 +672,6 @@ html.theme-light .button:not(.red_btn_menu) {
 }
 
 /*
- *  About Prompt Style
- */
-
-/* An evenly spaced window (.prompt_win--even): the title, logo, two lines and Close.
-   The logo's gaps measure to the house, not to the clear rows above and below it in
-   automate.png, and it sits closer under the title than the even gap. */
-#about__prompt {
-  /* clear rows above and below the house in the 128px automate.png */
-  --about-logo-clear: 14px;
-  /* the title's capitals to the top of the house */
-  --about-logo-top-gap: 5px;
-  width: 190px;
-}
-
-#about__img {
-  margin-top: calc(var(--about-logo-top-gap) - var(--window-even-gap) - var(--about-logo-clear));
-  margin-bottom: calc(-1 * var(--about-logo-clear));
-}
-
-#about__btn {
-  width: 150px;
-  height: var(--window-button-height);
-}
-
-.about__text {
-  color: #a6a9ad;
-  font-size: 19px;
-}
-
-/*
  *  LED Text Scroll Window
  */
 .textscroll__prompt {

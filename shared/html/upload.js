@@ -7,7 +7,7 @@
 
 import { html, makeElement, onButtons, base64URLSafeEncode, sleep,
   gridButtonTemplate, closeButtonTemplate, apiURL, windowTitleTemplate,
-  setWindowTitle } from './utils.js';
+  setWindowTitle, sizeText } from './utils.js';
 import { showPopup, reportException } from './error.js';
 
 const CHUNK_BYTES = 1024 * 1024;
@@ -475,23 +475,7 @@ export default class Uploader {
       percent = 100;
     }
     bar.style.width = `${percent}%`;
-    pct.innerText = `${percent}%  (${this.sizeText(this.sentBytes)} of ` +
-      `${this.sizeText(this.totalBytes)})`;
-  }
-
-  // 1536 -> "1.5 KB"
-  sizeText(bytes) {
-    const units = ['B', 'KB', 'MB', 'GB'];
-    let value = bytes;
-    let unit = 0;
-    while (value >= 1024 && unit < units.length - 1) {
-      value = value / 1024;
-      unit += 1;
-    }
-    let shown = value.toFixed(1);
-    if (unit === 0) {
-      shown = String(Math.round(value));
-    }
-    return `${shown} ${units[unit]}`;
+    pct.innerText = `${percent}%  (${sizeText(this.sentBytes)} of ` +
+      `${sizeText(this.totalBytes)})`;
   }
 }

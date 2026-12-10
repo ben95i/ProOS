@@ -18,7 +18,7 @@
 // Loaded on demand by server.js; App.vmsWindow while open.
 
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
-  showSpinner, apiURL, windowTitleTemplate, makeElement } from './utils.js';
+  showSpinner, apiURL, windowTitleTemplate, makeElement, uptimeText } from './utils.js';
 import { removeDropdowns, spinnerIds } from './dropdowns.js';
 import { HttpError, reportError, reportException, showPopup } from './error.js';
 import ToggleSwitch from './switch.js';
@@ -39,8 +39,8 @@ const REFRESH_BUTTON = spinnerIds('vms__refresh');
 // the tile's switch, its size: across the tile's inside (vms.css: a 128px tile less its
 // 8px padding and 1px border each side); a reboot-only guest's Reboot is as tall
 // (--vms-control-height in vms.css). In px, as the switch moves its handle by the width.
-const SWITCH_WIDTH = '110px';
-const SWITCH_HEIGHT = '40px';
+const SWITCH_WIDTH = '108px';
+const SWITCH_HEIGHT = '45px';
 
 // The loading gauge, in the tiles' place until the first read lands: the bar fills
 // towards LOAD_WAIT_PERCENT while the host writes the guests' status, a read of about
@@ -55,10 +55,10 @@ const LOAD_DONE_MS = 400;
 // each loading state's icon, word and line under the bar; <count> is the guests' count
 // and <seconds> the time to the next read
 const LOAD_STATES = {
-  asking:  { icon: 'fad fa-cubes', word: 'Loading', line: 'Asking Proxmox for the guests' },
-  slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'Proxmox is slow to answer' },
-  drawing: { icon: 'fad fa-cubes', word: 'Loading', line: 'Drawing <count> guests' },
-  empty:   { icon: 'fad fa-ban', word: 'No guests', line: 'The server exposes no guests' },
+  asking:  { icon: 'fad fa-cubes', word: 'Loading', line: 'Requesting the VMs list' },
+  slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'System is slow to answer' },
+  drawing: { icon: 'fad fa-cubes', word: 'Loading', line: 'Loading <count> VMs' },
+  empty:   { icon: 'fad fa-ban', word: 'No guests', line: 'The server exposes no VMs' },
   offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Trying again every <seconds> s' }
 };
 // the bar's colour per state, for the ones not in the theme colour
@@ -119,20 +119,6 @@ async function vmsRequest(method, routePath) {
 }
 
 //// text ////
-
-// an uptime in seconds as its two largest units: 187200 -> '2 d 4 h', 300 -> '5 m'
-function uptimeText(uptimeSeconds) {
-  const days = Math.floor(uptimeSeconds / 86400);
-  const hours = Math.floor((uptimeSeconds % 86400) / 3600);
-  const minutes = Math.floor((uptimeSeconds % 3600) / 60);
-  if (days > 0) {
-    return `${days} d ${hours} h`;
-  }
-  if (hours > 0) {
-    return `${hours} h ${minutes} m`;
-  }
-  return `${minutes} m`;
-}
 
 // a guest's check's name: { check: 'ping' } -> 'ping'
 function checkName(guest) {

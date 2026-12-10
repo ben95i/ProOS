@@ -378,6 +378,36 @@ export function boundedText(name, limit) {
   return name;
 }
 
+// An uptime in seconds as its two largest units: 187200 -> '2 d 4 h', 300 -> '5 m'
+export function uptimeText(uptimeSeconds) {
+  const days = Math.floor(uptimeSeconds / 86400);
+  const hours = Math.floor((uptimeSeconds % 86400) / 3600);
+  const minutes = Math.floor((uptimeSeconds % 3600) / 60);
+  if (days > 0) {
+    return `${days} d ${hours} h`;
+  }
+  if (hours > 0) {
+    return `${hours} h ${minutes} m`;
+  }
+  return `${minutes} m`;
+}
+
+// A size in bytes in its largest unit, one decimal past bytes: 1536 -> '1.5 KB'
+export function sizeText(bytes) {
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value = value / 1024;
+    unit += 1;
+  }
+  let shown = value.toFixed(1);
+  if (unit === 0) {
+    shown = String(Math.round(value));
+  }
+  return `${shown} ${units[unit]}`;
+}
+
 // one dynamic menu row: menuRow('cmd~lrxmit~usb', 'grnind', 'USB')
 export function menuRow(col0, col1, col2) {
   return `${col0}|${col1}|${col2}\n`;

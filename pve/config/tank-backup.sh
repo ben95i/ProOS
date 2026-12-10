@@ -820,7 +820,7 @@ function SHARE_SETTINGS() {
     syncSanity="$proosDir"
     syncFolder="Data"
     if [ "$poolType" == "usb" ]; then
-      syncExcludes="$usbDataExcludes"
+      syncExcludes=( "${usbDataExcludes[@]}" )
     fi
   fi
   if [ "$shareName" == "Regions" ]; then
@@ -828,7 +828,7 @@ function SHARE_SETTINGS() {
     syncSanity="$regionsData/DB"
     syncFolder=".Regions"
     if [ "$poolType" == "usb" ]; then
-      syncExcludes="$usbRegionsExcludes"
+      syncExcludes=( "${usbRegionsExcludes[@]}" )
     fi
   fi
   if [ "$shareName" == "Media" ]; then

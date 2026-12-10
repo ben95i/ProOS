@@ -8,11 +8,11 @@
 
 #vms__prompt {
   --vms-gap: 10px;
-  --vms-tile-gap: 7px;
+  --vms-tile-gap: 10px;
   /* a tile's height, 30px over what its parts once took (112.6px) */
-  --vms-tile-height: 143px;
+  --vms-tile-height: 145px;
   /* the switch's height (SWITCH_HEIGHT in vms.js), and the reboot-only guest's Reboot's */
-  --vms-control-height: 40px;
+  --vms-control-height: 45px;
   --vms-off-color: #6f7075;
   --vms-sub-color: #a6a9ad;
   display: flex;
@@ -278,16 +278,16 @@
   background-color: var(--main-black-30);
   background-image: none;
   box-shadow: none;
-  font-size: 15px;
+  font-size: 18px;
 }
 
 .button.vms__reboot .button__text {
-  font-size: 15px;
+  font-size: 18px;
 }
 
 /* the reboot icon at the text's size, not the site's 22px (main.css) */
 .button.vms__reboot i {
-  font-size: 15px;
+  font-size: 18px;
 }
 
 .button.vms__reboot.is-disabled {

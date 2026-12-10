@@ -1,0 +1,82 @@
+/* Automate: About window (about.js), an evenly spaced window (.prompt_win--even,
+   main.css): the title, logo, author and release, a settings box of the device's
+   system details, then Close and Refresh. As wide as a settings window (302px,
+   .settings_win), the buttons spanning the box. */
+
+#about__prompt {
+  /* clear rows above and below the house in the 128px automate.png */
+  --about-logo-clear: 14px;
+  /* the title's capitals to the top of the house */
+  --about-logo-top-gap: 5px;
+  /* a detail's text, and the line between two details */
+  --about-detail-size: 15px;
+  --about-detail-line: #4a4a52;
+  --about-name-color: #c1c1c1;
+  width: 302px;
+}
+
+/* The logo's gaps measure to the house, not to the clear rows above and below it in
+   automate.png, and it sits closer under the title than the even gap. */
+#about__img {
+  margin-top: calc(var(--about-logo-top-gap) - var(--window-even-gap) - var(--about-logo-clear));
+  margin-bottom: calc(-1 * var(--about-logo-clear));
+}
+
+.about__text {
+  color: #a6a9ad;
+  font-size: 19px;
+}
+
+/* the details box, across the window */
+.about__details.settings-box {
+  align-self: stretch;
+  padding: 3px 12px;
+}
+
+/* a detail: its name with its icon on the left, its value on the right, a line
+   between two */
+.about__row.settings-box__head {
+  align-items: center;
+  margin: 0;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--about-detail-line);
+}
+
+.about__row.settings-box__head:last-child {
+  border-bottom: none;
+}
+
+/* each part sets its own size: main.css gives every element the site's 22px */
+.about__row * {
+  font-size: var(--about-detail-size);
+}
+
+.about__name {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--about-name-color);
+  white-space: nowrap;
+}
+
+.about__name i {
+  width: 18px;
+  text-align: center;
+  color: var(--main-40-white);
+}
+
+/* a value too long for the row ends in an ellipsis, its whole text the row's tooltip */
+.about__value {
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Close and Refresh: two faces, their walls and the row's gap span the box's 280px */
+.button.about__button {
+  width: 130px;
+  height: var(--window-button-height);
+}

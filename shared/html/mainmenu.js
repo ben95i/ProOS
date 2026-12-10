@@ -1,14 +1,15 @@
-// Automate - the list button's menu, the theme colour and the About window.
-// new MainMenu({ isServer }) then .load() applies the saved colour; showMenu() opens the
-// menu. The stars row is a 'chk' row drawn by drawMenu().
+// Automate - the list button's menu and the theme colour; its About row opens the About
+// window (about.js). new MainMenu({ isServer }) then .load() applies the saved colour;
+// showMenu() opens the menu. The stars row is a 'chk' row drawn by drawMenu().
 
-import { hexToRgb, closeButtonTemplate, windowTitleTemplate,
-  onDemandModule, EVEN_WINDOW_CLASS, TRIMMED_TEXT_CLASS } from './utils.js';
+import { hexToRgb, onDemandModule } from './utils.js';
 import { openDropdown, drawMenu } from './dropdowns.js';
 import { THEME_COLORS } from './opts.js';
 
 // the colour picker, loaded by its first use
 const loadColorPrompt = onDemandModule(() => import('./colorprompt.js'), 'the colour picker');
+// the About window, loaded by its first use
+const loadAbout = onDemandModule(() => import('./about.js'), 'the About window');
 
 export default class MainMenu {
 
@@ -50,9 +51,6 @@ export default class MainMenu {
   // hold white longer; buttons are --main-trans-35, so they read about a third darker.
   // black 0, blue 29, navy #1f2051 37, red 76, crimson 106, mid grey 128, orange 148, green 150
   static LIGHT_LUMA = 135;
-
-  static ABOUT_WIN_ID = 'about__prompt';
-  static ABOUT_CLOSE_ID = 'about__btn';
 
   // isServer picks the menu's rows
   constructor({ isServer }) {
@@ -128,8 +126,9 @@ export default class MainMenu {
     const colorRow = this.colorRow();
     menuElement.querySelector('#btn-about').after(colorRow, starsRow);
     App.dynMenuNodes.push(colorRow);
-    // the picker, so it is usually in by the time the row is pressed
+    // the picker and the About window, so they are usually in by the time a row is pressed
     loadColorPrompt.preload();
+    loadAbout.preload();
   }
 
   // The colour row: drawn in the theme colour, and opens the picker.
@@ -182,34 +181,11 @@ export default class MainMenu {
 
   //// the about window ////
 
-  // Opens the About window, unless already open.
-  aboutPrompt() {
-    const winId = MainMenu.ABOUT_WIN_ID;
-    if (document.getElementById(winId)) return;
-    const curDate = new Date();
-    const curYear = curDate.getFullYear();
-    const monthsPerQuarter = 3;
-    const curQtr = Math.ceil((curDate.getMonth() + 1) / monthsPerQuarter);
-    const promptHTML = `
-  <div id="${winId}" class="${EVEN_WINDOW_CLASS}">
-    ${windowTitleTemplate({ icon: 'fad fa-info', text: App.sysModel })}
-    <img src="img/automate.png" id="about__img" />
-    <div class="about__text ${TRIMMED_TEXT_CLASS}">by Ben Provenzano III</div>
-    <div class="about__text ${TRIMMED_TEXT_CLASS}">${curYear}.${curQtr} Release</div>
-    ${closeButtonTemplate({
-      buttonId: MainMenu.ABOUT_CLOSE_ID,
-      onClose: () => MainMenu.closeAboutPrompt()
-    })}
-  </div>
-  `;
-    document.body.insertAdjacentHTML('beforeend', promptHTML);
-  }
-
-  // takes the About window down, if open
-  static closeAboutPrompt() {
-    const aboutWindow = document.getElementById(MainMenu.ABOUT_WIN_ID);
-    if (aboutWindow) {
-      aboutWindow.remove();
+  // Opens the About window (about.js), unless already open.
+  async aboutPrompt() {
+    const aboutModule = await loadAbout();
+    if (aboutModule) {
+      aboutModule.openAboutWindow();
     }
   }
 }

@@ -8,6 +8,7 @@
 //   GET  /api/camera/<name>       live camera stream (camstream.js)
 //   GET  /api/svrcmd?cmd=&out=    a server command, its output streamed (svrcmd.js)
 //   GET  /api/vms/status           the Proxmox guests, and POST /api/vms/<action>/<id> (vms.js)
+//   GET  /api/sysinfo             this device's OS, CPU, memory and uptime (sysinfo.js)
 
 const os = require('os');
 const path = require('path');
@@ -22,6 +23,7 @@ const { registerNetscanRoutes } = require('./netscan');
 const { registerBackupRoutes } = require('./backup');
 const { registerVmRoutes } = require('./vms');
 const { registerSvrCmdRoutes } = require('./svrcmd');
+const { registerSysinfoRoutes } = require('./sysinfo');
 
 const app = express();
 
@@ -127,6 +129,7 @@ registerNetscanRoutes(app);
 registerBackupRoutes(app);
 registerVmRoutes(app);
 registerSvrCmdRoutes(app);
+registerSysinfoRoutes(app);
 
 app.listen(httpPort, '127.0.0.1', () => {
     console.log(`${hostname} API running on port ${httpPort}`);
