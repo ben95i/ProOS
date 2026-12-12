@@ -265,8 +265,9 @@
   filter: grayscale(1) brightness(0.6);
 }
 
-/* a reboot-only guest's Reboot: a flat button, the thermostat boxes' face, across the
-   tile's foot at the switch's height */
+/* a reboot-only guest's Reboot: a flat button across the tile's foot, shaped and coloured
+   as a switch turned off (switch.css .toggle-track): a pill at the switch's height, on
+   the off track's colour, with the switch's outline */
 .button.vms__reboot {
   flex: 1 1 auto;
   width: auto;
@@ -274,11 +275,25 @@
   margin: 0;
   transform: none;
   border: 1px solid var(--border-color);
-  border-radius: 7px;
-  background-color: var(--main-black-30);
+  border-radius: var(--vms-control-height);
+  background-color: var(--main-20-black);
   background-image: none;
   box-shadow: none;
   font-size: 18px;
+}
+
+/* white on the dark off colour, also on the light theme, which turns button text black
+   (main.css) */
+html.theme-light .button.vms__reboot {
+  color: #fff;
+}
+
+/* glows under the pointer as the menus' rows do (dropdowns.css) */
+@media (hover: hover) and (pointer: fine) {
+  .button.vms__reboot:hover {
+    color: #fff;
+    text-shadow: var(--menu-glow);
+  }
 }
 
 .button.vms__reboot .button__text {

@@ -166,7 +166,9 @@
  *  Edit Bookmarks Prompt Style
  */
 
+/* --bookmark-box-gap: between the name and URL boxes, and the name box and the favicon */
 #editFav__prompt {
+  --bookmark-box-gap: 10px;
   display: inline-block;
   padding-top: var(--window-title-top);
   padding-bottom: 10px;
@@ -201,10 +203,8 @@
   margin-top: -18px;
 }
 
-/* banner row: the window's title (.win-title, groups.css) centred, the favicon on the
-   right, 330px as the text boxes */
+/* the window's title (.win-title, groups.css), 330px as the text boxes */
 .editFav__toptext {
-  position: relative;
   margin: 0px auto;
   width: 330px;
 }
@@ -212,26 +212,44 @@
 /* the .text-box look, as wide as the banner */
 .editFav__textbox {
   width: 330px;
-  margin-bottom: 10px;
+  margin-bottom: var(--bookmark-box-gap);
 }
 
-/* pinned right and centred on the title's capitals, the banner less the title's gap
-   under them, so the title stays centred; a click clears the icon */
+/* the name box and, when the bookmark has one, the favicon's box on its right, as wide
+   as the URL box under them */
+.editFav__namerow {
+  display: flex;
+  align-items: center;
+  gap: var(--bookmark-box-gap);
+  width: 330px;
+  margin: 0px auto var(--bookmark-box-gap) auto;
+}
+
+/* the name box takes what the favicon's box leaves; two classes beat .text-box--prompt */
+.editFav__namerow .editFav__textbox {
+  flex: 1 1 auto;
+  min-width: 0px;
+  width: auto;
+  margin: 0px;
+}
+
+/* the favicon centred in a box shaped as a .text-box (main.css), its height, filled
+   the drop-down menus' grey; a click clears the icon */
 .editFav__iconpreview {
-  position: absolute;
-  right: 0px;
-  top: calc(50% - 0.5 * var(--window-title-gap));
-  transform: translateY(-50%);
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 40px;
+  height: 40px;
   line-height: 1;
+  background-color: var(--nav-menus-color);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
   cursor: pointer;
 }
 
-/* out of the flow, so removing it shifts nothing */
+/* no icon: no box, and the name box takes the row */
 .editFav__iconpreview--empty {
   display: none;
 }

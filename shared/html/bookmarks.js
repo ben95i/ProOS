@@ -783,7 +783,7 @@ export default class Bookmarks {
               id="${EDIT_BTN_IDS[key]}"></button>`;
   }
 
-  // draws the add / edit window for a row: banner and icon preview, name and URL boxes, six buttons
+  // draws the add / edit window for a row: banner, name box with the icon preview, URL box, six buttons
   drawPrompt(add, url, name, item) {
     // saving writes this back onto the row; a lookup replaces it
     this.promptIcon = validIcon(item.icon);
@@ -798,9 +798,11 @@ export default class Bookmarks {
     editFavPrompt.innerHTML = html`
       <div class="editFav__toptext">
         ${windowTitleTemplate({ icon: 'fad fa-star', text: bannerText })}
+      </div>
+      <div class="editFav__namerow">
+        ${textBoxTemplate({ boxId: 'editFav__namebox', boxClass: 'editFav__textbox' })}
         <span class="editFav__iconpreview" id="${PREVIEW_ID}"></span>
       </div>
-      ${textBoxTemplate({ boxId: 'editFav__namebox', boxClass: 'editFav__textbox' })}
       ${textBoxTemplate({ boxId: 'editFav__urlbox', boxClass: 'editFav__textbox' })}
       ${Object.keys(EDIT_BTN_IDS).map(key => this.editButtonMarkup(key)).join('')}
     `;
@@ -820,7 +822,7 @@ export default class Bookmarks {
     if (add === true) {
       nameBox.focus();
     }
-    // the preview beside the banner: a click drops the icon, the row keeping its old one
+    // the preview beside the name box: a click drops the icon, the row keeping its old one
     // until saved
     editFavPrompt.querySelector(`#${PREVIEW_ID}`)
       .addEventListener("click", () => {
@@ -879,7 +881,7 @@ export default class Bookmarks {
 
   //// URL lookup ////
 
-  // Redraws the preview from this.promptIcon; empty with no icon.
+  // Redraws the preview from this.promptIcon; hidden with no icon, the name box taking its place.
   drawIconPreview() {
     const preview = document.getElementById(PREVIEW_ID);
     if (!preview) {

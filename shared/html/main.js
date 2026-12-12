@@ -266,13 +266,22 @@ function resetActivityTimer() {
   App.activityTimeout = setTimeout(activityStop, TIMEOUT_INTERVAL * 1000);
 }
 
-// resumes the services on activity
+// resumes the services on activity: the stars, the room status and the open thermostat
+// and VMs windows' reads (a window not loaded is not open)
 function activityBegin() {
   if (App.starBackground) {
     App.starBackground.resume();
   }
   if (App.roomStateManager) {
     App.roomStateManager.showRoomState();
+  }
+  const thermoModule = loadThermo.loaded();
+  if (thermoModule) {
+    thermoModule.resumeThermoRefresh();
+  }
+  const vmsModule = loadVmsWindow.loaded();
+  if (vmsModule) {
+    vmsModule.resumeVmsRefresh();
   }
 }
 
@@ -283,6 +292,14 @@ function activityStop() {
   }
   if (App.roomStateManager) {
     App.roomStateManager.hideRoomState();
+  }
+  const thermoModule = loadThermo.loaded();
+  if (thermoModule) {
+    thermoModule.pauseThermoRefresh();
+  }
+  const vmsModule = loadVmsWindow.loaded();
+  if (vmsModule) {
+    vmsModule.pauseVmsRefresh();
   }
 }
 

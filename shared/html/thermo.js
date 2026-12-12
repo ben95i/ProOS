@@ -1,7 +1,10 @@
 // Automate - temperature and thermostat window: two thermometers for the source room (picked
 // from the Source menu under them and kept in the browser, apart from the room on screen;
 // its config's climate names the reading), the SmartThermo's setpoint display, mode and
-// blower boxes, and the settings view (text colour, brightness, status and log).
+// blower boxes, and the settings view (text colour, brightness, status and log). The
+// status and climate are read again THERMO_POLL_MS after each read lands while the window
+// is open, paused by the page's activity timer (pauseThermoRefresh(),
+// resumeThermoRefresh(), called from main.js).
 // openThermoWindow() and closeThermoWindow(); state is on App.thermoWindow while open.
 
 import { registerListeners, gridButtonTemplate, closeButtonTemplate, dropdownButtonTemplate,
@@ -56,6 +59,9 @@ const SETPOINT_SEND_MS = 600;
 
 // the backlight slider's send rate while dragged, the release always sent
 const BACKLIGHT_SEND_MS = 250;
+
+// how long after a status read lands the next one is asked for, while the page is active
+const THERMO_POLL_MS = 5000;
 
 // The Mode and Fan menus. code is the setting's status field while in force, running the
 // running state that lights the mode's icon, and isRunning(fields) whether what the
@@ -442,6 +448,8 @@ export function openThermoWindow(climateRooms) {
     logSeq: 0,              // bumped per log read, so Back or a second read drops one
     colorSeq: 0,            // bumped per colour read or press, so only the newest marks a swatch
     logView: null,          // the read-out in the log box, which Refresh reads again
+    pollTimer: null,        // the next status read's timer
+    paused: false,          // the page went idle: no reads until it is used again
     closed: false           // set on close; a late reply is dropped
   };
   thermoWindow.sendSetpoint = requestThrottle((value) => {
@@ -464,6 +472,7 @@ export function closeThermoWindow() {
   }
   App.thermoWindow = null;
   thermoWindow.closed = true;
+  clearTimeout(thermoWindow.pollTimer);
   thermoWindow.sendSetpoint.cancel();
   thermoWindow.sendBacklight.cancel();
   const unsentPress = thermoWindow.setpointPending === true &&
@@ -514,9 +523,12 @@ function thermoPickSource(thermoWindow, roomConfig) {
   thermoRefresh(thermoWindow);
 }
 
-// Reads the thermostat's status and the source room's climate together and shows both.
-// When the climate is the thermostat's own, one read serves both.
+// Reads the thermostat's status and the source room's climate together and shows both,
+// then books the next read THERMO_POLL_MS after (thermoSchedulePoll()). When the climate
+// is the thermostat's own, one read serves both.
 async function thermoRefresh(thermoWindow) {
+  clearTimeout(thermoWindow.pollTimer);
+  thermoWindow.pollTimer = null;
   thermoWindow.readSeq += 1;
   const sequence = thermoWindow.readSeq;
   const climate = thermoWindow.sourceRoom.climate;
@@ -536,6 +548,42 @@ async function thermoRefresh(thermoWindow) {
   showSpinner(thermoWindow.refreshText, thermoWindow.refreshSpinner, false);
   thermoShowStatus(thermoWindow, statusReply);
   thermoShowClimate(thermoWindow, climate, climateReply);
+  thermoSchedulePoll(thermoWindow);
+}
+
+// Books the next status read, unless the page has gone idle.
+function thermoSchedulePoll(thermoWindow) {
+  clearTimeout(thermoWindow.pollTimer);
+  thermoWindow.pollTimer = null;
+  if (thermoWindow.paused === true) {
+    return;
+  }
+  thermoWindow.pollTimer = setTimeout(() => {
+    thermoRefresh(thermoWindow);
+  }, THERMO_POLL_MS);
+}
+
+// The page's activity timer ran out: stops reading until the page is used again. A read
+// under way still lands, and books no next one.
+export function pauseThermoRefresh() {
+  const thermoWindow = App.thermoWindow;
+  if (!thermoWindow) {
+    return;
+  }
+  thermoWindow.paused = true;
+  clearTimeout(thermoWindow.pollTimer);
+  thermoWindow.pollTimer = null;
+}
+
+// The page is used again (every click comes here): reads at once if reading was paused,
+// then every THERMO_POLL_MS again. While reading is not paused, does nothing.
+export function resumeThermoRefresh() {
+  const thermoWindow = App.thermoWindow;
+  if (!thermoWindow || thermoWindow.paused === false) {
+    return;
+  }
+  thermoWindow.paused = false;
+  thermoRefresh(thermoWindow);
 }
 
 // a thermometer reading: "71.3" or "72", where the thermostat answers "NA" with none

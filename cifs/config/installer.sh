@@ -79,10 +79,9 @@ chown root:root /root/.profile
 chmod +x /root/.profile
 
 ## Network sysctl settings (only net.* settings can be changed in an LXC)
-cp -f /tmp/config/sysctl-net.conf /etc/sysctl.d/90-net.conf
+cp -f /tmp/config/90-net.conf /etc/sysctl.d/
 chmod 644 /etc/sysctl.d/90-net.conf
 chown root:root /etc/sysctl.d/90-net.conf
-rm -f /etc/sysctl.conf
 systemctl restart systemd-sysctl
 
 ## Remove legacy boot service

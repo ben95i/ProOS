@@ -12,7 +12,8 @@
 // Everything comes from Proxmox through the API's /api/vms routes (nodeapi/vms.js), which
 // ask the host's vm-control.sh for a new status on each read: when the window opens,
 // after an action, on Refresh, and every POLL_MS while it is open, each read turning
-// Refresh's spinner until it lands. A start or reboot
+// Refresh's spinner until it lands. The POLL_MS reads stop while the page's activity
+// timer has run out (pauseVmsRefresh(), resumeVmsRefresh(), called from main.js). A start or reboot
 // counts as done once the guest's SSH (or its ping) answers; a job goes on when the
 // window closes.
 // Loaded on demand by server.js; App.vmsWindow while open.
@@ -368,6 +369,8 @@ export function openVmsWindow(actions = {}) {
     pollTimer: null,
     reading: false,
     readAgain: false,
+    // the page went idle: no POLL_MS reads until it is used again
+    paused: false,
     closed: false
   };
   App.vmsWindow = vmsWin;
@@ -399,8 +402,8 @@ function dropSwitches(vmsWin) {
   vmsWin.switches.clear();
 }
 
-// Reads the guests now and draws them, then reads again POLL_MS after; a read asked for
-// while one is under way follows it at once. Refresh's spinner turns while it reads, and
+// Reads the guests now and draws them, then reads again POLL_MS after unless the page has
+// gone idle; a read asked for while one is under way follows it at once. Refresh's spinner turns while it reads, and
 // the gauge follows the read until the first one lands.
 async function readStatus(vmsWin) {
   clearTimeout(vmsWin.pollTimer);
@@ -435,7 +438,33 @@ async function readStatus(vmsWin) {
     readStatus(vmsWin);
     return;
   }
+  if (vmsWin.paused) {
+    return;
+  }
   vmsWin.pollTimer = setTimeout(() => readStatus(vmsWin), POLL_MS);
+}
+
+// The page's activity timer ran out: stops reading until the page is used again. A read
+// under way still lands, and books no next one.
+export function pauseVmsRefresh() {
+  const vmsWin = App.vmsWindow;
+  if (!vmsWin) {
+    return;
+  }
+  vmsWin.paused = true;
+  clearTimeout(vmsWin.pollTimer);
+  vmsWin.pollTimer = null;
+}
+
+// The page is used again (every click comes here): reads at once if reading was paused,
+// then every POLL_MS again. While reading is not paused, does nothing.
+export function resumeVmsRefresh() {
+  const vmsWin = App.vmsWindow;
+  if (!vmsWin || !vmsWin.paused) {
+    return;
+  }
+  vmsWin.paused = false;
+  readStatus(vmsWin);
 }
 
 //// loading gauge ////
