@@ -60,14 +60,10 @@ chmod 644 /etc/ssh/sshd_config
 chown root:root /etc/ssh/sshd_config
 
 ## Remove Legacy Boot Service
+rm -f /etc/systemd/system/proos-boot.service
 rm -f /etc/systemd/system/multi-user.target.wants/rc-local.service
 rm -f /etc/systemd/system/rc-local.service
 rm -f /etc/rc.local
-
-## Boot Settings (CPU governor, firewall stopped)
-cp -f $TMPDIR/proos-boot.service /etc/systemd/system/
-chmod 644 /etc/systemd/system/proos-boot.service
-chown root:root /etc/systemd/system/proos-boot.service
 
 ## Nuvoton SuperIO and CPU Temperature Sensor Drivers
 cp -f $TMPDIR/sensors-modules.conf /etc/modules-load.d/sensors.conf

@@ -160,23 +160,3 @@
   padding-top: 10px;
   padding-bottom: 10px;
 }
-
-/*
- *  WiFi SSID Display Prompt Style
- */
-
-/* an evenly spaced window (.prompt_win--even, main.css): the title, the QR code, the
-   password and Close */
-#wifi__prompt {
-  width: auto;
-}
-
-#wifi__pwdtxt {
-  color: #a6a9ad;
-  font-size: 18px;
-}
-
-#wifipmt__btn {
-  width: 120px;
-  height: var(--window-button-height);
-}

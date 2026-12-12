@@ -1,20 +1,18 @@
 // Automate - Server window (server page only): the options window and its panels,
 // opened by the Server button. A panel's command runs at once and its output streams into the command output window
 // (/api/svrcmd), which goes back to the panel it came from once closed; the Archive's
-// attach asks for its password first, over the options window. Also the windows the
-// panels open: guest Wi-Fi, and the LAN Scanner and upload panels. The main panel's
+// attach asks for its password first, over the options window. Also the panels the
+// main panel opens: the LAN Scanner and upload panels. The main panel's
 // Backup button opens the backup wizard, and its VMs button the VMs window.
 
-import { classDisplay, html, savePOST, promptWindow, onButtons,
+import { classDisplay, savePOST, promptWindow, onButtons,
   setDisplayById, registerListeners, gridButtonTemplate, closeButtonTemplate,
   dropdownButtonTemplate, textBoxTemplate, onDemandModule, apiURL,
-  readEventStream, windowTitleTemplate, setWindowTitle, EVEN_WINDOW_CLASS,
-  TRIMMED_TEXT_CLASS } from './utils.js';
+  readEventStream, windowTitleTemplate, setWindowTitle } from './utils.js';
 import { removeDropdowns, openDropdown } from './dropdowns.js';
 import { reportError, reportException, reportNotConnected,
   showPopup } from './error.js';
 import Uploader from './upload.js';
-import { SSIDpwd } from './wifi.js';
 
 // the Archive's gocryptfs passfile, ram/fusearch.save.txt on the host
 const ARCHIVE_PASSWORD_FILE = 'fusearch.save';
@@ -166,7 +164,6 @@ function svrOptMainTemplate() {
     buttonClass: OPTION_BUTTON_CLASS
   })}
   ${optionButton('btn-upload', 'fad fa-cloud-upload', 'Upload')}
-  ${optionButton('btn-wifi-prompt', 'fad fa-wifi', 'Wi-Fi')}
 </div>`;
 }
 registerListeners({
@@ -176,8 +173,7 @@ registerListeners({
   'btn-pwd-fusearch':     () => getPassword(ARCHIVE_PASSWORD_FILE),
   'btn-svr-netscan':      () => openLanScanner(),
   'btn-open-backup':      () => openBackupWizard(),
-  'btn-open-vms':         () => openVmsWindow(),
-  'btn-wifi-prompt':      () => wifiPrompt()
+  'btn-open-vms':         () => openVmsWindow()
 });
 
 // the command output window: the command's name over a Pico read-out's box (as the
@@ -548,28 +544,6 @@ function drawRunningBar() {
 registerListeners({
   'svropt__btn-running': () => restoreCommandOutput()
 });
-
-/////// guest Wi-Fi window ///////
-
-const GUEST_WIFI_PROMPT_ID = 'wifi__prompt';
-
-// Network menu, Access: the QR code and password for guest WiFi
-function wifiPrompt() {
-  if (document.getElementById(GUEST_WIFI_PROMPT_ID)) {
-    return;
-  }
-  const promptElement = promptWindow(GUEST_WIFI_PROMPT_ID, html`
-    ${windowTitleTemplate({ icon: 'fad fa-wifi', text: 'Scan QR Code' })}
-    <img src="img/wifi.png" id="wifi__img">
-    <div class="${TRIMMED_TEXT_CLASS}" id="wifi__pwdtxt"></div>
-    ${closeButtonTemplate({
-      buttonId: 'wifipmt__btn',
-      onClose: () => promptElement.remove()
-    })}
-  `, EVEN_WINDOW_CLASS);
-  // set separately: the value is data, not markup
-  document.getElementById("wifi__pwdtxt").innerHTML = atob(SSIDpwd());
-}
 
 /////// Archive password ///////
 
