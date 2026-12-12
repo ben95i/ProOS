@@ -124,13 +124,13 @@ const ENC_MARK = '!ENC';
 const PWD_SETUP = 0;  // pick one, twice
 const PWD_UNLOCK = 1; // enter it
 const PWD_CHANGE = 2; // the old one and the new one, twice
-// what the prompt says in each, and how many boxes it shows
+// what the prompt says in each, its button's icon, and how many boxes it shows
 const PWD_FORMS = {
-  [PWD_SETUP]: { heading: "Set a lists password", action: "Set", boxes: 2,
+  [PWD_SETUP]: { heading: "Set a lists password", action: "Set", icon: "fad fa-lock", boxes: 2,
     first: "New password", second: "Repeat password", fill: "new-password" },
-  [PWD_UNLOCK]: { heading: "Enter lists password", action: "Unlock", boxes: 1,
+  [PWD_UNLOCK]: { heading: "Enter lists password", action: "Unlock", icon: "fad fa-lock-open", boxes: 1,
     first: "Password", second: "Repeat password", fill: "current-password" },
-  [PWD_CHANGE]: { heading: "Change lists password", action: "Change", boxes: 3,
+  [PWD_CHANGE]: { heading: "Change lists password", action: "Change", icon: "fad fa-key", boxes: 3,
     first: "Current password", second: "New password", fill: "current-password" }
 };
 
@@ -994,15 +994,17 @@ export default class Lists {
   </div>
   <div class="list__overlay" id="${OVERLAY_ID}">
     <div class="list__dialog">
-      <div class="list__dialog-msg">Server connection not available</div>
+      <div class="list__dialog-msg">The server is not available, changes have not been saved.</div>
       <div class="list__dialog-btns">
         ${gridButtonTemplate({
           buttonId: DISCARD_BTN_ID,
+          icon: 'fad fa-trash-alt',
           label: 'Discard',
           buttonClass: 'list__dlg-btn'
         })}
         ${gridButtonTemplate({
           buttonId: RETRY_BTN_ID,
+          icon: 'fad fa-sync-alt',
           label: 'Retry',
           buttonClass: 'list__dlg-btn'
         })}
@@ -1014,13 +1016,15 @@ export default class Lists {
       <div class="list__dialog-msg" id="${DEL_MSG_ID}">Delete?</div>
       <div class="list__dialog-btns">
         ${gridButtonTemplate({
-          buttonId: DEL_OK_BTN_ID,
-          label: 'Yes',
+          buttonId: DEL_CANCEL_BTN_ID,
+          icon: 'fas fa-times',
+          label: 'No',
           buttonClass: 'list__dlg-btn'
         })}
         ${gridButtonTemplate({
-          buttonId: DEL_CANCEL_BTN_ID,
-          label: 'No',
+          buttonId: DEL_OK_BTN_ID,
+          icon: 'fas fa-check',
+          label: 'Yes',
           buttonClass: 'list__dlg-btn'
         })}
       </div>
@@ -1049,7 +1053,8 @@ export default class Lists {
         })}
         ${gridButtonTemplate({
           buttonId: PWD_OK_BTN_ID,
-          label: 'Unlock',
+          icon: PWD_FORMS[PWD_UNLOCK].icon,
+          label: PWD_FORMS[PWD_UNLOCK].action,
           buttonClass: 'list__dlg-btn'
         })}
       </div>
@@ -2020,7 +2025,9 @@ export default class Lists {
     this.pwdMode = mode;
     const [first, second, third] = this.pwdBoxes();
     setWindowTitle(byId(PWD_MSG_ID), form.heading);
-    byId(PWD_OK_BTN_ID).querySelector('.button__text').innerText = form.action;
+    // the button's icon, then its word, as gridButtonTemplate() draws them
+    const okLabel = byId(PWD_OK_BTN_ID).querySelector('.button__text');
+    okLabel.replaceChildren(makeElement('i', form.icon), ` ${form.action}`);
     this.pwdBoxes().forEach(box => { box.value = ""; });
     first.placeholder = form.first;
     second.placeholder = form.second;

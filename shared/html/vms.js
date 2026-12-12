@@ -652,27 +652,25 @@ function statusGuest(vmsWin, guestId) {
 }
 
 // The reboot prompt over the window, in the lists window's dialog style (as the Archive
-// password and the Wi-Fi selector's prompt): the title, a yellow warning, what will
-// happen, then No and Yes. Resolves true on Yes, false on No, Escape or the window
-// closing. confirmReboot(vmsWin, { id: 100, type: 'qemu', name: 'router' }) -> true
+// password and the Wi-Fi selector's prompt): the question, then No and Yes. Resolves
+// true on Yes, false on No, Escape or the window closing.
+// confirmReboot(vmsWin, { id: 100, type: 'qemu', name: 'router' }) -> true
 function confirmReboot(vmsWin, guest) {
   return new Promise(resolve => {
     const guestType = GUEST_TYPES[guest.type] || { name: guest.type };
     const overlay = makeElement('div', 'list__overlay vms__overlay');
     overlay.innerHTML = `
     <div class="list__dialog vms__dialog">
-      ${windowTitleTemplate({ icon: 'fad fa-redo', text: 'Reboot Guest' })}
-      <div class="vms__dialog-warn"><i class="fad fa-exclamation-triangle"></i> <span id="vms__confirm-warn"></span></div>
-      <div class="vms__dialog-msg" id="vms__confirm-msg"></div>
+      <div class="list__dialog-msg" id="vms__confirm-msg"></div>
       <div class="list__dialog-btns">
         ${gridButtonTemplate({ buttonId: CONFIRM_NO_ID, icon: 'fas fa-times', label: 'No', buttonClass: 'list__dlg-btn' })}
         ${gridButtonTemplate({ buttonId: CONFIRM_YES_ID, icon: 'fas fa-check', label: 'Yes', buttonClass: 'list__dlg-btn' })}
       </div>
     </div>`;
     // set as text: the name comes from Proxmox
-    overlay.querySelector('#vms__confirm-warn').textContent = `${guest.name} will go offline`;
     overlay.querySelector('#vms__confirm-msg').textContent =
-      `Reboot ${guest.name} (${guestType.name} ${guest.id})? It cannot be reached until it has started again.`;
+      `Reboot ${guest.name} (${guestType.name} ${guest.id})? All users will be disconnected ` +
+      `until the boot process has completed.`;
     vmsWin.win.appendChild(overlay);
     vmsWin.confirmCancel = () => finish(false);
     onButtons(overlay, (button) => {

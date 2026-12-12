@@ -603,6 +603,7 @@ function archivePasswordTemplate() {
         })}
         ${gridButtonTemplate({
           buttonId: PASSWORD_UNLOCK_BUTTON_ID,
+          icon: 'fad fa-lock-open',
           label: 'Unlock',
           buttonClass: 'list__dlg-btn'
         })}

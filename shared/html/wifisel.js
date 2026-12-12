@@ -411,21 +411,19 @@ function currentText(status) {
   return 'its current network';
 }
 
-// The disconnect prompt for a change: its icon, title, sentence and OK button's label.
+// The disconnect prompt for a change: its question and OK button's label.
+// confirmText(status, { kind: CHANGE_JOIN, ssid: 'Garage' }) ->
+//   { message: 'Connect to "Garage"? The Pi will reconnect to "Home" ...', ok: 'Connect' }
 function confirmText(status, change) {
   if (change.kind === CHANGE_HOTSPOT) {
     return {
-      icon: 'fad fa-broadcast-tower',
-      title: 'Start Hotspot',
-      message: `The Pi will leave ${currentText(status)} and start its hotspot "${status.hotspot}". ` +
-        `To reach it again, join the Wi-Fi "${status.hotspot}" and open ${hotspotURL()}.`,
+      message: `Start the hotspot "${status.hotspot}"? To reach the Pi, join the Wi-Fi ` +
+        `"${status.hotspot}" and open ${hotspotURL()}.`,
       ok: 'Start'
     };
   }
-  let verb = 'join';
-  if (change.kind === CHANGE_REJOIN) {
-    verb = 'rejoin';
-  }
+  const question = `Connect to "${change.ssid}"?`;
+  const fallback = `within 2 minutes if it cannot join "${change.ssid}".`;
   if (leavesHotspot(status, change)) {
     let where = 'its address on that network';
     const home = piHomeURL(status);
@@ -433,21 +431,14 @@ function confirmText(status, change) {
       where = home;
     }
     return {
-      icon: 'fad fa-wifi',
-      title: 'Join Network',
-      message: `The Pi will stop its hotspot "${status.hotspot}" and ${verb} "${change.ssid}". ` +
-        `Then connect this device to "${change.ssid}" and open ${where}. If the Pi cannot ` +
-        `join, it starts its hotspot again within two minutes.`,
-      ok: 'Join'
+      message: `${question} Then connect this device to "${change.ssid}" and open ${where}. ` +
+        `The Pi will restart its hotspot "${status.hotspot}" ${fallback}`,
+      ok: 'Connect'
     };
   }
   return {
-    icon: 'fad fa-wifi',
-    title: 'Join Network',
-    message: `The Pi will leave ${currentText(status)} and ${verb} "${change.ssid}". This page ` +
-      `waits for it to answer again. If the Pi cannot join, it goes back to ` +
-      `${currentText(status)} within two minutes.`,
-    ok: 'Join'
+    message: `${question} The Pi will reconnect to ${currentText(status)} ${fallback}`,
+    ok: 'Connect'
   };
 }
 
@@ -634,9 +625,7 @@ function confirmDialog(selector, prompt) {
     const overlay = makeElement('div', 'list__overlay wifisel__overlay');
     overlay.innerHTML = `
     <div class="list__dialog wifisel__dialog">
-      ${windowTitleTemplate({ icon: prompt.icon, text: prompt.title })}
-      <div class="wifisel__dialog-warn"><i class="fad fa-exclamation-triangle"></i> Network will disconnect</div>
-      <div class="wifisel__dialog-msg" id="wifisel__confirm-msg"></div>
+      <div class="list__dialog-msg" id="wifisel__confirm-msg"></div>
       <div class="list__dialog-btns">
         ${closeButtonTemplate({
           buttonId: 'wifisel__confirm-cancel',

@@ -372,17 +372,11 @@
   background-color: rgba(0, 0, 0, 0.9);
 }
 
+/* a network's name, from the air, may have no space to wrap at */
 #wifisel__prompt .wifisel__dialog {
   width: 360px;
   max-width: 90%;
-}
-
-.wifisel__dialog-warn {
-  margin-bottom: 10px;
-  font-size: 15px;
-  font-weight: bold;
-  letter-spacing: 0.05em;
-  color: var(--yellow-ind);
+  overflow-wrap: anywhere;
 }
 
 .wifisel__dialog-msg {
