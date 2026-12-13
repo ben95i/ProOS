@@ -74,25 +74,71 @@ function recordColorStatus(hexColor) {
     recordLedStatus(LED_STATE_COLOR, null, upperHexColor);
 }
 
-// The status and the brightness, for the server's Pixels window:
-//   { effect: "maze", state: "active", color: null, brightness: 128 }
-//   { effect: null, state: "color", color: "FF8800", brightness: 255 }
-// brightness is null when the LED proxy does not answer with a level.
-async function readLedStatus() {
-    let brightness = null;
+// The LED proxy's levels (fcproxy, or opcserver on a WS2812 Pi), each 0-255, read at
+// /<name> and set with <parameter>=. The speed's middle, 128, is real speed
+// (rpi/effects/opcspeed.h).
+const PROXY_LEVELS = {
+    brightness: { route: "brightness", parameter: "b" },
+    speed: { route: "speed", parameter: "s" }
+};
+const PROXY_TIMEOUT = 1000; // in (ms)
+
+// Reads one of the proxy's levels: readProxyLevel(PROXY_LEVELS.speed) -> 128, or null
+// when the proxy does not answer with a level.
+async function readProxyLevel(proxyLevel) {
     try {
-        const proxyResponse = await fetch(`${LED_PROXY_URL}/brightness`, { signal: AbortSignal.timeout(1000) });
+        const proxyResponse = await fetch(`${LED_PROXY_URL}/${proxyLevel.route}`, { signal: AbortSignal.timeout(PROXY_TIMEOUT) });
         const levelText = (await proxyResponse.text()).trim();
         if (/^\d+$/.test(levelText)) {
-            brightness = Number(levelText);
+            return Number(levelText);
         }
     } catch (proxyError) {}
+    return null;
+}
+
+// Sets one of the proxy's levels: setProxyLevel(PROXY_LEVELS.speed, "64") -> "fc ok",
+// or "fc error" when the proxy does not take it.
+async function setProxyLevel(proxyLevel, levelText) {
+    if (!/^\d+$/.test(levelText)) {
+        return "fc error";
+    }
+    try {
+        const proxyResponse = await fetch(`${LED_PROXY_URL}/set?${proxyLevel.parameter}=${levelText}`, { signal: AbortSignal.timeout(PROXY_TIMEOUT) });
+        await proxyResponse.text();
+        return "fc ok";
+    } catch (proxyError) {
+        return "fc error";
+    }
+}
+
+// The status, the brightness and the speed, for the server's Pixels window:
+//   { effect: "maze", state: "active", color: null, brightness: 128, speed: 128 }
+//   { effect: null, state: "color", color: "FF8800", brightness: 255, speed: 40 }
+// brightness and speed are null when the LED proxy does not answer with a level.
+async function readLedStatus() {
+    const [brightness, speed] = await Promise.all([
+        readProxyLevel(PROXY_LEVELS.brightness),
+        readProxyLevel(PROXY_LEVELS.speed)
+    ]);
     return {
         effect: ledStatus.effect,
         state: ledStatus.state,
         color: ledStatus.color,
-        brightness: brightness
+        brightness: brightness,
+        speed: speed
     };
+}
+
+// The Control menu's levels, brightness then speed, as text: "175~128". A level the
+// proxy does not answer is left empty: "~".
+async function readControlLevels() {
+    const [brightness, speed] = await Promise.all([
+        readProxyLevel(PROXY_LEVELS.brightness),
+        readProxyLevel(PROXY_LEVELS.speed)
+    ]);
+    const brightnessText = brightness === null ? "" : String(brightness);
+    const speedText = speed === null ? "" : String(speed);
+    return `${brightnessText}~${speedText}`;
 }
 
 async function forceKillOrphanedProcesses() {
@@ -198,6 +244,12 @@ async function initializeSystemOnStartup() {
     }
 }
 
+// the speed's set command, followed by _<level>: fc_speed_set_64
+const SPEED_SET_MARKER = 'fc_speed_set';
+
+// Splits a command at a marker it keeps:
+// parseInputData('fc_set_120') -> { var1: 'fc_set', var2: '120' }
+// parseInputData('maze')       -> { var1: 'maze', var2: '' }
 function parseInputData(input, marker = 'fc_set') {
   const idx = input.indexOf(marker);
   if (idx !== -1) {
@@ -240,17 +292,17 @@ async function OPCLEDparser(baseWWW, CommandIn = "", secondaryArgument = "") {
         return await readLedStatus();
     }
 
-    if (effectCommand === "fc_set" || effectCommand === "fc_leds") {
-        const brightnessLevel = parsedOut.var2;
-        let proxyRequestUrl = (effectCommand === "fc_set") 
-            ? `${LED_PROXY_URL}/set?b=${brightnessLevel}`
-            : `${LED_PROXY_URL}/brightness`;
-        try {
-            const proxyResponse = await fetch(proxyRequestUrl, { signal: AbortSignal.timeout(1000) });
-            return (effectCommand === "fc_leds") ? await proxyResponse.text() : "fc ok";
-        } catch (proxyError) {
-            return "fc error";
-        }
+    // fc_leds -> "175~128" (brightness~speed); fc_set_<0-255> sets the brightness
+    if (effectCommand === "fc_leds") {
+        return await readControlLevels();
+    }
+    if (effectCommand === "fc_set") {
+        return await setProxyLevel(PROXY_LEVELS.brightness, parsedOut.var2);
+    }
+    // fc_speed_set_<0-255> sets the effect speed, 128 real speed
+    const speedCommand = parseInputData(CommandIn, SPEED_SET_MARKER);
+    if (speedCommand.var1 === SPEED_SET_MARKER) {
+        return await setProxyLevel(PROXY_LEVELS.speed, speedCommand.var2);
     }
 
     if (effectCommand === "shuffle") {

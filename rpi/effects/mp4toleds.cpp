@@ -671,16 +671,23 @@ private:
                     hasSentFirstFrame = true;
                 }
 
+                // This frame's time on the LEDs at the speed the website sets (the OPC
+                // server sends it): longer slowed down, shorter sped up. Below real speed
+                // the OPC server fades each frame into the next, so slow motion stays smooth.
+                double playbackSpeedFactor = networkPixelTransmitter.getSpeedFactor();
+                std::chrono::duration<double, std::nano> scaledDuration = outputFrameDuration / playbackSpeedFactor;
+                std::chrono::nanoseconds scaledFrameDuration = std::chrono::duration_cast<std::chrono::nanoseconds>(scaledDuration);
+
                 // When decoding has fallen behind, drop frames rather than play in slow motion
                 auto currentTimestamp = std::chrono::steady_clock::now();
-                if (currentTimestamp > nextFrameDeadline + outputFrameDuration) {
-                    long long outputFramesBehind = (currentTimestamp - nextFrameDeadline) / outputFrameDuration;
+                if (currentTimestamp > nextFrameDeadline + scaledFrameDuration) {
+                    long long outputFramesBehind = (currentTimestamp - nextFrameDeadline) / scaledFrameDuration;
                     if (outputFramesBehind > MaximumCatchUpFrames) {
                         // Too far behind to catch up by skipping: carry on from here
                         nextFrameDeadline = currentTimestamp;
                     } else {
                         sourceFramesToSkip += static_cast<int>(outputFramesBehind) * sourceFrameStride;
-                        nextFrameDeadline += outputFramesBehind * outputFrameDuration;
+                        nextFrameDeadline += outputFramesBehind * scaledFrameDuration;
                     }
                 }
 
@@ -722,7 +729,7 @@ private:
                 }
                 wasOpcServerConnected = isOpcServerConnected;
 
-                nextFrameDeadline += outputFrameDuration;
+                nextFrameDeadline += scaledFrameDuration;
             }
 
             // Proper memory cleanup for this specific video file

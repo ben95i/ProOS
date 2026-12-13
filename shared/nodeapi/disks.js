@@ -31,7 +31,7 @@
 //      disks     [{ key, disk, power, serial, model, firmware, capacity, rotation, smart,
 //                   temp, hours, powerCycles, reallocated, pending, uncorrectable, crc,
 //                   loadCycles, wearUsed, errorCount, lastTest, attributes }]
-//                one per drive the host lists: key its /dev/disk/by-id name; power
+//                one per drive the host found: key its /dev/disk/by-id name; power
 //                active, standby or missing; rotation 0 for an SSD; smart PASSED,
 //                FAILED or null; a count the drive does not report null; lastTest
 //                { type, passed, hours, status } or null; attributes

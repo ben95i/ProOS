@@ -20,6 +20,8 @@ constexpr unsigned int AUDIO_BUFFER_SIZE = 1024;
 constexpr unsigned int MAX_ALSA_LATENCY_US = 20000;
 
 constexpr int MAX_COLOR_VALUE = 255;
+// how far the colour cycle moves each frame at real speed, of MAX_COLOR_VALUE + 1
+constexpr double HUE_STEP_PER_FRAME = 2.0;
 constexpr float HSV_SECTOR_SIZE = 43.0f;
 constexpr int HSV_REMAINDER_MULTIPLIER = 6;
 constexpr int COLOR_CHANNELS = 3;
@@ -138,6 +140,10 @@ int main(int argumentCount, char** argumentValues) {
     std::vector<float> smoothedWaveform(AUDIO_BUFFER_SIZE, 0.0f);
     
     int activeGlobalHueState = 0;
+    // The colour cycle's position, moved HUE_STEP_PER_FRAME a frame at real
+    // speed and in proportion at any other, as the website's speed sets. The
+    // trace itself follows the music at any speed.
+    double globalHuePosition = 0.0;
     float smoothedPeakAmplitude = 200.0f;
 
     auto scheduledNextFrameTime = std::chrono::steady_clock::now();
@@ -269,7 +275,10 @@ int main(int argumentCount, char** argumentValues) {
 
         networkDisplayClient.sendPixelPayload(0, outgoingNetworkPayload.data(), outgoingNetworkPayload.size());
         
-        activeGlobalHueState = (activeGlobalHueState + 2) % (MAX_COLOR_VALUE + 1);
+        const double hueCycleLength = static_cast<double>(MAX_COLOR_VALUE + 1);
+        const double hueStepThisFrame = HUE_STEP_PER_FRAME * networkDisplayClient.getSpeedFactor();
+        globalHuePosition = std::fmod(globalHuePosition + hueStepThisFrame, hueCycleLength);
+        activeGlobalHueState = static_cast<int>(globalHuePosition);
         
         scheduledNextFrameTime += std::chrono::nanoseconds(1000000000 / TARGET_FRAMES_PER_SECOND);
         std::this_thread::sleep_until(scheduledNextFrameTime);

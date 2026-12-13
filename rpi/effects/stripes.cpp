@@ -31,13 +31,14 @@ int main(int argumentCount, char** argumentValues) {
     // the list is copied once here and read from this copy.
     const std::vector<LedPixel> layoutPixels = mappedHardwareLayout.getPixels();
     int totalSystemPixels = layoutPixels.size();
-    auto applicationExecutionStartTime = std::chrono::steady_clock::now();
+    // the animation's time, run at the speed the website sets
+    EffectClock effectClock(networkDisplayClient);
 
     while (true) {
         auto frameRenderStartTime = std::chrono::steady_clock::now();
         // Kept as a double and wrapped before narrowing: a float running total loses
         // its fine steps after about a day, which made the animation visibly jerky.
-        double elapsedSecondsCount = std::chrono::duration<double>(frameRenderStartTime - applicationExecutionStartTime).count();
+        double elapsedSecondsCount = effectClock.elapsedSeconds();
         float colorWavePhase = static_cast<float>(std::fmod(elapsedSecondsCount / 4.0, 1.0));
         float activeSparkIndexTracker = static_cast<float>(std::fmod(elapsedSecondsCount * 80.0, static_cast<double>(totalSystemPixels)));
 

@@ -594,6 +594,54 @@ export function markSwatches(swatchStates) {
   });
 }
 
+// the track of an icon slider with a resting value, marked on it (dropdowns.css)
+const ICON_SLIDER_REST_CLASS = 'icon-slider__track--rest';
+
+// A wide slider (.slider-wide) between two icons, the low end's on its left and the high
+// end's on its right, built as nodes for a menu row or a window. With `rest` given, a
+// line marks that value on the track, and a drag that comes within `snap` steps of it
+// lands on it, so the value is easy to find again. `trackClass`, if given, is added to the
+// slider's track (.slider-wide_container) to size it. Answers { container, slider }; the
+// caller adds its own listeners, which see the value after any snap.
+// makeIconSlider({ low: { icon: 'fad fa-turtle', title: 'Slower' },
+//   high: { icon: 'fad fa-rabbit-fast', title: 'Faster' },
+//   min: 0, max: 255, step: 1, value: 128, rest: 128, snap: 6, trackClass: 'pixels__slider' })
+export function makeIconSlider(config) {
+  const container = makeElement('div', 'icon-slider');
+  const lowIcon = makeElement('i', `icon-slider__icon ${config.low.icon}`);
+  lowIcon.title = config.low.title;
+  const highIcon = makeElement('i', `icon-slider__icon ${config.high.icon}`);
+  highIcon.title = config.high.title;
+  const track = makeElement('div', 'slider-wide_container icon-slider__track');
+  if (config.trackClass) {
+    track.classList.add(config.trackClass);
+  }
+  const slider = makeElement('input', 'slider-wide');
+  slider.type = 'range';
+  slider.min = config.min;
+  slider.max = config.max;
+  slider.step = config.step;
+  slider.value = config.value;
+  track.appendChild(slider);
+  const hasRest = Number.isFinite(config.rest);
+  if (hasRest) {
+    const sliderRange = config.max - config.min;
+    const restFromMin = config.rest - config.min;
+    const restFraction = restFromMin / sliderRange;
+    track.classList.add(ICON_SLIDER_REST_CLASS);
+    track.style.setProperty('--icon-slider-rest', String(restFraction));
+    // registered before the caller's listeners, so they see the snapped value
+    slider.addEventListener('input', () => {
+      const distanceFromRest = Math.abs(Number(slider.value) - config.rest);
+      if (distanceFromRest <= config.snap) {
+        slider.value = config.rest;
+      }
+    });
+  }
+  container.append(lowIcon, track, highIcon);
+  return { container, slider };
+}
+
 // Opens a URL in a new tab: GoToExtPage('media.home')
 export function GoToExtPage(_path) {
   window.open("https://" + _path, "_blank");

@@ -336,13 +336,12 @@ int main(int argumentCount, char** argumentValues) {
 
     using SteadyClock = std::chrono::steady_clock;
     const auto framePeriod = std::chrono::nanoseconds(1000000000LL / REQUIRED_TARGET_FPS);
-    const auto systemExecutionStartTime = SteadyClock::now();
-    auto nextFrameDeadline = systemExecutionStartTime;
+    auto nextFrameDeadline = SteadyClock::now();
+    // the animation's time, run at the speed the website sets
+    EffectClock effectClock(masterNetworkClient);
 
     while (true) {
-        const auto activeFrameStartTime = SteadyClock::now();
-        const double totalElapsedApplicationSeconds =
-            std::chrono::duration<double>(activeFrameStartTime - systemExecutionStartTime).count();
+        const double totalElapsedApplicationSeconds = effectClock.elapsedSeconds();
 
         std::fill(sceneColorBuffer.begin(), sceneColorBuffer.end(), ColorValues{0, 0, 0});
 

@@ -1,12 +1,13 @@
 // Automate - Pixels window (server page only): one box per LED host the API lists,
-// with its name, status line, page link and brightness slider. Every host is asked at
-// once, so one that is off shows "Not available" without holding up the rest. State is
-// on App.pixelsWindow while open.
+// with its name, status line, page link, and its brightness and speed sliders. Every
+// host is asked at once, so one that is off shows "Not available" without holding up the
+// rest. State is on App.pixelsWindow while open.
 
 import { sendCmd, promptWindow, onButtons,
   makeElement, requestThrottle, gridButtonTemplate, closeButtonTemplate, showSpinner,
-  windowTitleTemplate, SETTINGS_WINDOW_CLASS } from './utils.js';
-import { removeDropdowns, spinnerIds, SLIDER_MS } from './dropdowns.js';
+  windowTitleTemplate, makeIconSlider, SETTINGS_WINDOW_CLASS } from './utils.js';
+import { removeDropdowns, spinnerIds, SLIDER_MS, PIXELS_SLIDERS,
+  PIXELS_SPEED_REAL } from './dropdowns.js';
 import { LED_EFFECTS } from './opts.js';
 
 // The LED hosts, from the API's opts.json, the list every LED command goes to:
@@ -16,11 +17,11 @@ const PIXELS_LIST_CMD = 'fc_host_list';
 const PIXELS_EFFECT_NAMES = new Map(LED_EFFECTS);
 
 // One host's commands (nodeapi/ledparser.js), with its name as the second argument:
-//   fc_host_status -> { effect: "maze", state: "active", color: null, brightness: 128 }
-//   fc_host_set_120 -> "OK"
-// Anything else means the host did not answer.
+//   fc_host_status -> { effect: "maze", state: "active", color: null, brightness: 128,
+//                       speed: 128 }
+//   fc_host_set_120 -> "OK" (the brightness), fc_host_speed_set_64 -> "OK" (the speed)
+// Anything else means the host did not answer. speed is null from a Pi deployed before it.
 const PIXELS_STATUS_CMD = 'fc_host_status';
-const PIXELS_SET_CMD = 'fc_host_set';
 const PIXELS_SET_OK = 'OK';
 
 const PIXELS_PROMPT_ID = 'pixels__prompt';
@@ -56,10 +57,28 @@ const PIXELS_REFRESH = spinnerIds('pixels__refresh');
 // how long a slider takes to move to a level read on Refresh
 const PIXELS_SLIDE_MS = 300;
 
-// the brightness every host counts in
+// the brightness and the speed every host counts in
 const PIXELS_LEVEL_MIN = 0;
 const PIXELS_LEVEL_MAX = 255;
 const PIXELS_LEVEL_STEP = 1;
+
+// Each host's sliders, in box order: the status field it shows, the command that sets it
+// (<setCommand>_<level>), and where it rests while the host gives no level. Labels and
+// icons are the Control menu's (PIXELS_SLIDERS in dropdowns.js).
+const PIXELS_LEVELS = [
+  {
+    key: 'brightness',
+    setCommand: 'fc_host_set',
+    noLevel: PIXELS_LEVEL_MIN,
+    slider: PIXELS_SLIDERS.brightness
+  },
+  {
+    key: 'speed',
+    setCommand: 'fc_host_speed_set',
+    noLevel: PIXELS_SPEED_REAL,
+    slider: PIXELS_SLIDERS.speed
+  }
+];
 
 // Opens the window and asks every host for its status.
 export function openPixelsWindow() {
@@ -95,8 +114,8 @@ export function openPixelsWindow() {
     // bumped per load, so an older host list cannot draw over a newer one
     loadSeq: 0,
     // one throttle serves every slider, as only one can be dragged at a time
-    sendLevel: requestThrottle((hostName, level) => {
-      sendCmd('leds', `${PIXELS_SET_CMD}_${level}`, hostName);
+    sendLevel: requestThrottle((hostName, setCommand, level) => {
+      sendCmd('leds', `${setCommand}_${level}`, hostName);
     }, SLIDER_MS),
     // set on close; a late reply is dropped
     closed: false
@@ -193,7 +212,9 @@ function pixelsSameHosts(hostControlsList, hosts) {
 // Lets go of the boxes about to leave the screen: a waiting level, a moving slider.
 function pixelsClearHosts(pixelsWindow) {
   pixelsWindow.sendLevel.cancel();
-  pixelsWindow.hosts.forEach(hostControls => pixelsStopSlide(hostControls));
+  pixelsWindow.hosts.forEach(hostControls => {
+    hostControls.levels.forEach(levelControls => pixelsStopSlide(levelControls));
+  });
   pixelsWindow.hosts = [];
 }
 
@@ -206,9 +227,11 @@ function pixelsShowMessage(pixelsWindow, text, isError) {
   pixelsWindow.hostList.appendChild(message);
 }
 
-// One host's box: name over state line and page link, above a slider, greyed until its
-// status is read. Built node by node, as names and URLs are file text.
-// Answers { name, url, box, stateLine, stateKey, slider, slideFrame, dragging, readSeq, saveSeq }.
+// One host's box: name over state line and page link, above a labelled slider per level
+// (brightness, speed), greyed until its status is read. Built node by node, as names and
+// URLs are file text.
+// Answers { name, url, box, stateLine, stateKey, levels, readSeq }, levels holding
+// pixelsLevelControls()'s answer for each of PIXELS_LEVELS, in order.
 function pixelsHostBox(pixelsWindow, host, hostIndex) {
   const box = makeElement('div', 'settings-box pixels__host');
   box.id = `pixels__host-${hostIndex}`;
@@ -228,16 +251,7 @@ function pixelsHostBox(pixelsWindow, host, hostIndex) {
   const status = makeElement('span', 'pixels__status');
   status.textContent = PIXELS_UNAVAILABLE;
   head.append(nameColumn, link, status);
-  const sliderBox = makeElement('div', 'slider-wide_container pixels__slider');
-  const slider = makeElement('input', 'slider-wide');
-  slider.type = 'range';
-  slider.min = PIXELS_LEVEL_MIN;
-  slider.max = PIXELS_LEVEL_MAX;
-  slider.step = PIXELS_LEVEL_STEP;
-  slider.value = PIXELS_LEVEL_MIN;
-  slider.disabled = true;
-  sliderBox.appendChild(slider);
-  box.append(head, sliderBox);
+  box.appendChild(head);
   const hostControls = {
     name: host.name,
     url: host.url,
@@ -245,41 +259,78 @@ function pixelsHostBox(pixelsWindow, host, hostIndex) {
     stateLine: stateLine,
     // what the state line shows, so an unchanged status is not redrawn
     stateKey: '',
+    levels: [],
+    // bumped per status read: only the newest answer shows
+    readSeq: 0
+  };
+  PIXELS_LEVELS.forEach(level => {
+    const levelControls = pixelsLevelControls(pixelsWindow, hostControls, level);
+    hostControls.levels.push(levelControls);
+    box.appendChild(levelControls.item);
+  });
+  return hostControls;
+}
+
+// One level's part of a host's box: its label over its slider between the slider's two
+// icons, the slider sending while dragged and once more on release.
+// Answers { level, item, slider, slideFrame, dragging, saveSeq }.
+function pixelsLevelControls(pixelsWindow, hostControls, level) {
+  const item = makeElement('div', 'pixels__level');
+  const levelHead = makeElement('div', 'settings-box__head pixels__level-head');
+  const levelLabel = makeElement('span', 'pixels__level-label');
+  levelLabel.textContent = level.slider.label;
+  levelHead.appendChild(levelLabel);
+  const iconSlider = makeIconSlider({
+    low: level.slider.low,
+    high: level.slider.high,
+    min: PIXELS_LEVEL_MIN,
+    max: PIXELS_LEVEL_MAX,
+    step: PIXELS_LEVEL_STEP,
+    value: level.noLevel,
+    rest: level.slider.rest,
+    snap: level.slider.snap,
+    trackClass: 'pixels__slider'
+  });
+  const slider = iconSlider.slider;
+  slider.disabled = true;
+  item.append(levelHead, iconSlider.container);
+  const levelControls = {
+    level: level,
+    item: item,
     slider: slider,
     // the animation frame of a moving slider, or null
     slideFrame: null,
     // while held, a level read leaves the slider be
     dragging: false,
-    // bumped per status read: only the newest answer shows
-    readSeq: 0,
     // bumped per release: only the newest answer marks the host
     saveSeq: 0
   };
   // a slider taken hold of stops moving
   slider.addEventListener('pointerdown', () => {
-    hostControls.dragging = true;
-    pixelsStopSlide(hostControls);
+    levelControls.dragging = true;
+    pixelsStopSlide(levelControls);
   });
   slider.addEventListener('pointerup', () => {
-    hostControls.dragging = false;
+    levelControls.dragging = false;
   });
   slider.addEventListener('pointercancel', () => {
-    hostControls.dragging = false;
+    levelControls.dragging = false;
   });
   // sends while dragged, and once more on release
   slider.addEventListener('input', () => {
-    pixelsWindow.sendLevel(hostControls.name, slider.value);
+    pixelsWindow.sendLevel(hostControls.name, level.setCommand, slider.value);
   });
   slider.addEventListener('change', () => {
-    hostControls.dragging = false;
+    levelControls.dragging = false;
     pixelsWindow.sendLevel.cancel();
-    pixelsSaveLevel(pixelsWindow, hostControls, slider.value);
+    pixelsSaveLevel(pixelsWindow, hostControls, levelControls, slider.value);
   });
-  return hostControls;
+  return levelControls;
 }
 
-// Shows a host from its status, its slider moving to the brightness (or put straight there
-// when just shown); a null status shows it as not available.
+// Shows a host from its status, its sliders moving to its brightness and speed (or put
+// straight there when just shown); a null status shows it as not available. A level the
+// host gives none of (the speed, from a Pi deployed before it) rests disabled.
 function pixelsShowHost(pixelsWindow, hostControls, status) {
   const isDown = status === null;
   const wasLoading = hostControls.box.classList.contains(PIXELS_LOADING_CLASS);
@@ -287,30 +338,41 @@ function pixelsShowHost(pixelsWindow, hostControls, status) {
   const sliderWasShowing = !wasLoading && !wasDown;
   hostControls.box.classList.remove(PIXELS_LOADING_CLASS);
   hostControls.box.classList.toggle(PIXELS_DOWN_CLASS, isDown);
-  hostControls.slider.disabled = isDown;
   if (isDown) {
-    pixelsStopSlide(hostControls);
+    hostControls.levels.forEach(levelControls => {
+      levelControls.slider.disabled = true;
+      pixelsStopSlide(levelControls);
+    });
     // so the line is drawn again when the host comes back
     hostControls.stateKey = '';
     return;
   }
-  if (sliderWasShowing) {
-    pixelsSlideTo(hostControls, status.brightness);
-  } else {
-    pixelsStopSlide(hostControls);
-    hostControls.slider.value = status.brightness;
-  }
+  hostControls.levels.forEach(levelControls => {
+    const hostLevel = status[levelControls.level.key];
+    const hasLevel = Number.isInteger(hostLevel);
+    let shownLevel = levelControls.level.noLevel;
+    if (hasLevel) {
+      shownLevel = hostLevel;
+    }
+    levelControls.slider.disabled = !hasLevel;
+    if (sliderWasShowing) {
+      pixelsSlideTo(levelControls, shownLevel);
+    } else {
+      pixelsStopSlide(levelControls);
+      levelControls.slider.value = shownLevel;
+    }
+  });
   pixelsShowState(pixelsWindow, hostControls, status);
 }
 
 // Moves a slider to `level` over PIXELS_SLIDE_MS, easing out; one being held stays. Setting
 // the value sends nothing, as only the slider's own events do.
-function pixelsSlideTo(hostControls, level) {
-  pixelsStopSlide(hostControls);
-  if (hostControls.dragging === true) {
+function pixelsSlideTo(levelControls, level) {
+  pixelsStopSlide(levelControls);
+  if (levelControls.dragging === true) {
     return;
   }
-  const slider = hostControls.slider;
+  const slider = levelControls.slider;
   const startLevel = Number(slider.value);
   const levelChange = level - startLevel;
   if (levelChange === 0) {
@@ -330,21 +392,21 @@ function pixelsSlideTo(hostControls, level) {
     const levelMoved = levelChange * easedProgress;
     slider.value = Math.round(startLevel + levelMoved);
     if (progress < 1) {
-      hostControls.slideFrame = requestAnimationFrame(step);
+      levelControls.slideFrame = requestAnimationFrame(step);
     } else {
-      hostControls.slideFrame = null;
+      levelControls.slideFrame = null;
     }
   };
-  hostControls.slideFrame = requestAnimationFrame(step);
+  levelControls.slideFrame = requestAnimationFrame(step);
 }
 
 // stops a moving slider where it has got to
-function pixelsStopSlide(hostControls) {
-  if (hostControls.slideFrame === null) {
+function pixelsStopSlide(levelControls) {
+  if (levelControls.slideFrame === null) {
     return;
   }
-  cancelAnimationFrame(hostControls.slideFrame);
-  hostControls.slideFrame = null;
+  cancelAnimationFrame(levelControls.slideFrame);
+  levelControls.slideFrame = null;
 }
 
 // Writes a host's state line when it says something new:
@@ -400,12 +462,13 @@ async function pixelsReadStatus(pixelsWindow, hostControls) {
 }
 
 // Sends the level a slider was let go at; a host that does not take it is marked not
-// available, unless a newer release is on its way.
-async function pixelsSaveLevel(pixelsWindow, hostControls, level) {
-  hostControls.saveSeq += 1;
-  const sequence = hostControls.saveSeq;
-  const reply = await sendCmd('leds', `${PIXELS_SET_CMD}_${level}`, hostControls.name);
-  if (pixelsWindow.closed === true || sequence !== hostControls.saveSeq) {
+// available, unless a newer release of that slider is on its way.
+async function pixelsSaveLevel(pixelsWindow, hostControls, levelControls, level) {
+  levelControls.saveSeq += 1;
+  const sequence = levelControls.saveSeq;
+  const setCommand = levelControls.level.setCommand;
+  const reply = await sendCmd('leds', `${setCommand}_${level}`, hostControls.name);
+  if (pixelsWindow.closed === true || sequence !== levelControls.saveSeq) {
     return;
   }
   if (reply !== PIXELS_SET_OK) {

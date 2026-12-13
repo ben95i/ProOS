@@ -9,6 +9,9 @@
 // (nodeapi/disks.js), read when the window opens and on Refresh, Refresh's spinner
 // turning while it reads. Until the first read lands, the server windows' loading gauge
 // (loadgauge.js) stands alone in the window, its title hidden, at the VMs window's size.
+// The backup wizard opens it as one backup drive's view (openDisksWindow's backupPool):
+// its last backup, free space, mount point and pool health first, then its pool alone,
+// each of its disks open to its SMART data.
 // Loaded on demand by server.js; App.disksWindow while open.
 
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
@@ -24,6 +27,17 @@ const STATUS_ROUTE = 'api/disks/status';
 const WINDOW_ID = 'disks__prompt';
 const WINDOW_ICON = 'fad fa-hdd';
 const WINDOW_TITLE = 'Disks';
+// a backup drive's view: its title before the pool's name, and its Backup node's icon
+// (the backup wizard's)
+const BACKUP_TITLE = 'Backup drive';
+const BACKUP_ICON = 'fad fa-sync';
+// the dataset under a backup pool that the backups are written to
+const BACKUP_DATASET = 'extbkp';
+// a backup drive with less than this share of its space free has it in yellow, as the
+// backup wizard does
+const LOW_SPACE_FRACTION = 0.1;
+// on a window given its size by its opener (openDisksWindow's frame)
+const FRAMED_CLASS = 'disks__prompt--framed';
 const LIST_ID = 'disks__list';
 const REFRESH_BUTTON = spinnerIds('disks__refresh');
 
@@ -46,9 +60,11 @@ const HDD_HOT_CELSIUS = 50;
 const SSD_HOT_CELSIUS = 65;
 
 // A SMART attribute read in °C (Temperature_Celsius, Airflow_Temperature_Cel), whose raw
-// value ('39', '39 (Min/Max 18/49)') the table shows in °F, its name without the unit
+// value ('39', '39 (Min/Max 18/49)') the table shows in °F, its name without the unit. A
+// Seagate's other packed fields after the reading ('44 (0 8 0 0 0)') are not
+// temperatures, and are left out.
 const TEMPERATURE_ATTRIBUTE_PATTERN = /Temperature/i;
-const TEMPERATURE_RAW_PATTERN = /^(\d+)(?: \(Min\/Max (\d+)\/(\d+)\))?$/;
+const TEMPERATURE_RAW_PATTERN = /^(\d+)(?: \(Min\/Max (\d+)\/(\d+)\)| \([^)]*\))?$/;
 const TEMPERATURE_UNIT_PATTERN = / Cel(sius)?$/i;
 const WEAR_WARN_PERCENT = 90;
 // the line zpool status gives a pool with no errors
@@ -244,6 +260,18 @@ function idNameModel(idName) {
   return modelPart.replace(/_/g, ' ');
 }
 
+// A drive's serial from its /dev/disk/by-id name, for a drive asleep or not answering,
+// whose own is not read: the part after the last _, or nothing when it has none.
+// idNameSerial('ata-WDC_WD40EFPX-68C6CN0_WD-WXK2AA2PX1YR') -> 'WD-WXK2AA2PX1YR'
+function idNameSerial(idName) {
+  const withoutBus = idName.replace(/^[a-z]+-/, '');
+  const serialStart = withoutBus.lastIndexOf('_');
+  if (serialStart <= 0) {
+    return '';
+  }
+  return withoutBus.slice(serialStart + 1);
+}
+
 // a device path's last part, without its partition: '/dev/disk/by-id/ata-X_123-part1'
 // -> 'ata-X_123'
 function deviceShortName(devicePath) {
@@ -393,10 +421,15 @@ function scanText(scan, now) {
 // A tree node: { key, row, children, defaultOpen, detail }. key names it in the open
 // state; row is what treeRowMarkup() draws: { state, icon, name, title, tag, sub, right,
 // top } (markup, title the name's tooltip, top a row with a line over it); detail draws
-// a disk's SMART data under its row.
+// a disk's SMART data (or a backup drive's details) under its row, shaded with its row
+// unless plain is true.
 
-// The tree: each pool, each file system, then the listed drives in neither.
-function diskTree(status) {
+// The tree: each pool, each file system, then any drive the host read in neither; or,
+// for a backup drive's view, its Backup node and its pool alone (backupDriveTree()).
+function diskTree(status, backupPool = null) {
+  if (backupPool !== null) {
+    return backupDriveTree(status, backupPool);
+  }
   const placedDisks = new Set();
   const nodes = [];
   status.pools.forEach(pool => {
@@ -412,7 +445,7 @@ function diskTree(status) {
       row: {
         icon: 'fad fa-hdd',
         name: 'Other drives',
-        sub: 'In the drive list, in no pool or file system'
+        sub: 'In no pool or file system'
       },
       children: otherDisks.map(disk => diskNode(status, disk, null)),
       defaultOpen: true
@@ -421,7 +454,7 @@ function diskTree(status) {
   return nodes;
 }
 
-// the drive the host lists by its kernel name (sda), or null
+// the drive the host read by its kernel name (sda), or null
 function diskByName(status, diskName) {
   if (diskName === null) {
     return null;
@@ -508,7 +541,7 @@ function poolLayout(pool) {
   return `ZFS ${layout}`;
 }
 
-// A pool device's node: its disk's node when the host lists the drive, else a row of
+// A pool device's node: its disk's node when the host read the drive, else a row of
 // its own, which finishVdevNode() makes a vdev or group once its children are known.
 function deviceNode(status, pool, device, placedDisks) {
   const disk = diskByName(status, device.disk);
@@ -537,7 +570,7 @@ function finishVdevNode(node) {
   const isGroup = DEVICE_GROUPS.includes(device.name);
   const isVdev = VDEV_PATTERN.test(device.name);
   if (node.children.length === 0 && !isGroup && !isVdev) {
-    let whyText = 'Not in the drive list';
+    let whyText = 'No SMART data';
     if (device.disk === null) {
       whyText = escapeText(device.note || 'Not found');
     }
@@ -820,7 +853,7 @@ function treeRowMarkup(disksWin, node, guides) {
     const open = nodeOpen(disksWin, node);
     const caretIcon = open ? 'fa-caret-down' : 'fa-caret-right';
     caret = `<span class="disks__caret"><i class="fas ${caretIcon}"></i></span>`;
-    if (open && node.detail) {
+    if (open && node.detail && !node.plain) {
       rowClass = `${rowClass} is-open`;
     }
   }
@@ -877,7 +910,7 @@ function treeMarkup(disksWin, nodes, prefix, isTop) {
       markup += `
         <div class="disks__row disks__row--detail">
           ${guidesMarkup(childPrefix)}
-          <div class="disks__detail">${node.detail(disksWin)}</div>
+          <div class="${node.plain ? 'disks__detail disks__detail--plain' : 'disks__detail'}">${node.detail(disksWin)}</div>
         </div>`;
     }
     markup += treeMarkup(disksWin, node.children, childPrefix, false);
@@ -924,12 +957,12 @@ function selfTestMarkup(disk, now) {
   return `${testDay}${escapeText(lastTest.status)}`;
 }
 
-// A drive's SMART data, under its row: its model and firmware, then its health as name
+// A drive's SMART data, under its row: its serial and firmware, then its health as name
 // and value pairs, two to a line where they fit, then every attribute, a press away.
 function diskDetailMarkup(disksWin, status, disk, device) {
   const head = `
     <div class="disks__detail-head">
-      <span>${escapeText(disk.model || idNameModel(disk.key))}</span>
+      <span>${escapeText(disk.serial || idNameSerial(disk.key))}</span>
       <span>${escapeText(disk.firmware || '')}</span>
     </div>`;
   if (disk.power === 'standby') {
@@ -938,16 +971,28 @@ function diskDetailMarkup(disksWin, status, disk, device) {
   if (disk.power === 'missing') {
     return `${head}<div class="disks__detail-note">The drive did not answer smartctl.</div>`;
   }
-  const cells = detailCells(status, disk, device).filter(cell => cell[1] !== '');
-  const cellsMarkup = cells.map(cell =>
-    `<div class="disks__pair"><span class="disks__dt">${cell[0]}</span><span class="disks__dd">${cell[1]}</span></div>`).join('');
-  return `${head}<div class="disks__grid">${cellsMarkup}</div>${attributesMarkup(disksWin, disk)}`;
+  const cells = detailCells(status, disk, device);
+  return `${head}${pairsMarkup(cells)}${attributesMarkup(disksWin, disk)}`;
+}
+
+// A detail's name and value pairs, two to a line where they fit, a pair given true third
+// on a line of its own; a pair whose value is '' (unknown, or a reading of 0) is left
+// out: pairsMarkup([['SMART', 'PASSED'], ['Mount point', '/mnt/extbkps/hdd4tb-03', true]])
+function pairsMarkup(cells) {
+  const shownCells = cells.filter(cell => cell[1] !== '');
+  const cellsMarkup = shownCells.map(cell => {
+    const pairClass = cell[2] ? 'disks__pair disks__pair--wide' : 'disks__pair';
+    return `<div class="${pairClass}"><span class="disks__dt">${cell[0]}</span><span class="disks__dd">${cell[1]}</span></div>`;
+  }).join('');
+  return `<div class="disks__grid">${cellsMarkup}</div>`;
 }
 
 // An attribute's name and raw value as the table shows them: the name with spaces for
 // its _, and a temperature attribute's raw °C readings in °F, its name without its unit.
 // attributeShown({ name: 'Temperature_Celsius', raw: '39 (Min/Max 18/49)' })
 // -> { name: 'Temperature', raw: '102 °F (Min/Max 64/120)' }
+// attributeShown({ name: 'Temperature_Celsius', raw: '44 (0 8 0 0 0)' })
+// -> { name: 'Temperature', raw: '111 °F' }
 function attributeShown(attribute) {
   const name = attribute.name.replace(/_/g, ' ');
   const raw = attribute.raw || '';
@@ -1048,6 +1093,192 @@ function attributesMarkup(disksWin, disk) {
       <thead><tr><th>ID</th><th>Name</th><th>Val</th><th>Worst</th><th>Thr</th><th>Raw</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
+}
+
+//// backup drive ////
+
+// A backup drive's tree: its pool, the Backup node first under it, then its devices with
+// each of its disks open to its SMART data; a pool the host does not list (detached
+// meanwhile) is a row saying so, under the Backup node.
+// backupPool: the backup wizard's pool, { name, lastBackup, shares, free, size }
+function backupDriveTree(status, backupPool) {
+  const backupNode = backupDriveNode(status, backupPool);
+  const pool = status.pools.find(statusPool => statusPool.name === backupPool.name);
+  if (pool === undefined) {
+    backupNode.row.top = true;
+    const nodes = [backupNode];
+    nodes.push({
+      key: `absent:${backupPool.name}`,
+      row: {
+        state: 'off',
+        icon: 'fad fa-database',
+        name: escapeText(backupPool.name),
+        sub: 'Not imported: unlock the drive to read it',
+        top: true
+      },
+      children: [],
+      defaultOpen: false
+    });
+    return nodes;
+  }
+  const node = poolNode(status, pool, new Set());
+  openDiskNodes(node);
+  node.children.unshift(backupNode);
+  return [node];
+}
+
+// Opens every disk node under a node to begin with, so its SMART data shows at once, and
+// draws every open row and detail unshaded (plain): in the backup drive's narrower window
+// a drive's attribute table is wider than the list, and the shading stopped at its edge.
+function openDiskNodes(node) {
+  if (node.key.startsWith('disk:')) {
+    node.defaultOpen = true;
+  }
+  node.plain = true;
+  node.children.forEach(child => openDiskNodes(child));
+}
+
+// A backup pool's last backup as a date, or null for 'never' or one that does not read:
+// '2026-11-20 15:12' -> Date
+function lastBackupDate(lastBackup) {
+  if (!lastBackup || lastBackup === 'never') {
+    return null;
+  }
+  const when = new Date(lastBackup.replace(' ', 'T'));
+  if (Number.isNaN(when.getTime())) {
+    return null;
+  }
+  return when;
+}
+
+// A backup pool's space in bytes, from its own dataset (what ZFS has left for its
+// datasets and that plus what they use, as the backup wizard shows it), else as the
+// wizard last read it, or null: { free, used, size, freeShare, usedShare }
+function backupSpace(status, backupPool) {
+  const rootDataset = status.datasets.find(dataset => dataset.name === backupPool.name);
+  let free = backupPool.free;
+  let size = backupPool.size;
+  if (rootDataset !== undefined && rootDataset.avail !== null && rootDataset.used !== null) {
+    free = rootDataset.avail;
+    size = rootDataset.used - -rootDataset.avail;
+  }
+  if (typeof free !== 'number' || typeof size !== 'number' || size <= 0) {
+    return null;
+  }
+  const used = size - free;
+  const freeShare = free / size;
+  const usedFraction = used / size;
+  const usedShare = usedFraction * 100;
+  return { free: free, used: used, size: size, freeShare: freeShare, usedShare: usedShare };
+}
+
+// the right column's free space over a thin bar of the space in use, both yellow while
+// less than LOW_SPACE_FRACTION is free: '1.2 TB free' over a bar 67% full
+function freeSpaceMarkup(space) {
+  if (space === null) {
+    return '';
+  }
+  let lowClass = '';
+  if (space.freeShare < LOW_SPACE_FRACTION) {
+    lowClass = ' disks__low';
+  }
+  return `<span class="disks__right-top${lowClass}">${sizeText(space.free)} free</span>` +
+    `<span class="disks__minibar${lowClass}"><span style="width: ${space.usedShare.toFixed(1)}%"></span></span>`;
+}
+
+// The backup drive's own node, first in its view: when it was last backed up and its
+// free space, its details open under it.
+function backupDriveNode(status, backupPool) {
+  const lastBackup = lastBackupDate(backupPool.lastBackup);
+  const space = backupSpace(status, backupPool);
+  let lastText = 'Never backed up';
+  if (lastBackup !== null) {
+    lastText = `Backed up ${whenText(lastBackup, status.updated)}`;
+  }
+  return {
+    key: 'backup',
+    row: {
+      icon: BACKUP_ICON,
+      name: 'Backup',
+      sub: lastText,
+      right: freeSpaceMarkup(space)
+    },
+    children: [],
+    defaultOpen: true,
+    // its details open with no shading, as every row of the backup drive's view
+    plain: true,
+    detail: () => backupDetailMarkup(status, backupPool, lastBackup, space)
+  };
+}
+
+// The backup drive's details: its last backup, its space, where its backups are mounted,
+// the shares it gets, and its pool's health, scrub and errors.
+function backupDetailMarkup(status, backupPool, lastBackup, space) {
+  const pool = status.pools.find(statusPool => statusPool.name === backupPool.name);
+  const datasetName = `${backupPool.name}/${BACKUP_DATASET}`;
+  const dataset = status.datasets.find(statusDataset => statusDataset.name === datasetName);
+  let lastMarkup = 'Never';
+  if (lastBackup !== null) {
+    lastMarkup = `${whenText(lastBackup, status.updated)} · ${ageText(lastBackup, status.updated)}`;
+  }
+  let freeMarkup = '';
+  let sizeMarkup = '';
+  if (space !== null) {
+    const freePercent = Math.round(space.freeShare * 100);
+    freeMarkup = `${sizeText(space.free)} (${freePercent}%)`;
+    if (space.freeShare < LOW_SPACE_FRACTION) {
+      freeMarkup = `<span class="disks__warn">${freeMarkup}</span>`;
+    }
+    sizeMarkup = sizeText(space.size);
+  }
+  let mountMarkup = '<span class="disks__warn">not mounted</span>';
+  if (dataset !== undefined && dataset.mountpoint) {
+    mountMarkup = escapeText(dataset.mountpoint);
+  }
+  const shares = backupPool.shares || [];
+  let healthMarkup = '';
+  let scrubMarkup = '';
+  let errorsMarkup = '';
+  if (pool !== undefined) {
+    const healthClass = pool.health === 'ONLINE' ? 'disks__good' : 'disks__warn';
+    healthMarkup = `<span class="${healthClass}">${escapeText(pool.health)}</span>`;
+    scrubMarkup = escapeText(scanText(pool.scan, status.updated));
+    if (pool.errors !== null) {
+      const errorsClass = pool.errors === NO_POOL_ERRORS ? '' : 'disks__warn';
+      errorsMarkup = `<span class="${errorsClass}">${escapeText(pool.errors)}</span>`;
+    }
+  }
+  const cells = [
+    ['Last backup', lastMarkup, true],
+    ['Shares', escapeText(shares.join(' · ')), true],
+    ['Free', freeMarkup],
+    ['Size', sizeMarkup],
+    ['ZFS health', healthMarkup],
+    ['Mount point', mountMarkup, true],
+    ['Scrub', scrubMarkup, true],
+    ['Data errors', errorsMarkup, true]
+  ];
+  return `
+    <div class="disks__detail-head">
+      <span>${escapeText(backupPool.name)}</span>
+      <span>${escapeText(datasetName)}</span>
+    </div>
+    ${pairsMarkup(cells)}`;
+}
+
+// the drives a view draws, counted for the loading gauge: a backup drive's view its
+// pool's disks, the Disks window every drive the host found
+function drawnDiskCount(disksWin) {
+  const status = disksWin.status;
+  if (disksWin.backupPool === null) {
+    return status.disks.length;
+  }
+  const pool = status.pools.find(statusPool => statusPool.name === disksWin.backupPool.name);
+  if (pool === undefined) {
+    return 0;
+  }
+  const poolDisks = pool.devices.filter(device => diskByName(status, device.disk) !== null);
+  return poolDisks.length;
 }
 
 //// snapshots ////
@@ -1253,18 +1484,27 @@ function snapshotNode(snapshots, group, snapshot, now) {
 //// window ////
 
 // Opens the window and reads the disks. actions.onBack is its Back (server.js: the
-// options window's main panel): openDisksWindow({ onBack }).
+// options window's main panel), actions.onClose runs after its Close, and
+// actions.backupPool makes it one backup drive's view (backup.js: the wizard's pool,
+// { name, lastBackup, shares, free, size }), and actions.frame gives it a fixed size in
+// px, { width, height }, which it keeps throughout, its loading gauge included:
+// openDisksWindow({ onBack }), openDisksWindow({ backupPool, frame, onBack, onClose })
 export function openDisksWindow(actions = {}) {
   if (App.disksWindow) {
     return;
   }
   removeDropdowns();
+  const backupPool = actions.backupPool || null;
+  let titleMarkup = windowTitleTemplate({ icon: WINDOW_ICON, text: WINDOW_TITLE });
+  if (backupPool !== null) {
+    titleMarkup = windowTitleTemplate({ icon: WINDOW_ICON, text: `${BACKUP_TITLE} ${backupPool.name}` });
+  }
   const win = promptWindow(WINDOW_ID, `
-    ${windowTitleTemplate({ icon: WINDOW_ICON, text: WINDOW_TITLE })}
+    ${titleMarkup}
     ${loadGaugeTemplate('disks__gauge')}
     <div class="disks__list scroll-bar-style" id="${LIST_ID}"></div>
     <div class="disks__actions">
-      ${closeButtonTemplate({ buttonId: 'disks__close', onClose: () => closeDisksWindow(), buttonClass: 'disks__action' })}
+      ${closeButtonTemplate({ buttonId: 'disks__close', onClose: () => closeFromButton(actions.onClose), buttonClass: 'disks__action' })}
       ${gridButtonTemplate({ buttonId: 'disks__back', icon: 'fad fa-arrow-left', buttonClass: 'disks__action' })}
       ${gridButtonTemplate({
         buttonId: 'disks__refresh',
@@ -1278,6 +1518,10 @@ export function openDisksWindow(actions = {}) {
   const disksWin = {
     win: win,
     onBack: actions.onBack,
+    // the backup drive this view shows, or null for the Disks window
+    backupPool: backupPool,
+    // the size the opener gave the window, or null to fit it to its widest row
+    frame: actions.frame || null,
     list: document.getElementById(LIST_ID),
     // the loading gauge, in the window's place until the first read lands
     gauge: null,
@@ -1293,16 +1537,32 @@ export function openDisksWindow(actions = {}) {
     closed: false
   };
   App.disksWindow = disksWin;
+  if (disksWin.frame !== null) {
+    win.classList.add(FRAMED_CLASS);
+    win.style.width = `${disksWin.frame.width}px`;
+    win.style.minWidth = '0';
+    win.style.height = `${disksWin.frame.height}px`;
+  }
   disksWin.gauge = new LoadGauge({
     win: win,
     gaugeId: 'disks__gauge',
     parts: [disksWin.list],
     states: LOAD_STATES,
     expectedMs: LOAD_EXPECTED_MS,
-    slowMs: LOAD_SLOW_MS
+    slowMs: LOAD_SLOW_MS,
+    keepSize: disksWin.frame !== null
   });
   onButtons(win, button => pressButton(disksWin, button));
   readStatus(disksWin);
+}
+
+// Close: closes the window, then runs onClose when the opener gave one (the backup
+// wizard closes with its drive's view).
+function closeFromButton(onClose) {
+  closeDisksWindow();
+  if (onClose) {
+    onClose();
+  }
 }
 
 // Closes the window; a read under way lands nowhere.
@@ -1352,15 +1612,15 @@ async function readStatus(disksWin) {
 // never resizes it: at least its own width and at most the screen's (both in disks.css),
 // where a row's text wraps. Measured again after each read, as the rows'
 // text changes with it; the width is kept even, so the centred window sits on whole
-// pixels.
+// pixels. A window given its size (disksWin.frame) keeps it.
 function fitWindowWidth(disksWin) {
-  if (disksWin.status === null) {
+  if (disksWin.status === null || disksWin.frame !== null) {
     return;
   }
   const measureState = { allOpen: true, turned: new Set(), toggles: [] };
   const measurer = document.createElement('div');
   measurer.className = 'disks__list disks__measure scroll-bar-style';
-  measurer.innerHTML = treeMarkup(measureState, diskTree(disksWin.status), '', true);
+  measurer.innerHTML = treeMarkup(measureState, diskTree(disksWin.status, disksWin.backupPool), '', true);
   disksWin.win.append(measurer);
   const listWidth = measurer.getBoundingClientRect().width;
   measurer.remove();
@@ -1382,7 +1642,7 @@ function drawGaugeAfterRead(disksWin) {
     disksWin.gauge.show('offline');
     return;
   }
-  disksWin.gauge.finish('drawing', { count: status.disks.length }, () => {
+  disksWin.gauge.finish('drawing', { count: drawnDiskCount(disksWin) }, () => {
     if (!disksWin.closed) {
       fitWindowWidth(disksWin);
     }
@@ -1399,7 +1659,7 @@ function drawWindow(disksWin) {
   }
   disksWin.toggles = [];
   const scrollTop = disksWin.list.scrollTop;
-  disksWin.list.innerHTML = treeMarkup(disksWin, diskTree(status), '', true);
+  disksWin.list.innerHTML = treeMarkup(disksWin, diskTree(status, disksWin.backupPool), '', true);
   disksWin.list.scrollTop = scrollTop;
 }
 

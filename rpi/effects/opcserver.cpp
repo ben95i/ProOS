@@ -9,6 +9,12 @@
 //
 // The refresh rate is derived from the LED count unless argv[4] overrides it.
 //
+// Brightness and the effect speed are read and written over the HTTP API on
+// 7892 (/brightness and b=, /speed and s=), as on fcproxy. The speed is sent on
+// to every connected effect (opcspeed.h), which runs its animation by it; below
+// real speed each change of picture is faded in (opcutils::FrameBlender), so
+// slow motion stays smooth.
+//
 // Pipeline per channel:
 //   8-bit input -> headroom-adaptive tone curve -> perceptual master scale
 //   (CIE L*) -> spatiotemporal dither -> 8-bit WS2812 value
@@ -144,6 +150,9 @@ double refreshOverrideHz = 0.0;
 
 // --- Shared State ---
 std::atomic<int> apiBrightnessLevel{255};
+// Real speed until the website sets another; like the brightness, it is not
+// kept over a restart.
+std::atomic<int> apiSpeedLevel{opcspeed::SPEED_LEVEL_REAL};
 std::atomic<uint32_t> frameSequence{0};
 ws2811_t ledStripDriver;
 
@@ -279,8 +288,19 @@ void runOpcReceiver() {
     std::vector<OpcClient> connectedClients;
     std::vector<pollfd> pollDescriptors;
     std::vector<uint8_t> readScratch(8192);
+    int sentSpeedLevel = apiSpeedLevel.load(std::memory_order_relaxed);
 
     while (opcutils::isRunning.load(std::memory_order_relaxed)) {
+        // A new speed goes to every effect at once. The effects send all the
+        // time, so poll() wakes often enough for a dragged slider.
+        const int currentSpeedLevel = apiSpeedLevel.load(std::memory_order_relaxed);
+        if (currentSpeedLevel != sentSpeedLevel) {
+            for (const OpcClient& client : connectedClients) {
+                opcutils::sendSpeedLevel(client.socketDescriptor, currentSpeedLevel);
+            }
+            sentSpeedLevel = currentSpeedLevel;
+        }
+
         pollDescriptors.clear();
         pollDescriptors.push_back(pollfd{listenSocket, POLLIN, 0});
         for (const OpcClient& client : connectedClients) {
@@ -305,6 +325,8 @@ void runOpcReceiver() {
                 }
                 opcutils::setSocketNoDelay(clientSocket);
                 opcutils::setSocketNonBlocking(clientSocket);
+                // a new effect starts at the speed every other one runs at
+                opcutils::sendSpeedLevel(clientSocket, sentSpeedLevel);
 
                 OpcClient newClient;
                 newClient.socketDescriptor = clientSocket;
@@ -489,18 +511,32 @@ int main(int argumentCount, char* argumentValues[]) {
     opcutils::dropProcessPrivileges(SECURITY_USER);
 
     HttpApiServer httpServer(HTTP_CONTROL_PORT, HTTP_RATE_LIMIT_MS);
-    httpServer.setCallbacks(
+    httpServer.addLevel(
+        "brightness", "b",
         []() -> int { return apiBrightnessLevel.load(std::memory_order_relaxed); },
         [](int newBrightnessLevel) -> void {
             apiBrightnessLevel.store(std::clamp(newBrightnessLevel, 0, 255),
                                      std::memory_order_relaxed);
+        });
+    httpServer.addLevel(
+        "speed", "s",
+        []() -> int { return apiSpeedLevel.load(std::memory_order_relaxed); },
+        [](int newSpeedLevel) -> void {
+            // Only stored: the receiver thread sends it on to the effects, and
+            // the render loop reads it for the blending.
+            apiSpeedLevel.store(opcspeed::clampSpeedLevel(newSpeedLevel),
+                                std::memory_order_relaxed);
         });
     httpServer.startServer();
 
     std::thread receiverThread(runOpcReceiver);
 
     std::vector<uint8_t> localRenderBuffer(static_cast<size_t>(frameByteCount), 0);
+    std::vector<uint8_t> blendedRenderBuffer(static_cast<size_t>(frameByteCount), 0);
     std::vector<uint8_t> ditheredBuffer(static_cast<size_t>(frameByteCount), 0);
+    opcutils::FrameBlender panelBlender;
+    panelBlender.takeFrame(localRenderBuffer.data(), localRenderBuffer.size(),
+                           std::chrono::steady_clock::now(), false);
     uint32_t lastFrameSequence = frameSequence.load(std::memory_order_acquire);
     bool renderPending = true;
 
@@ -513,6 +549,12 @@ int main(int argumentCount, char* argumentValues[]) {
             renderPending = true;
         }
 
+        // below real speed, each change of picture is faded in
+        const int currentSpeedLevel = apiSpeedLevel.load(std::memory_order_relaxed);
+        const double speedFactor = opcspeed::speedFactorForLevel(currentSpeedLevel);
+        const bool smoothing = speedFactor < 1.0;
+        const auto now = std::chrono::steady_clock::now();
+
         const uint32_t currentSequence = frameSequence.load(std::memory_order_acquire);
         if (currentSequence != lastFrameSequence) {
             {
@@ -521,11 +563,15 @@ int main(int argumentCount, char* argumentValues[]) {
                             static_cast<size_t>(frameByteCount));
             }
             lastFrameSequence = currentSequence;
+            panelBlender.takeFrame(localRenderBuffer.data(), localRenderBuffer.size(), now,
+                                   smoothing);
             renderPending = true;
         }
 
-        if (renderPending) {
-            const bool ditherIsSteady = panelDitherer.render(localRenderBuffer.data(),
+        if (renderPending || panelBlender.isFading()) {
+            const bool isFading = panelBlender.renderFrame(now, smoothing,
+                                                           blendedRenderBuffer.data());
+            const bool ditherIsSteady = panelDitherer.render(blendedRenderBuffer.data(),
                                                              scaledOutputTable,
                                                              ditheredBuffer.data());
 
@@ -541,9 +587,10 @@ int main(int argumentCount, char* argumentValues[]) {
             }
 
             ws2811_render(&ledStripDriver);
-            // WS2812s latch and hold, so once the dither settles there is
-            // nothing left to send until new data or a new brightness arrives.
-            renderPending = !ditherIsSteady;
+            // WS2812s latch and hold, so once the dither settles and no fade
+            // runs there is nothing left to send until new data or a new
+            // brightness arrives.
+            renderPending = !ditherIsSteady || isFading;
             pacer.noteFrameRendered();
         }
 

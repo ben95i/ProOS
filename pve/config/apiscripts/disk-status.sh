@@ -4,12 +4,15 @@
 ### runs as root ###
 ## The website's Disks window: writes the host's pools, their disks, the datasets, the
 ## ext4 file systems, each drive's SMART data and the datastore's ZFS snapshots into one
-## status file. The drives are the ones listed in drivesList, read with smartctl's JSON
-## output, every drive at once; a drive in standby is left asleep (-n standby).
+## status file. The drives are found, not listed: every whole disk in an imported pool
+## (an attached backup drive included) and every one holding a mounted file system of the
+## fsTypes types, read with smartctl's JSON output, every drive at once; a drive in
+## standby is left asleep (-n standby).
 ##
 ## Read only: it changes nothing on any drive or pool. smartctl is given only its read
-## options (-i -H -A and the selftest, error and ssd logs: no -s, -t, -X, -o, -S or
-## --set), only for a path under /dev/ that is a block device; zpool and zfs only
+## options (-i -H -A and the selftest, error and ssd logs, and -d sat to reach a drive
+## behind a USB bridge: no -s, -t, -X, -o, -S or --set), only for a path under /dev/
+## that is a block device; zpool and zfs only
 ## list and status; df, lsblk and readlink only read. Everything it writes, its
 ## temporary files included, goes into the RAM disk, which must be a tmpfs, so not even
 ## the boot pool is written.
@@ -44,7 +47,9 @@
 ##          <smart>|<temperature>|<power-on hours>|<power cycles>|<reallocated>|
 ##          <pending>|<uncorrectable>|<crc errors>|<load cycles>|<wear used %>|
 ##          <error log count>|<test type>|<test passed>|<test hours>|<test status>
-##       one per drive in drivesList: key its by-id name, disk its kernel name; power
+##       one per disk in an imported pool, in zpool status' order, then one per other
+##       disk holding a mounted file system of the fsTypes types: key
+##       its by-id name (its kernel name when it has none), disk its kernel name; power
 ##       active, standby (asleep, so nothing else read) or missing (no answer);
 ##       capacity in bytes; rotation in rpm, 0 for an SSD; smart PASSED, FAILED or -;
 ##       the counts are the raw values of attributes 5, 197, 198, 199 and 193; wear used
@@ -65,8 +70,6 @@
 cmd="${1}"
 ramDisk="${2}"
 
-## the drives read with smartctl, one /dev/disk/by-id path per line
-drivesList="/usr/lib/drives.txt"
 ## the dataset whose snapshots are listed
 snapshotDataset="tank/datastore"
 ## zfs-auto-snapshot's cron files, read for each label's --keep
@@ -79,6 +82,8 @@ snapshotCronFiles=(
 )
 ## the file system types listed besides ZFS
 fsTypes="ext4"
+## df's options picking those types: "--type=ext4"
+fsTypeOptions="--type=${fsTypes// / --type=}"
 ## seconds one drive's smartctl read may take
 smartSeconds=20
 ## seconds disks_status waits for another disks_status to finish writing
@@ -307,9 +312,8 @@ function DATASET_ROWS() {
 ## Prints an FS row for each mounted file system of the fsTypes types (see the top).
 function FS_ROWS() {
   local fsSource fsType fsSize fsUsed fsAvail fsMount
-  local typeOption="--type=${fsTypes// / --type=}"
   # shellcheck disable=SC2086
-  df -B1 --output=source,fstype,size,used,avail,target $typeOption 2>/dev/null | tail -n +2 \
+  df -B1 --output=source,fstype,size,used,avail,target $fsTypeOptions 2>/dev/null | tail -n +2 \
     | while read -r fsSource fsType fsSize fsUsed fsAvail fsMount; do
       if [ -z "$fsMount" ]; then
         continue
@@ -320,8 +324,100 @@ function FS_ROWS() {
 
 ## Drives ##
 
-## Reads every drive in drivesList with smartctl at once, then prints each one's DISK row
-## and its ATTR rows (see the top), in the list's order.
+## Prints the /dev/disk/by-id path of a whole disk by its kernel name, the first that is
+## not a wwn- name, or /dev/<name> when it has none.
+## Usage: DISK_ID_PATH sdc   -> /dev/disk/by-id/usb-WD_Elements_25A3_5758-0:0
+function DISK_ID_PATH() {
+  local diskName="$1"
+  local idPath
+  local idName
+  local wwnPath=""
+  for idPath in /dev/disk/by-id/*; do
+    idName=$(basename -- "$idPath")
+    if [[ "$idName" == *-part* ]]; then
+      continue
+    fi
+    if [ "$(readlink -f "$idPath")" != "/dev/$diskName" ]; then
+      continue
+    fi
+    if [[ "$idName" == wwn-* ]]; then
+      if [ -z "$wwnPath" ]; then
+        wwnPath="$idPath"
+      fi
+      continue
+    fi
+    echo "$idPath"
+    return
+  done
+  if [ -n "$wwnPath" ]; then
+    echo "$wwnPath"
+    return
+  fi
+  echo "/dev/$diskName"
+}
+
+## Prints the path of each device in an imported pool's config, one per line: the first
+## column of zpool status -P's device lines only, so a note's path ("was /dev/sdh1") is
+## not taken for a device.
+function POOL_DEVICE_PATHS() {
+  zpool status -P 2>/dev/null | awk '$1 ~ /^\/dev\// { print $1 }'
+}
+
+## Prints the /dev/disk/by-id path of each whole disk the window shows, once each, one
+## per line: every disk in an imported pool, in zpool status' order (a pool on
+## partitions gives its whole disks), then every disk holding a mounted file system of
+## the fsTypes types. A pool device whose disk is gone has no disk to read, and is
+## shown only in its pool's config.
+## Usage: DRIVE_PATHS
+##   -> /dev/disk/by-id/ata-INTEL_SSDSC2KB480G8_PHYF00540242480BGN
+##      /dev/disk/by-id/ata-WD_Blue_SA510_2.5_1TB_235060800779
+function DRIVE_PATHS() {
+  local seenDisks=" "
+  local devicePath
+  local diskName
+  local fsSources
+  # shellcheck disable=SC2086
+  fsSources=$(df --output=source $fsTypeOptions 2>/dev/null | tail -n +2)
+  while IFS= read -r devicePath; do
+    if [ -z "$devicePath" ]; then
+      continue
+    fi
+    diskName=$(DISK_NAME "$devicePath")
+    if [ -z "$diskName" ]; then
+      continue
+    fi
+    if [[ "$seenDisks" == *" $diskName "* ]]; then
+      continue
+    fi
+    seenDisks+="$diskName "
+    DISK_ID_PATH "$diskName"
+  done <<< "$(POOL_DEVICE_PATHS; echo "$fsSources")"
+}
+
+## Reads one drive's SMART data as smartctl's JSON into a file, with its read options
+## only. A drive behind a USB bridge smartctl does not know answers with no SMART status,
+## so one that answered that way (not asleep, not silent) is asked again as a SATA drive
+## (-d sat), and that answer is kept when it has a SMART status.
+## Usage: SMART_READ <drive path> <JSON file>
+function SMART_READ() {
+  local drivePath="$1"
+  local smartFile="$2"
+  local satFile="$smartFile.sat"
+  local smartOptions=( --json -n standby -i -H -A -l selftest -l error -l ssd )
+  local retryTest='.smart_status == null and ([.smartctl.messages[]?.string] | any(test("STANDBY")) | not)'
+  timeout "$smartSeconds" smartctl "${smartOptions[@]}" "$drivePath" > "$smartFile" 2>/dev/null
+  if [ ! -s "$smartFile" ] || ! jq -e "$retryTest" "$smartFile" > /dev/null 2>&1; then
+    return
+  fi
+  timeout "$smartSeconds" smartctl "${smartOptions[@]}" -d sat "$drivePath" > "$satFile" 2>/dev/null
+  if jq -e '.smart_status != null' "$satFile" > /dev/null 2>&1; then
+    mv -f "$satFile" "$smartFile"
+  fi
+  rm -f "$satFile"
+}
+
+## Reads every drive DRIVE_PATHS finds with smartctl at once, then prints each one's
+## DISK row and its ATTR rows (see the top), in that order.
 function DISK_ROWS() {
   local smartDir
   local drivePath
@@ -331,18 +427,13 @@ function DISK_ROWS() {
   local smartFile
   local smartFields
   local attributeLine
+  local foundPath
   local drivePaths=()
-  if [ ! -r "$drivesList" ]; then
-    echo "drive list '$drivesList' not found!" >&2
-    return
-  fi
-  while IFS= read -r drivePath; do
-    drivePath="${drivePath%%#*}"
-    drivePath="${drivePath//[[:space:]]/}"
-    if [ -n "$drivePath" ]; then
-      drivePaths+=("$drivePath")
+  while IFS= read -r foundPath; do
+    if [ -n "$foundPath" ]; then
+      drivePaths+=("$foundPath")
     fi
-  done < "$drivesList"
+  done <<< "$(DRIVE_PATHS)"
   smartDir=$(MAKE_TEMP_DIR)
   if [ -z "$smartDir" ]; then
     echo "$(date '+%F %T') disks_status: no temporary folder for the drives' reads" >&2
@@ -351,8 +442,7 @@ function DISK_ROWS() {
   for drivePath in "${drivePaths[@]}"; do
     ## only a block device under /dev/ is read; anything else is listed as missing
     if [[ "$drivePath" == /dev/* ]] && [ -b "$drivePath" ]; then
-      timeout "$smartSeconds" smartctl --json -n standby -i -H -A -l selftest -l error -l ssd \
-        "$drivePath" > "$smartDir/$driveIndex.json" 2>/dev/null &
+      SMART_READ "$drivePath" "$smartDir/$driveIndex.json" &
     fi
     driveIndex=$(( driveIndex + 1 ))
   done

@@ -59,7 +59,9 @@ export function loadGaugeTemplate(gaugeId) {
 export class LoadGauge {
   // config: win (the window element), gaugeId (loadGaugeTemplate's), parts (the elements
   // the gauge stands in place of), states (above), expectedMs (a usual read, which fills
-  // two thirds of the waiting bar), slowMs (a read waiting this long draws 'slow')
+  // two thirds of the waiting bar), slowMs (a read waiting this long draws 'slow'), and
+  // optional keepSize (true: the window keeps the size it was given while the gauge shows,
+  // the gauge centred in it, as the backup wizard's drive view does)
   constructor(config) {
     this.win = config.win;
     this.element = document.getElementById(config.gaugeId);
@@ -68,6 +70,7 @@ export class LoadGauge {
     this.states = config.states;
     this.expectedMs = config.expectedMs;
     this.slowMs = config.slowMs;
+    this.keepSize = Boolean(config.keepSize);
     this.icon = this.element.querySelector('.load-gauge__icon');
     this.word = this.element.querySelector('.load-gauge__word');
     this.line = this.element.querySelector('.load-gauge__line');
@@ -82,7 +85,7 @@ export class LoadGauge {
     this.hideParts();
   }
 
-  // Hides the title and the parts, and gives the window the gauge's size.
+  // Hides the title and the parts, and gives the window the gauge's size (unless keepSize).
   hideParts() {
     this.shown = true;
     this.element.style.display = '';
@@ -90,7 +93,9 @@ export class LoadGauge {
     this.parts.forEach(part => {
       part.style.display = 'none';
     });
-    Object.assign(this.win.style, LOADING_WINDOW_SIZE);
+    if (!this.keepSize) {
+      Object.assign(this.win.style, LOADING_WINDOW_SIZE);
+    }
   }
 
   // Shows the title and the parts in the gauge's place, the window back at its own size.
@@ -101,6 +106,9 @@ export class LoadGauge {
     this.parts.forEach(part => {
       part.style.display = '';
     });
+    if (this.keepSize) {
+      return;
+    }
     Object.keys(LOADING_WINDOW_SIZE).forEach(property => {
       this.win.style[property] = '';
     });

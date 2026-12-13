@@ -40,14 +40,15 @@ int main(int argumentCount, char** argumentValues) {
         singleRandomValue = randomDistribution(randomGeneratorStream);
     }
 
-    auto applicationExecutionStartTime = std::chrono::steady_clock::now();
+    // the animation's time, run at the speed the website sets
+    EffectClock effectClock(networkDisplayClient);
 
     while (true) {
         auto frameRenderStartTime = std::chrono::steady_clock::now();
         // Time stays a double and every phase is wrapped to one period before it is
         // narrowed: a float running total loses its fine steps after about a day,
         // which made the animation visibly jerky.
-        double rawElapsedSecondsCount = std::chrono::duration<double>(frameRenderStartTime - applicationExecutionStartTime).count();
+        double rawElapsedSecondsCount = effectClock.elapsedSeconds();
         double scaledElapsedSeconds = rawElapsedSecondsCount * 0.6;
         float colorWavePhase = static_cast<float>(std::fmod(scaledElapsedSeconds / 4.0, 1.0));
         float regionWavePhase = static_cast<float>(std::fmod(scaledElapsedSeconds / 10.0, 1.0));

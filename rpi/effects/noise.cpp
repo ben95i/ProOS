@@ -575,15 +575,16 @@ int main(int argumentCount, char** argumentValues) {
     float layoutLogicalHeight = static_cast<float>(hardwareDisplayLayout.getLogicalHeight());
     
     AnimationEngine visualAnimationEngine;
-    auto baselineStartupTime = std::chrono::steady_clock::now();
+    // the animation's time, run at the speed the website sets
+    EffectClock effectClock(networkPixelsClient);
     int targetFrameDelayMilliseconds = MILLISECONDS_PER_SECOND / TARGET_ANIMATION_FPS;
     auto frameDelayDuration = std::chrono::milliseconds(targetFrameDelayMilliseconds);
 
     // Infinite render loop
     while (true) {
         auto renderedFrameStartTime = std::chrono::steady_clock::now();
-        auto elapsedTimeDifference = renderedFrameStartTime - baselineStartupTime;
-        double elapsedMillisecondsCount = std::chrono::duration<double, std::milli>(elapsedTimeDifference).count();
+        double elapsedAnimationSeconds = effectClock.elapsedSeconds();
+        double elapsedMillisecondsCount = elapsedAnimationSeconds * MILLISECONDS_PER_SECOND;
 
         visualAnimationEngine.generateFramePayload(
             layoutPixels,

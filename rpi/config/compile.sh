@@ -100,9 +100,10 @@ if [ ! -e "/usr/local/include/ws2811/ws2811.h" ]; then
 fi
 
 ## Servers ############################################
-# opcutils holds the OPC framing, socket, brightness and dither code shared by
-# opcserver and fcproxy.
-SHARED_DEPS="$LED_EF/opcutils.cpp $LED_EF/opcutils.h \
+# opcutils holds the OPC framing, socket, brightness, blending and dither code
+# shared by opcserver and fcproxy; opcspeed.h the effect speed they share with
+# the effects.
+SHARED_DEPS="$LED_EF/opcutils.cpp $LED_EF/opcutils.h $LED_EF/opcspeed.h \
              $LED_EF/httpapiserver.cpp $LED_EF/httpapiserver.h"
 
 build "OPC to WS2812B Program" "$LED_EF/opcserver.cpp" "$LED_EF/opcserver" \
@@ -110,17 +111,20 @@ build "OPC to WS2812B Program" "$LED_EF/opcserver.cpp" "$LED_EF/opcserver" \
       "$LED_EF/opcserver.cpp" "$LED_EF/opcutils.cpp" "$LED_EF/httpapiserver.cpp" \
       -o "$LED_EF/opcserver" -lws2811 -lpthread
 
-build "Brightness Proxy Program" "$LED_EF/fcproxy.cpp" "$LED_EF/fcproxy" \
+build "Brightness and Speed Proxy Program" "$LED_EF/fcproxy.cpp" "$LED_EF/fcproxy" \
   g++ -std=c++17 -O3 -march=native -mtune=native \
       "$LED_EF/fcproxy.cpp" "$LED_EF/opcutils.cpp" "$LED_EF/httpapiserver.cpp" \
       -o "$LED_EF/fcproxy" -lpthread
 
-archive_deps $SHARED_DEPS
+# opcspeed.h is archived after the effects instead: archived here, the effects
+# below would see it unchanged and keep binaries built on the old one.
+archive_deps "$LED_EF/opcutils.cpp" "$LED_EF/opcutils.h" \
+             "$LED_EF/httpapiserver.cpp" "$LED_EF/httpapiserver.h"
 SHARED_DEPS=""
 
 ## LED Effects ########################################
-# Every effect links ledlayout.cpp and opcclient.cpp, so a change to either
-# rebuilds the whole list below.
+# Every effect links ledlayout.cpp and opcclient.cpp (which includes
+# opcspeed.h), so a change to any of them rebuilds the whole list below.
 # mp4toleds links only the OpenCV core and videoio modules, so the Pi needs
 # libopencv-core-dev and libopencv-videoio-dev rather than all of libopencv-dev
 # (whose opencv4.pc lists every module). Some of OpenCV's headers sit under the
@@ -128,7 +132,7 @@ SHARED_DEPS=""
 OPENCV_LIBS="-I/usr/include/opencv4 -I/usr/include/$(gcc -dumpmachine)/opencv4 \
              -lopencv_core -lopencv_videoio"
 SHARED_DEPS="$LED_EF/ledlayout.cpp $LED_EF/ledlayout.h \
-             $LED_EF/opcclient.cpp $LED_EF/opcclient.h"
+             $LED_EF/opcclient.cpp $LED_EF/opcclient.h $LED_EF/opcspeed.h"
 
 #      description                      name        flags                  libs
 effect "LED Text Scrolling Program"     textscroll  "-O3 -Wall"            ""

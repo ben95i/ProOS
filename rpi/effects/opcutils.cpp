@@ -116,6 +116,14 @@ bool sendAll(int socketDescriptor, const void* data, size_t length, int timeoutM
     return true;
 }
 
+bool sendSpeedLevel(int socketDescriptor, int speedLevel) {
+    uint8_t speedMessage[opcspeed::SPEED_MESSAGE_BYTES];
+    opcspeed::writeSpeedMessage(speedMessage, speedLevel);
+    const ssize_t written = send(socketDescriptor, speedMessage, sizeof(speedMessage),
+                                 MSG_NOSIGNAL | MSG_DONTWAIT);
+    return written == static_cast<ssize_t>(sizeof(speedMessage));
+}
+
 int createListenSocket(uint32_t hostOrderAddress, uint16_t port, int backlog) {
     const int listenSocket = socket(AF_INET, SOCK_STREAM, 0);
     if (listenSocket < 0) {
@@ -435,6 +443,118 @@ bool Ditherer::render(const uint8_t* source, const uint32_t scaleTable[256], uin
     }
 
     return changeAccumulator == 0;
+}
+
+// ---------------------------------------------------------------------------
+// Frame blending
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// code -> its light, 0-1, under BLEND_LIGHT_GAMMA: lightForCode()[255] == 1.0
+const float* lightForCode() {
+    static const std::vector<float> lightTable = []() {
+        std::vector<float> table(256);
+        for (int code = 0; code < 256; ++code) {
+            const float codeFraction = static_cast<float>(code) / 255.0f;
+            table[code] = std::pow(codeFraction, BLEND_LIGHT_GAMMA);
+        }
+        return table;
+    }();
+    return lightTable.data();
+}
+
+// light, 0-1 -> the nearest code: codeForLight(0.5f) -> 194
+uint8_t codeForLight(float light) {
+    const float clampedLight = std::clamp(light, 0.0f, 1.0f);
+    const float codeFraction = std::pow(clampedLight, 1.0f / BLEND_LIGHT_GAMMA);
+    const float code = codeFraction * 255.0f;
+    return static_cast<uint8_t>(std::lround(code));
+}
+
+}  // namespace
+
+void FrameBlender::takeFrame(const uint8_t* frame, size_t length, TimePoint now, bool smoothing) {
+    if (frame == nullptr || length == 0) {
+        return;
+    }
+    if (length != targetFrame_.size()) {
+        targetFrame_.assign(frame, frame + length);
+        fadeFrom_ = targetFrame_;
+        mixScratch_.assign(length, 0);
+        fading_ = false;
+        hasChanged_ = false;
+        return;
+    }
+    if (std::memcmp(frame, targetFrame_.data(), length) == 0) {
+        return;  // the same picture sent again
+    }
+
+    const bool hadChanged = hasChanged_;
+    const double secondsSinceLastChange =
+        std::chrono::duration<double>(now - lastChange_).count();
+    lastChange_ = now;
+    hasChanged_ = true;
+
+    const bool isStep = hadChanged && secondsSinceLastChange > 0.0 &&
+                        secondsSinceLastChange <= BLEND_LONGEST_STEP_SECONDS;
+    if (!smoothing || !isStep) {
+        targetFrame_.assign(frame, frame + length);
+        fading_ = false;
+        return;
+    }
+
+    // The new fade starts from what is on show now, which is part way through
+    // the last fade when a change comes early, so nothing jumps.
+    if (fading_) {
+        const double fadeElapsed = std::chrono::duration<double>(now - fadeStart_).count();
+        const double fadeProgress = std::min(1.0, fadeElapsed / fadeSeconds_);
+        mixFrame(static_cast<float>(fadeProgress), mixScratch_.data());
+        fadeFrom_.swap(mixScratch_);
+    } else {
+        fadeFrom_ = targetFrame_;
+    }
+    targetFrame_.assign(frame, frame + length);
+    fadeStart_ = now;
+    fadeSeconds_ = secondsSinceLastChange;
+    fading_ = true;
+}
+
+bool FrameBlender::renderFrame(TimePoint now, bool smoothing, uint8_t* output) {
+    const size_t length = targetFrame_.size();
+    if (length == 0) {
+        return false;
+    }
+    if (fading_ && smoothing) {
+        const double fadeElapsed = std::chrono::duration<double>(now - fadeStart_).count();
+        const double fadeProgress = fadeElapsed / fadeSeconds_;
+        if (fadeProgress < 1.0) {
+            mixFrame(static_cast<float>(std::max(0.0, fadeProgress)), output);
+            return true;
+        }
+    }
+    // the fade has ended, or the speed went back up to real time in the middle of it
+    fading_ = false;
+    std::memcpy(output, targetFrame_.data(), length);
+    return false;
+}
+
+void FrameBlender::mixFrame(float progress, uint8_t* output) const {
+    const float* const lightTable = lightForCode();
+    const size_t length = targetFrame_.size();
+    for (size_t byteIndex = 0; byteIndex < length; ++byteIndex) {
+        const uint8_t fromCode = fadeFrom_[byteIndex];
+        const uint8_t toCode = targetFrame_[byteIndex];
+        if (fromCode == toCode) {
+            output[byteIndex] = toCode;
+            continue;
+        }
+        const float fromLight = lightTable[fromCode];
+        const float toLight = lightTable[toCode];
+        const float lightChange = toLight - fromLight;
+        const float mixedLight = fromLight + (lightChange * progress);
+        output[byteIndex] = codeForLight(mixedLight);
+    }
 }
 
 // ---------------------------------------------------------------------------

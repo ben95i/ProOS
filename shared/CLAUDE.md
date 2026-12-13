@@ -73,6 +73,7 @@ All menu code is in `dropdowns.js` (`styles/dropdowns.css`). Menus are filled fr
 | `link` | Opens a URL |
 | `ledeffectmenu` · `relaxmenu` · `relaxactive` · `relaxstop` | LED effects, relax sounds |
 | `pixelsmore` | Opens the Pixels window through the `openPixels` hook (server only) |
+| `pixelsbrightness` · `pixelsspeed` | The Pixels Control menu's sliders between their icons (`PIXELS_SLIDERS`); send `fc_set_<n>` / `fc_speed_set_<n>` as a `slider` row does |
 
 ## Page features
 
@@ -96,7 +97,7 @@ Every top bar icon takes the `.nav-icon` class, which sets its size and spacing 
 ### Pixels
 
 - **Colors**: the colour prompt, sending `leds hex …`.
-- **Control**: Off, Pause, a brightness slider and, on the server, More..., which opens the Pixels window (`pixels.js`). It lists every LED host from `fc_host_list` and asks each for `fc_host_status` at once, so one host being down holds up nothing. Each host gets its own brightness slider (`fc_host_set_<n>`, throttled). Refresh re-reads the list and statuses and updates the boxes in place while the host list is unchanged.
+- **Control**: Off, Pause, a brightness slider (`fc_set_<n>`) and under it a speed slider (`fc_speed_set_<n>`), read together from `fc_leds` (`<brightness>~<speed>`), and on the server More..., which opens the Pixels window (`pixels.js`). Each slider sits between two icons, dim and bright bulbs, a turtle and a rabbit (`PIXELS_SLIDERS` in `dropdowns.js`, drawn by `makeIconSlider()` in `utils.js`), so the menu is drawn wider than its button. The speed's middle, 128 (`PIXELS_SPEED_REAL`), is real speed: a line marks it, and a drag within 6 of it lands on it; left slows the effects down, right speeds them up (`rpi/effects/opcspeed.h`, see `../README.md`, *Effect speed*). A Pi deployed before the speed answers no speed, and its slider is left off. The Pixels window lists every LED host from `fc_host_list` and asks each for `fc_host_status` at once, so one host being down holds up nothing. Each host gets its own labelled Brightness and Speed sliders with the same icons (`fc_host_set_<n>`, `fc_host_speed_set_<n>`, throttled); a host that gives no speed shows its Speed greyed at real speed. Refresh re-reads the list and statuses and updates the boxes in place while the host list is unchanged.
 - **Animated**: the effects in `LED_EFFECTS` (`showLedEffectMenu()`); TextScroll opens the LED text scroller. The server picks Shuffle from `ledShuffle`, so every host plays the same effect.
 
 Effects, Off, Pause and the scroller go through `sendLeds()` in `dropdowns.js`, which names any LED host that did not answer.
@@ -122,8 +123,8 @@ The main panel holds: Scanner, Archive Attach / Detach, Upload, and buttons that
 
 **Archive.** Attach and Detach (`mnt_arch_region`, `unmnt_arch_region`) are followed in a dialog over the options window (the lists window's dialog style), through `GET /api/svrcmd`:
 
-- Attach first asks for the Archive password. Unlock replaces the password dialog with the loading gauge (`LoadGauge`, see *Styling*), writes the password to `ram/fusearch.save.txt`, then runs `mnt_arch_region`. Detach shows the gauge at once.
-- The gauge draws each step the host prints (`@STEP|<state>|<n>|<count>|<detail>`, its bar at `n ÷ (count + 1)`) and stays on the result (`@RESULT|<state>|<detail>`: Attached, Detached, Not Attached, In Use, Wrong Password, Failed) at a full bar; the line formats are in `../README.md`, *Website → host commands*. States are in `ARCHIVE_STATES`. A host run that ends with no result, a stream cut short or an error answer is shown as Failed or No Answer and reported through `error.js`.
+- Attach first asks for the Archive password (titled Archive, the box saying Enter password). Unlock replaces the password dialog with the loading gauge (`LoadGauge`, see *Styling*), writes the password to `ram/fusearch.save.txt`, then runs `mnt_arch_region`. Detach shows the gauge at once.
+- The gauge draws each step the host prints (`@STEP|<state>|<n>|<count>|<detail>`, its bar at `n ÷ (count + 1)`) and stays on the result (`@RESULT|<state>|<detail>`: Attached, Detached, Not Attached, In Use, Unlock Failed (a wrong password, shown with no line), Failed) at a full bar; the line formats are in `../README.md`, *Website → host commands*. States are in `ARCHIVE_STATES`. A host run that ends with no result, a stream cut short or an error answer is shown as Failed or No Answer and reported through `error.js`.
 - While waiting on the other Archive command (another user's run holds `regions.out.save.txt`), the gauge says so.
 - One runs at a time from the page. Close (or closing the options window) leaves it running on the host and followed; Attach or Detach pressed meanwhile shows its progress again. Closing a finished one forgets it, and closing the options window clears the password box.
 
@@ -138,8 +139,8 @@ The main panel holds: Scanner, Archive Attach / Detach, Upload, and buttons that
 `backup.js` (`openBackupWizard({ onBack })`, `styles/backup.css`) runs every backup as a host job (`tank-backup.sh`, see `../README.md`, *Backup jobs*) through `/api/backup/…`.
 
 - **Gauge**: the running job's phase and percent, the last job's result, or the drives' state (`loading`, `offline`, `running`, `finished`, `ready`, `locked`, `nodrives`).
-- **Stages**: Backup type (external drives or VMs/LXCs) → Attach drive(s) (a check button that asks the host to scan, `POST /api/backup/status`) → Unlock drives (passphrase; every pool shares one, so a wrong one leaves all locked; each unlocked pool shows its free space, yellow under `LOW_SPACE_FRACTION`, 10%) → Back-up (Standard or Checksum, an Eject when finished switch, per-share or per-guest progress, Cancel) → Eject drives. Picking VMs/LXCs hides Attach and Unlock, and hides Eject too unless drives are unlocked.
-- **Log**: the job's events as sentences, plus the drive scans the wizard asked for (the host logs nothing for those), and each file a share's rsync changed (the first 1000 per share).
+- **Stages**: Backup type (external drives or VMs/LXCs) → Attach drive(s) (a check button that asks the host to scan, `POST /api/backup/status`) → Unlock drives (passphrase; every pool shares one, so a wrong one leaves all locked; each unlocked pool shows its free space, yellow under `LOW_SPACE_FRACTION`, 10%; its icon and name, glowing under the pointer, open its details) → Back-up (Standard or Checksum, an Eject when finished switch, per-share or per-guest progress, Cancel) → Eject drives. Picking VMs/LXCs hides Attach and Unlock, and hides Eject too unless drives are unlocked.
+- **Log**: the info button in the gauge's corner swaps the line and the gauge for the log, which fills the window at the size it had, titled Backup Log; Back returns to the line and the gauge. It holds the job's events as sentences, plus the drive scans the wizard asked for (the host logs nothing for those), and each file a share's rsync changed (the first 1500 per share).
 
 `BackupFlow` reads `/api/backup/status` and `/api/backup/log` on opening, after each action and on Refresh (which reads what the host last wrote and asks it for nothing). It polls every second only while the host is busy:
 
@@ -148,7 +149,9 @@ The main panel holds: Scanner, Archive Attach / Detach, Upload, and buttons that
 - a requested job has not begun (an exception after 20 s);
 - a scan is awaited.
 
-Idle, it reads nothing. Until the new status lands, `@POOL` outcomes stand in for the pools' state. A job keeps running when the wizard closes, and a wizard opened later reads the whole log and picks it up. The API refuses a start while another job runs, and a second press while a start is in flight sends nothing.
+Idle, it reads nothing. Until the new status lands, `@POOL` outcomes stand in for the pools' state.
+
+**Drive details.** Pressing an unlocked drive opens the Disks window as that drive's view (`openDisksWindow({ backupPool, frame, onBack, onClose })`) in the wizard's place, the wizard hidden but still reading. `frame` is the wizard's size, which the view keeps throughout, its loading gauge centred in it (`LoadGauge`'s `keepSize`), so the window never changes size between the two. The view shows the pool alone, a Backup node first under it (the last backup, the shares, free space and size, the pool's ZFS health, the `<pool>/extbkp` mount point, its scrub and its data errors, drawn unshaded), then its devices, each disk open to its SMART data, every open row and detail unshaded. Back shows the wizard again; Close, or closing the wizard, closes both. A job keeps running when the wizard closes, and a wizard opened later reads the whole log and picks it up. The API refuses a start while another job runs, and a second press while a start is in flight sends nothing.
 
 ### VMs window
 
@@ -164,10 +167,11 @@ It reads `GET /api/vms/status` on opening, after each action, on Refresh, and 5 
 
 `disks.js` (`openDisksWindow({ onBack })`, `styles/disks.css`) shows the host's pools, vdevs, datasets, ext4 file systems, drives with SMART data, and the `tank/datastore` snapshots, as one tree, from `GET /api/disks/status` (`disk-status.sh`, see `../README.md`, *Disks window status*).
 
-- The pools come first (with their vdevs, disks, datasets and, in the pool holding `tank/datastore`, the snapshots grouped by zfs-auto-snapshot label with each label's keep count), then the ext4 file systems, then "Other drives" (drives in `drives.txt` that are in no pool).
-- Pressing a drive shows its SMART summary, and "All attributes" shows its table.
+- The pools come first (with their vdevs, disks, datasets and, in the pool holding `tank/datastore`, the snapshots grouped by zfs-auto-snapshot label with each label's keep count), then the ext4 file systems, then "Other drives" (a drive the host read that is in neither, kept as a fallback). The host finds the drives itself (`DRIVE_PATHS` in `disk-status.sh`), with no list to keep.
+- Pressing a drive shows its serial number and firmware over its SMART summary (the row itself shows no serial), and "All attributes" shows its table.
 - `diskHealth()` decides health. A drive fails on SMART FAILED, a pending or uncorrectable sector, an attribute failing now, or a ZFS state not ONLINE. It warns on reallocated sectors, logged errors, CRC errors, heat (50 °C disk / 65 °C SSD), a failed self-test, wear past 90%, or ZFS errors.
 - `hasReading()` hides readings a drive does not give, and zeros, except error counts, where 0 is a real reading. Temperatures are shown in °F (`fahrenheitText()`).
+- The backup wizard opens it as one backup drive's view (see *Backup wizard*, *Drive details*); `disk-status.sh` reads SMART for the disks of every imported pool, so an attached backup drive's disks show here too.
 - The width is measured after each read with every node open (`fitWindowWidth()`), so expanding never resizes the window; what is open stays open across a Refresh.
 
 It reads on opening and on Refresh only; a press during a read joins it.
@@ -345,7 +349,7 @@ Every query value must match `[A-Za-z0-9_.#%@&-]*`, or the route answers 400. Th
 | --- | --- | --- |
 | `server.js` | (entry) | The app, core routes, query validation, `safePath()` |
 | `controller.js` | `executeMain` | Command dispatch, room transmitters and Picos, scenes, room status, server commands |
-| `ledparser.js` | `OPCLEDparser` | Fans an LED command out to every `ledHosts` host, one queue per host with one request in flight; a newer `fc_set` or scene command replaces the waiting one of its kind. `fc_set` and `hex` answer `OK` at once; others wait up to 1.5 s, then answer `OK` or `No answer from <names>`. `fc_host_list` → `[{ url, name }]`; `fc_host_status` / `fc_host_set_<n>` (host name as `var`) pass on one host's `fc_status` (`{ effect, state, color, brightness }`) or set its brightness. Server only: Pis install `rpi/ledparser.js` over it |
+| `ledparser.js` | `OPCLEDparser` | Fans an LED command out to every `ledHosts` host, one queue per host with one request in flight; a newer `fc_set` (brightness), `fc_speed_set` (speed) or scene command replaces the waiting one of its kind. `fc_set`, `fc_speed_set` and `hex` answer `OK` at once; others wait up to 1.5 s, then answer `OK` or `No answer from <names>`. `fc_leds` answers the first host's `<brightness>~<speed>`. `fc_host_list` → `[{ url, name }]`; `fc_host_status` / `fc_host_set_<n>` / `fc_host_speed_set_<n>` (host name as `var`) pass on one host's `fc_status` (`{ effect, state, color, brightness, speed }`, speed null from a Pi deployed before it) or set its brightness or speed. Server only: Pis install `rpi/ledparser.js` over it |
 | `weather.js` | `runWeatherWidget` | Open-Meteo for the place in `weather.json`, cached 5 min |
 | `sitelookup.js` · `favicon.js` | `runSiteLookup` · `runFaviconLookup` | A page's title and a 24 × 24 PNG favicon (URL-safe base64) for a new bookmark; `{ title: "", icon: "" }` on failure |
 | `sysinfo.js` | `registerSysinfoRoutes` | `/etc/os-release`, `/proc/meminfo` (container-scoped via lxcfs), CPU model from `os.cpus()` or the board from `/proc/device-tree/model`, CPU use over `CPU_SAMPLE_MS` (500 ms). Same file on the server and every Pi |
@@ -452,7 +456,7 @@ Each feature bigger than a room button is its own module; anything two modules n
 | Pico | `picoRequestQueue(target)`, `picoReplyError(reply, xmitPrefix, offlineText)` with `PICO_REFUSED`, `PICO_NO_REPLY`, `PICO_CMD_ERROR`, `parsePicoNumber`, `readPicoLog` |
 | Files | `fileURL`, `readFile`, `writeFile` (retried after 250 and 750 ms on a dropped connection or 502–504), `savePOST`, `sendFileBeacon`, `reportFileFailure(what)` |
 | Text | `splitMenuData`, `fileRows`, `cleanString`, `boundedText`, `splitByDelimiter`, `isNumeric`, `uptimeText`, `sizeText`, `fahrenheit`, `fahrenheitText`, `cpuShortName`, `menuRow`, `indicator` |
-| DOM | `html` tag, `makeElement`, `svgElement`, `promptWindow` (with `SNAPPED_WINDOW_CLASS`, `SETTINGS_WINDOW_CLASS` or `EVEN_WINDOW_CLASS`), `TRIMMED_TEXT_CLASS`, `swatchesTemplate`, `markSwatches`, `onButtons`, `setSpinner`, `showSpinner`, `classDisplay`, `setDisplayById`, `GoToExtPage` |
+| DOM | `html` tag, `makeElement`, `svgElement`, `promptWindow` (with `SNAPPED_WINDOW_CLASS`, `SETTINGS_WINDOW_CLASS` or `EVEN_WINDOW_CLASS`), `TRIMMED_TEXT_CLASS`, `swatchesTemplate`, `markSwatches`, `makeIconSlider` (a wide slider between a low and a high icon, with an optional resting value it marks and snaps to), `onButtons`, `setSpinner`, `showSpinner`, `classDisplay`, `setDisplayById`, `GoToExtPage` |
 | Buttons | `registerListeners`, `dispatchRegisteredListener`, `gridButtonTemplate`, `dropdownButtonTemplate`, `closeButtonTemplate` (keeps the newest `onClose` when redrawn), `textBoxTemplate`, `windowTitleTemplate`, `setWindowTitle` |
 | Colour | `hexToRgb`, `rgbToHex`, `hsvToRgb`, `rgbToHsv`, `mapNumber` |
 | Search and drag | `searchRowElement`, `searchTerm`, `searchMatches`, `DragSort` |
@@ -499,7 +503,7 @@ On the host, `www-minify.sh` combines them, in this order, into `styles/site.css
 
 **Progress bar.** `.progress_grid` holding `.bar_progress` (`main.css`), its width the percent and its colour `--bar-color`. It is hidden until a window shows it; each window sets the bar's size. Used by upload, the volume popup, the backup gauge and the loading gauge.
 
-**Loading gauge.** The VMs, UPS, Disks and Status windows show `LoadGauge` (`loadGaugeTemplate(gaugeId)`) alone until their first read lands, at `--load-gauge-window-width`; the Server window's Archive dialog shows it throughout, with no parts to give way to. The window drives it with `start()`, `step(state, percent, fill)` (a job's step, for the Archive), `show(state)`, `finish(state, fill, onShown)` and `destroy()`. While waiting, the bar eases towards 90% based on `expectedMs`, and switches to the `slow` state after `slowMs`. Each window defines its states in `LOAD_STATES` (an icon, a word, a line and a tone; `failed` turns the bar red, `warn` yellow).
+**Loading gauge.** The VMs, UPS, Disks and Status windows show `LoadGauge` (`loadGaugeTemplate(gaugeId)`) alone until their first read lands, at `--load-gauge-window-width`; the Server window's Archive dialog shows it throughout, with no parts to give way to. A window given a fixed size passes `keepSize`, and the gauge is centred in it instead. The window drives it with `start()`, `step(state, percent, fill)` (a job's step, for the Archive), `show(state)`, `finish(state, fill, onShown)` and `destroy()`. While waiting, the bar eases towards 90% based on `expectedMs`, and switches to the `slow` state after `slowMs`. Each window defines its states in `LOAD_STATES` (an icon, a word, a line and a tone; `failed` turns the bar red, `warn` yellow).
 
 **Button spinners.** A button waiting on a read swaps its label for `.btn-spinner` (`setSpinner()` / `showSpinner()`, its template given `...spinnerIds(name)`); with `iconSpinner: true` it takes the icon's size and colour. Icons never spin with `fa-spin` while waiting.
 

@@ -91,9 +91,9 @@ sgdisk -G /dev/disk/by-id/BACKUP_DRIVE
 sgdisk -og /dev/disk/by-id/BACKUP_DRIVE
 
 (Create a new pool and dataset on the drive)
-(BKP_VOL=BKP_POOL volume and pool name should be the same) 
-zpool create -o ashift=12 -o feature@log_spacemap=disabled -O mountpoint=none BKP_POOL /dev/disk/by-id/BACKUP_DRIVE
-zfs create -o canmount=noauto -o encryption=aes-256-gcm -o keyformat=passphrase -o mountpoint=/mnt/extbkps/BKP_VOL BKP_POOL/extbkp
+* volume and pool name should be the same
+zpool create -o ashift=12 -o feature@log_spacemap=disabled -O mountpoint=none BKP_POOL /dev/disk/by-id/ata-XXX
+zfs create -o canmount=noauto -o encryption=aes-256-gcm -o keyformat=passphrase -o mountpoint=/mnt/extbkps/BKP_POOL BKP_POOL/extbkp
 
 (Attach backup ZFS)
 zpool import BKP_POOL
@@ -108,9 +108,7 @@ zfs set com.sun:auto-snapshot=false BKP_POOL/extbkp
 mkdir -p /mnt/extbkps/BKP_VOL/Data
 mkdir -p /mnt/extbkps/BKP_VOL/Media
 mkdir -p /mnt/extbkps/BKP_VOL/.Regions
-
-(Run these in files VM as root)
-chown -R ben:shared /mnt/extbkps/BKP_VOL
+chown -R tank:shared /mnt/extbkps/BKP_VOL
 
 (Detach backup ZFS)
 zfs unmount /mnt/extbkps/BKP_VOL

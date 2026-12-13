@@ -1,8 +1,11 @@
-// fcproxy.cpp — OPC brightness proxy in front of the Fadecandy server
+// fcproxy.cpp — OPC brightness and speed proxy in front of the Fadecandy server
 //
 // Effect programs connect here on 7890; frames are rescaled to the current
-// brightness and forwarded to fcserver on 7891. Brightness is read and written
-// over the HTTP API on 7892.
+// brightness and forwarded to fcserver on 7891. Brightness and the effect speed
+// are read and written over the HTTP API on 7892 (/brightness and b=, /speed
+// and s=). The speed is sent on to every connected effect (opcspeed.h), which
+// runs its animation by it; below real speed each change of picture is faded
+// in (opcutils::FrameBlender), so slow motion stays smooth.
 //
 // Build:
 //   g++ -std=c++17 -O3 -march=native -mtune=native
@@ -100,6 +103,9 @@ double outputHz = DEFAULT_OUTPUT_HZ;
 
 // --- Shared State ---
 std::atomic<int> apiBrightnessLevel{INITIAL_BRIGHTNESS};
+// Real speed until the website sets another; like the brightness, it is not
+// kept over a restart.
+std::atomic<int> apiSpeedLevel{opcspeed::SPEED_LEVEL_REAL};
 
 // ---------------------------------------------------------------------------
 // Outbound link to fcserver
@@ -189,12 +195,15 @@ struct ChannelState {
 
     // Emitter thread only.
     std::vector<uint8_t> renderSource;
+    std::vector<uint8_t> blendedSource;  // renderSource as the blender shows it now
     std::vector<uint8_t> renderOutput;
+    opcutils::FrameBlender blender;
     opcutils::Ditherer ditherer;
     uint32_t renderedSequence = 0;
     int configuredPixels = 0;
     bool emitPending = false;
     bool ditherSteady = true;
+    bool fading = false;
     std::chrono::steady_clock::time_point lastEmitTime{};
 };
 
@@ -240,8 +249,19 @@ void runInboundReceiver() {
     std::vector<ProxyClient> connectedClients;
     std::vector<pollfd> pollDescriptors;
     std::vector<uint8_t> readScratch(16384);
+    int sentSpeedLevel = apiSpeedLevel.load(std::memory_order_relaxed);
 
     while (opcutils::isRunning.load(std::memory_order_relaxed)) {
+        // A new speed goes to every effect at once. The effects send all the
+        // time, so poll() wakes often enough for a dragged slider.
+        const int currentSpeedLevel = apiSpeedLevel.load(std::memory_order_relaxed);
+        if (currentSpeedLevel != sentSpeedLevel) {
+            for (const ProxyClient& client : connectedClients) {
+                opcutils::sendSpeedLevel(client.socketDescriptor, currentSpeedLevel);
+            }
+            sentSpeedLevel = currentSpeedLevel;
+        }
+
         pollDescriptors.clear();
         pollDescriptors.push_back(pollfd{listenSocket, POLLIN, 0});
         for (const ProxyClient& client : connectedClients) {
@@ -266,6 +286,8 @@ void runInboundReceiver() {
                 }
                 opcutils::setSocketNoDelay(clientSocket);
                 opcutils::setSocketNonBlocking(clientSocket);
+                // a new effect starts at the speed every other one runs at
+                opcutils::sendSpeedLevel(clientSocket, sentSpeedLevel);
 
                 ProxyClient newClient;
                 newClient.socketDescriptor = clientSocket;
@@ -423,7 +445,8 @@ int main(int argumentCount, char* argumentValues[]) {
     opcutils::buildScaleTable(sliderToCodeScale(lastBrightnessLevel), proxyTone, scaleTable);
 
     HttpApiServer httpServer(HTTP_LISTEN_PORT, HTTP_RATE_LIMIT_MS);
-    httpServer.setCallbacks(
+    httpServer.addLevel(
+        "brightness", "b",
         []() -> int { return apiBrightnessLevel.load(std::memory_order_relaxed); },
         [](int newBrightnessLevel) -> void {
             // The setter now only stores the value. Rebuilding tables and
@@ -431,6 +454,15 @@ int main(int argumentCount, char* argumentValues[]) {
             // slider cannot stall the HTTP server on a socket connect.
             apiBrightnessLevel.store(std::clamp(newBrightnessLevel, 0, 255),
                                      std::memory_order_relaxed);
+        });
+    httpServer.addLevel(
+        "speed", "s",
+        []() -> int { return apiSpeedLevel.load(std::memory_order_relaxed); },
+        [](int newSpeedLevel) -> void {
+            // Only stored, as the brightness is: the receiver thread sends it
+            // on to the effects, and the emitter reads it for the blending.
+            apiSpeedLevel.store(opcspeed::clampSpeedLevel(newSpeedLevel),
+                                std::memory_order_relaxed);
         });
     httpServer.startServer();
 
@@ -452,6 +484,11 @@ int main(int argumentCount, char* argumentValues[]) {
                                       scaleTable);
             lastBrightnessLevel = currentBrightnessLevel;
         }
+
+        // below real speed, each change of picture is faded in
+        const int currentSpeedLevel = apiSpeedLevel.load(std::memory_order_relaxed);
+        const double speedFactor = opcspeed::speedFactorForLevel(currentSpeedLevel);
+        const bool smoothing = speedFactor < 1.0;
 
         // One lock per cycle, holding it only long enough to snapshot frames
         // that changed. Rendering and sending happen outside it.
@@ -475,10 +512,15 @@ int main(int argumentCount, char* argumentValues[]) {
                 continue;
             }
             const auto now = std::chrono::steady_clock::now();
+            if (state.emitPending) {
+                state.blender.takeFrame(state.renderSource.data(), state.renderSource.size(), now,
+                                        smoothing);
+            }
             const bool keepaliveDue =
                 (now - state.lastEmitTime) >= std::chrono::milliseconds(KEEPALIVE_INTERVAL_MS);
-            if (!state.emitPending && state.ditherSteady && !brightnessChanged && !keepaliveDue) {
-                continue;  // nothing changed, dither settled, keepalive not due
+            if (!state.emitPending && state.ditherSteady && !state.fading && !brightnessChanged &&
+                !keepaliveDue) {
+                continue;  // nothing changed, dither settled, no fade, keepalive not due
             }
 
             configureChannelIfNeeded(state, state.renderSource.size());
@@ -487,8 +529,15 @@ int main(int argumentCount, char* argumentValues[]) {
                 continue;
             }
 
+            // The blender holds the whole frame as sent; the ditherer reads the
+            // pixels configured from it, which is all of it but a stray odd byte.
+            const size_t blendedLength = state.blender.frameLength();
+            if (state.blendedSource.size() != blendedLength) {
+                state.blendedSource.assign(blendedLength, 0);
+            }
+            state.fading = state.blender.renderFrame(now, smoothing, state.blendedSource.data());
             state.ditherSteady =
-                state.ditherer.render(state.renderSource.data(), scaleTable,
+                state.ditherer.render(state.blendedSource.data(), scaleTable,
                                       state.renderOutput.data());
             state.emitPending = false;
 

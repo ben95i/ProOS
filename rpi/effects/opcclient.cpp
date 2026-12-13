@@ -17,6 +17,9 @@ constexpr size_t OPC_HEADER_SIZE = 4;
 constexpr uint8_t OPC_COMMAND_SET_8BIT_PIXELS = 0;
 constexpr int CONNECT_TIMEOUT_MILLISECONDS = 200;
 constexpr int RECONNECT_BACKOFF_MILLISECONDS = 500;
+// The server only ever sends a few small messages; more than this unread means
+// the stream is not one we understand, and it is dropped.
+constexpr size_t MAX_INBOUND_BYTES = 4096;
 }  // namespace
 
 OPCClient::OPCClient(const std::string& hostAddress, int portNumber)
@@ -24,6 +27,7 @@ OPCClient::OPCClient(const std::string& hostAddress, int portNumber)
       serverPort(portNumber),
       activeSocketDescriptor(-1),
       pendingTailOffset(0),
+      speedLevel(opcspeed::SPEED_LEVEL_REAL),
       nextConnectionAttemptTime(std::chrono::steady_clock::now()),
       droppedFrameCount(0),
       oversizedPayloadWarningIssued(false) {
@@ -37,9 +41,51 @@ void OPCClient::disconnectFromServer() {
         close(activeSocketDescriptor);
         activeSocketDescriptor = -1;
     }
-    // Whatever was half-written belonged to a stream that no longer exists.
+    // Whatever was half-written or half-read belonged to a stream that no
+    // longer exists. The speed is kept: the server sends it again on connecting.
     pendingTailBuffer.clear();
     pendingTailOffset = 0;
+    inboundBuffer.clear();
+}
+
+void OPCClient::readServerMessages() {
+    uint8_t readChunk[256];
+    for (;;) {
+        const ssize_t bytesRead =
+            recv(activeSocketDescriptor, readChunk, sizeof(readChunk), MSG_DONTWAIT);
+        if (bytesRead > 0) {
+            inboundBuffer.insert(inboundBuffer.end(), readChunk, readChunk + bytesRead);
+            continue;
+        }
+        if (bytesRead < 0 && errno == EINTR) {
+            continue;
+        }
+        // Nothing more to read (EAGAIN), or the server closed or failed: the
+        // send that follows finds that out and reconnects.
+        break;
+    }
+
+    // Whole messages only: [channel][command][length high][length low][payload]
+    size_t parseOffset = 0;
+    while (inboundBuffer.size() - parseOffset >= OPC_HEADER_SIZE) {
+        const uint8_t* header = inboundBuffer.data() + parseOffset;
+        const size_t payloadLength = (static_cast<size_t>(header[2]) << 8) | header[3];
+        const size_t messageLength = OPC_HEADER_SIZE + payloadLength;
+        if (inboundBuffer.size() - parseOffset < messageLength) {
+            break;  // the rest is still on its way
+        }
+        int receivedSpeedLevel = 0;
+        const bool isSystemExclusive = header[1] == opcspeed::OPC_COMMAND_SYSTEM_EXCLUSIVE;
+        if (isSystemExclusive &&
+            opcspeed::readSpeedPayload(header + OPC_HEADER_SIZE, payloadLength, receivedSpeedLevel)) {
+            speedLevel = receivedSpeedLevel;
+        }
+        parseOffset += messageLength;
+    }
+    inboundBuffer.erase(inboundBuffer.begin(), inboundBuffer.begin() + static_cast<long>(parseOffset));
+    if (inboundBuffer.size() > MAX_INBOUND_BYTES) {
+        inboundBuffer.clear();
+    }
 }
 
 void OPCClient::connectToServer() {
@@ -176,6 +222,8 @@ bool OPCClient::sendPixelPayload(uint8_t channelIndex, const uint8_t* payloadDat
 
     if (!ensureConnected()) return false;
 
+    readServerMessages();
+
     // Finish any partially written packet before starting a new one.
     if (!flushPendingBytes()) {
         if (activeSocketDescriptor != -1) ++droppedFrameCount;
@@ -223,4 +271,23 @@ bool OPCClient::sendPixelPayload(uint8_t channelIndex, const uint8_t* payloadDat
     }
 
     return true;
+}
+
+EffectClock::EffectClock(const OPCClient& speedSourceClient)
+    : speedSource(speedSourceClient),
+      lastReadTime(std::chrono::steady_clock::now()),
+      animationSeconds(0.0) {}
+
+double EffectClock::elapsedSeconds() {
+    const auto readTime = std::chrono::steady_clock::now();
+    const double realSecondsSinceLastRead =
+        std::chrono::duration<double>(readTime - lastReadTime).count();
+    lastReadTime = readTime;
+    const double animationSecondsSinceLastRead = realSecondsSinceLastRead * speedFactor();
+    animationSeconds = animationSeconds + animationSecondsSinceLastRead;
+    return animationSeconds;
+}
+
+double EffectClock::realSecondsFor(double animationSecondsToRun) const {
+    return animationSecondsToRun / speedFactor();
 }

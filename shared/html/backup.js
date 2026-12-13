@@ -14,10 +14,14 @@
 // and a window opened later picks it up from its log.
 
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate, textBoxTemplate,
-  makeElement, showSpinner, apiURL, windowTitleTemplate, sizeText } from './utils.js';
+  makeElement, showSpinner, apiURL, windowTitleTemplate, setWindowTitle, sizeText,
+  onDemandModule } from './utils.js';
 import { removeDropdowns, spinnerIds } from './dropdowns.js';
 import { HttpError, reportError, reportException, showPopup } from './error.js';
 import ToggleSwitch from './switch.js';
+
+// the Disks window, opened as an unlocked drive's details (openDriveDetail())
+const loadDriveDetail = onDemandModule(() => import('./disks.js'), 'the drive details');
 
 //// settings ////
 
@@ -105,8 +109,13 @@ const WIZARD_ID = 'bkp__prompt';
 // the gauge, and the grey-edged box the line of stages and the gauge each sit in
 const GAUGE_CLASS = 'bkp__gauge';
 const BOX_CLASS = 'bkp__box';
-// on the Log button while the log is shown
-const LOG_ON_CLASS = 'is-on';
+// the window's title, and its title while the log fills it (the info button's icon)
+const WIZARD_TITLE = 'Server Backup';
+const WIZARD_ICON = 'fad fa-sync';
+const LOG_TITLE = 'Backup Log';
+const LOG_ICON = 'fad fa-info-circle';
+// on the window while the log fills it in place of the line and the gauge
+const LOG_VIEW_CLASS = 'bkp--log';
 const REFRESH_BUTTON = spinnerIds('bkp__refresh');
 const DRIVE_JOBS = ['standard', 'checksum'];
 const EXTERNAL_JOBS = ['attach', 'standard', 'checksum', 'detach'];
@@ -153,6 +162,8 @@ const STEP_GOOD_RESULTS = ['ok', 'warn'];
 const LOW_SPACE_FRACTION = 0.1;
 // an unlocked drive's line until the host has read its space
 const CALCULATING_SPACE_TEXT = 'Calculating free space...';
+// the start of an unlocked drive's button's id, its row's number after it
+const DRIVE_DETAIL_PREFIX = 'bkp__pool-';
 const NODE_ICONS = {
   done: 'fas fa-check',
   failed: 'fas fa-times',
@@ -906,9 +917,10 @@ export function openBackupWizard(actions = {}) {
       </div>
     </div>`).join('');
   const win = promptWindow(WIZARD_ID, `
-    ${windowTitleTemplate({ icon: 'fad fa-sync', text: 'Server Backup' })}
+    ${windowTitleTemplate({ icon: WIZARD_ICON, text: WIZARD_TITLE, titleId: 'bkp__title' })}
     <div class="bkp__line ${BOX_CLASS}">${stageRows}</div>
     <div class="${GAUGE_CLASS} ${BOX_CLASS}" id="bkp__gauge">
+      <button class="bkp__info" id="bkp__log" title="Backup log"><i class="${LOG_ICON}"></i></button>
       <div class="bkp__gauge-head">
         <i id="bkp__gauge-icon"></i>
         <span class="bkp__gauge-big" id="bkp__gauge-big"></span>
@@ -922,7 +934,6 @@ export function openBackupWizard(actions = {}) {
         buttonId: 'bkp__close', onClose: () => closeBackupWizard(), buttonClass: 'bkp__action'
       })}
       ${gridButtonTemplate({ buttonId: 'bkp__back', icon: 'fad fa-arrow-left', buttonClass: 'bkp__action' })}
-      ${gridButtonTemplate({ buttonId: 'bkp__log', icon: 'fad fa-envelope-open-text', buttonClass: 'bkp__action' })}
       ${gridButtonTemplate({
         buttonId: 'bkp__refresh',
         icon: 'fad fa-sync-alt',
@@ -938,6 +949,10 @@ export function openBackupWizard(actions = {}) {
     onBack: actions.onBack,
     flow: null,
     gauge: document.getElementById('bkp__gauge'),
+    // an unlocked drive's details (openDriveDetail()): open in the wizard's place, and a
+    // press waiting on the Disks window's module
+    driveDetailOpen: false,
+    drivePressed: false,
     // stage 1's pick: external or vms
     backupType: 'external',
     // the attach stage's check button was pressed (a drive scan was asked for)
@@ -978,6 +993,11 @@ export function closeBackupWizard() {
   wizard.flow.close();
   dropEjectSwitch(wizard);
   wizard.win.remove();
+  const disksModule = loadDriveDetail.loaded();
+  if (wizard.driveDetailOpen && disksModule) {
+    wizard.driveDetailOpen = false;
+    disksModule.closeDisksWindow();
+  }
 }
 
 //// gauge ////
@@ -1650,6 +1670,50 @@ function drawAttach(drivesConnected) {
     </div>`;
 }
 
+// Opens an unlocked drive's details in the wizard's place: the Disks window as that
+// drive's view (disks.js), its last backup, space, mount point, pool health and SMART
+// data. The wizard is hidden meanwhile, still reading; Back shows it again, and Close
+// closes both, as does closing the wizard (closeBackupWizard()).
+async function openDriveDetail(wizard, poolName) {
+  const pool = wizard.flow.pools.find(flowPool => flowPool.name === poolName);
+  if (pool === undefined || wizard.drivePressed) {
+    return;
+  }
+  // a second press while the module loads opens nothing more
+  wizard.drivePressed = true;
+  const disksModule = await loadDriveDetail();
+  wizard.drivePressed = false;
+  if (disksModule === null || App.backupWizard !== wizard || App.disksWindow) {
+    return;
+  }
+  // the view takes the wizard's size, so the window does not change size between them
+  const frame = { width: wizard.win.offsetWidth, height: wizard.win.offsetHeight };
+  wizard.win.style.display = 'none';
+  wizard.driveDetailOpen = true;
+  disksModule.openDisksWindow({
+    frame: frame,
+    backupPool: {
+      name: pool.name,
+      lastBackup: pool.lastBackup,
+      shares: pool.shares,
+      free: pool.free,
+      size: pool.size
+    },
+    onBack: () => {
+      wizard.driveDetailOpen = false;
+      if (App.backupWizard === wizard) {
+        wizard.win.style.display = '';
+      }
+    },
+    onClose: () => {
+      wizard.driveDetailOpen = false;
+      if (App.backupWizard === wizard) {
+        closeBackupWizard();
+      }
+    }
+  });
+}
+
 // The unlock stage's passphrase box and button; Enter sends it too. The box takes the
 // keyboard as it is drawn (the wizard opened on it, the drives found locked, a wrong
 // passphrase), so the passphrase can be typed at once.
@@ -1743,16 +1807,22 @@ function resultClass(result) {
   return 'bkp__bad';
 }
 
-// One unlocked drive's space: its name, "1.2 TB free of 3.6 TB" and a bar of the space
-// in use under them, yellow while less than LOW_SPACE_FRACTION of it is free. A drive
-// whose space the host has not read yet (free null) shows CALCULATING_SPACE_TEXT over an
-// empty bar.
-// driveSpaceRow({ name: 'hdd4tb-03', free: 1319413953331, size: 3985729650688 })
-function driveSpaceRow(pool) {
+// One unlocked drive's space: its icon and name, a button opening its details
+// (openDriveDetail(), its pool's name in data-pool), "1.2 TB free of 3.6 TB" and a bar
+// of the space in use under them, yellow while less than LOW_SPACE_FRACTION of it is
+// free. A drive whose space the host has not read yet (free null) shows
+// CALCULATING_SPACE_TEXT over an empty bar.
+// driveSpaceRow({ name: 'hdd4tb-03', free: 1319413953331, size: 3985729650688 }, 0)
+function driveSpaceRow(pool, rowIndex) {
   const row = makeElement('div', 'bkp__drive bkp__small',
-    `<i class="fad fa-hdd"></i><span class="bkp__drive-name"></span>
+    `<button class="bkp__drive-link" id="${DRIVE_DETAIL_PREFIX}${rowIndex}">
+       <i class="fad fa-hdd"></i><span class="bkp__drive-name"></span>
+     </button>
      <span class="bkp__drive-free bkp__tiny"></span>
      <div class="bkp__drive-bar"><div class="bkp__drive-used"></div></div>`);
+  const link = row.querySelector('.bkp__drive-link');
+  link.dataset.pool = pool.name;
+  link.title = `${pool.name}: details`;
   row.querySelector('.bkp__drive-name').textContent = pool.name;
   const freeCell = row.querySelector('.bkp__drive-free');
   if (pool.free === null) {
@@ -1799,7 +1869,7 @@ function drawDriveSpace(wizard, states) {
   if (driveList.drawnKey === spaceKey) {
     return;
   }
-  driveList.replaceChildren(...rows.map(row => driveSpaceRow(row)));
+  driveList.replaceChildren(...rows.map((row, rowIndex) => driveSpaceRow(row, rowIndex)));
   driveList.drawnKey = spaceKey;
 }
 
@@ -1859,14 +1929,30 @@ function drawSteps(wizard, stageKey) {
   }
 }
 
-// The job's log under the line while Log is on, kept on its newest line unless
-// scrolled up.
+// Shows the log in the line's and the gauge's place, filling the window at the height it
+// had (the info button), or puts them back (Back); the title says which is shown.
+function showLogView(wizard, shown) {
+  if (shown) {
+    const windowHeight = wizard.win.offsetHeight;
+    wizard.win.style.height = `${windowHeight}px`;
+  } else {
+    wizard.win.style.height = '';
+  }
+  wizard.showLog = shown;
+  wizard.win.classList.toggle(LOG_VIEW_CLASS, shown);
+  const title = document.getElementById('bkp__title');
+  if (shown) {
+    setWindowTitle(title, LOG_TITLE, LOG_ICON);
+  } else {
+    setWindowTitle(title, WIZARD_TITLE, WIZARD_ICON);
+  }
+  drawLog(wizard);
+}
+
+// The job's log, in the window's place while it is shown (showLogView()), kept on its
+// newest line unless scrolled up.
 function drawLog(wizard) {
   const logSlot = document.getElementById('bkp__logslot');
-  // the Log button lit while the log is shown; pressed again, it closes it
-  const logButton = document.getElementById('bkp__log');
-  logButton.classList.toggle(LOG_ON_CLASS, wizard.showLog);
-  logButton.setAttribute('aria-pressed', String(wizard.showLog));
   if (!wizard.showLog) {
     logSlot.textContent = '';
     return;
@@ -1954,6 +2040,10 @@ function pressButton(wizard, button) {
     drawWizard(wizard);
     return;
   }
+  if (button.id.startsWith(DRIVE_DETAIL_PREFIX)) {
+    openDriveDetail(wizard, button.dataset.pool);
+    return;
+  }
   if (button.id.startsWith('bkp__drive-')) {
     wizard.driveBackup = button.id.replace('bkp__drive-', '');
     updateChoices(wizard);
@@ -1961,14 +2051,18 @@ function pressButton(wizard, button) {
   }
   switch (button.id) {
     case 'bkp__back':
+      // from the log, back to the line and the gauge; else out of the wizard
+      if (wizard.showLog) {
+        showLogView(wizard, false);
+        break;
+      }
       closeBackupWizard();
       if (wizard.onBack) {
         wizard.onBack();
       }
       break;
     case 'bkp__log':
-      wizard.showLog = !wizard.showLog;
-      drawLog(wizard);
+      showLogView(wizard, true);
       break;
     case 'bkp__refresh':
       flow.refresh();

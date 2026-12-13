@@ -1,7 +1,8 @@
 // opcutils.h — code shared between opcserver.cpp and fcproxy.cpp
 //
 // Covers the OPC wire protocol, socket plumbing, signal handling, the
-// perceptual brightness curve and the spatiotemporal dithering pipeline.
+// perceptual brightness curve, the effect speed's message and frame blending,
+// and the spatiotemporal dithering pipeline.
 
 #pragma once
 
@@ -10,6 +11,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+
+#include "opcspeed.h"
 
 namespace opcutils {
 
@@ -57,6 +60,12 @@ bool setSocketNoDelay(int socketDescriptor);
 // Writes the whole buffer, retrying on partial writes, EINTR and EAGAIN.
 // Returns false on a real error, a closed peer or timeout expiry.
 bool sendAll(int socketDescriptor, const void* data, size_t length, int timeoutMs = 2000);
+
+// Sends the effect speed (opcspeed.h) to one connected effect. Never waits: the
+// effects read their socket every frame, so a full one means the peer is not
+// an effect that follows the speed, and the message is left out. Returns true
+// when the whole message went.
+bool sendSpeedLevel(int socketDescriptor, int speedLevel);
 
 // hostOrderAddress: INADDR_LOOPBACK or INADDR_ANY. Returns -1 on failure.
 int createListenSocket(uint32_t hostOrderAddress, uint16_t port, int backlog);
@@ -159,6 +168,64 @@ private:
     std::vector<int32_t> carryTable_;
     std::vector<int32_t> spatialError_;
     int32_t temporalGainTable_[256] = {0};
+};
+
+// ---------------------------------------------------------------------------
+// Frame blending
+// ---------------------------------------------------------------------------
+
+// Range 0.1-5 s. Changes of picture further apart than this are not an effect
+// stepping but a new colour, a pause or a new effect, and are shown at once.
+// It has to cover the slowest step an effect makes at MIN_SPEED_FACTOR: a 35 ms
+// chase step or a 30 fps video frame takes 350 ms at 0.1x.
+constexpr double BLEND_LONGEST_STEP_SECONDS = 1.5;
+// Range 1.0-3.0. The gamma the blend undoes, so a fade is mixed in light rather
+// than in codes: mixed in codes, a dot stepping from one LED to the next dims
+// to a fifth of its light halfway, and a slow scroll pulses.
+constexpr float BLEND_LIGHT_GAMMA = 2.5f;
+
+// Keeps slow motion smooth. Below real speed an effect still sends 60 frames a
+// second, but one that moves in whole steps (a text scroll, a chase, the frames
+// of a video) changes its picture only every few hundred milliseconds, which
+// reads as jumps. With smoothing on, each change of picture is faded in from
+// what is shown at that moment over the time the change before it took, so a
+// fade ends about as the next change arrives and the steps run together. An
+// effect that changes every frame is faded over one frame, which shows as it
+// was. With smoothing off (real speed and faster) frames pass as they are.
+//
+//   FrameBlender blender;
+//   blender.takeFrame(frame, length, now, speedFactor < 1.0);      // per new frame
+//   bool stillFading = blender.renderFrame(now, smoothing, output); // per output frame
+//
+// One thread only: each server calls it from its render loop.
+class FrameBlender {
+public:
+    using TimePoint = std::chrono::steady_clock::time_point;
+
+    // Takes the newest frame an effect sent. A frame of another length starts
+    // the blender afresh on it; a frame showing the same picture changes nothing.
+    void takeFrame(const uint8_t* frame, size_t length, TimePoint now, bool smoothing);
+
+    // Writes the picture to show at `now` into `output` (frameLength() bytes).
+    // Returns true while a fade is still running, so the caller renders again
+    // next cycle; false once the picture is the newest frame as it was sent.
+    bool renderFrame(TimePoint now, bool smoothing, uint8_t* output);
+
+    size_t frameLength() const { return targetFrame_.size(); }
+    bool isFading() const { return fading_; }
+
+private:
+    // the fade `progress` (0-1) of the way from fadeFrom_ to targetFrame_
+    void mixFrame(float progress, uint8_t* output) const;
+
+    std::vector<uint8_t> fadeFrom_;
+    std::vector<uint8_t> targetFrame_;
+    std::vector<uint8_t> mixScratch_;
+    TimePoint fadeStart_{};
+    TimePoint lastChange_{};
+    double fadeSeconds_ = 0.0;
+    bool fading_ = false;
+    bool hasChanged_ = false;  // lastChange_ holds a change
 };
 
 // ---------------------------------------------------------------------------

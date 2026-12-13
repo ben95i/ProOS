@@ -754,6 +754,10 @@ int main(int argumentCount, char** argumentValues) {
     const auto initialApplicationStartTime = SteadyClock::now();
     auto scheduledNextFrameTime = initialApplicationStartTime;
     auto previousFrameTimestamp = initialApplicationStartTime;
+    // The stars' scroll and the colour cycle run on the animation's time, at
+    // the speed the website sets. The bars, their decay and the auto gain stay
+    // on real time, so they keep up with the music at any speed.
+    EffectClock effectClock(networkDisplayClient);
 
     const float columnsPerBand = static_cast<float>(configuredGridWidth) / octaveBands;
 
@@ -765,8 +769,7 @@ int main(int argumentCount, char** argumentValues) {
 
     while (globalKeepRunningFlag.load()) {
         const auto currentRenderingTimestamp = SteadyClock::now();
-        const double elapsedExecutionSeconds =
-            std::chrono::duration<double>(currentRenderingTimestamp - initialApplicationStartTime).count();
+        const double elapsedExecutionSeconds = effectClock.elapsedSeconds();
         const float deltaSeconds = std::min(
             std::chrono::duration<float>(currentRenderingTimestamp - previousFrameTimestamp).count(), 0.25f);
         previousFrameTimestamp = currentRenderingTimestamp;

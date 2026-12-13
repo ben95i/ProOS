@@ -1,6 +1,6 @@
 /* Automate: backup wizard (backup.js): a line of five stages over a gauge, a word over a
    progress bar showing where the backup stands, each in a grey-edged box, then the Close /
-   Back / Log / Refresh row. Every space is --bkp-gap, the thermostat window's: the window's
+   Back / Refresh row; the gauge's info button swaps both boxes for the log. Every space is --bkp-gap, the thermostat window's: the window's
    edge to the boxes, between the boxes, a box's edge to what it holds, and a box to the
    buttons' faces. The stage controls (the stage buttons' walls, the chips, the eject
    switch) end on their box's inner right edge, the button row's walls on the boxes'
@@ -26,6 +26,50 @@
 
 /* the gauge: the state's word (with its icon) over main.css's progress bar, then a line
    under the bar (the percent, the result's start time or the last backup) */
+
+.bkp__gauge {
+  position: relative;
+}
+
+/* the info button in the gauge's top right corner, showing the log; it glows as the
+   menus' rows do under the pointer */
+.bkp__info {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.bkp__info i {
+  font-size: 22px;
+  color: #c1c1c1;
+  transition: color 0.15s ease, text-shadow 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bkp__info:hover i {
+    color: #fff;
+    text-shadow: var(--menu-glow);
+  }
+}
+
+.bkp__info:focus-visible {
+  outline: none;
+}
+
+.bkp__info:focus-visible i {
+  color: #fff;
+  text-shadow: var(--menu-glow);
+}
 
 .bkp__gauge-head {
   display: flex;
@@ -254,7 +298,7 @@
 
 .bkp__drive {
   display: grid;
-  grid-template-columns: 18px 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 8px;
   row-gap: 4px;
@@ -262,9 +306,52 @@
 }
 
 .bkp__drive i {
+  flex: none;
+  width: 18px;
   font-size: 14px;
   text-align: center;
   color: #c1c1c1;
+}
+
+/* the drive's icon and name: a button opening its details (the Disks window as that
+   drive's view), the pair glowing as the menus' rows do under the pointer */
+.bkp__drive-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: start;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bkp__drive-link i,
+.bkp__drive-link span {
+  transition: color 0.15s ease, text-shadow 0.15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bkp__drive-link:hover i,
+  .bkp__drive-link:hover span {
+    color: #fff;
+    text-shadow: var(--menu-glow);
+  }
+}
+
+.bkp__drive-link:focus-visible {
+  outline: none;
+}
+
+.bkp__drive-link:focus-visible i,
+.bkp__drive-link:focus-visible span {
+  color: #fff;
+  text-shadow: var(--menu-glow);
 }
 
 .bkp__drive-name {
@@ -279,7 +366,8 @@
 }
 
 .bkp__drive-bar {
-  grid-column: 2 / -1;
+  grid-column: 1 / -1;
+  margin-left: 26px;
   height: 5px;
   border-radius: 3px;
   overflow: hidden;
@@ -445,7 +533,7 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
   margin-top: 6px;
 }
 
-/* Close, Back, Log and Refresh: the boxes' full width, the first face level with their
+/* Close, Back and Refresh: the boxes' full width, the first face level with their
    left edge and one gap under the box above (a .button's face sits 5 px up and left of
    its box), the last wall on their right edge */
 .bkp__actions {
@@ -461,11 +549,6 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
   margin: 0;
 }
 
-/* the Log button while the log is shown, a step lighter, as an armed button once was */
-.button.bkp__action.is-on {
-  background-color: var(--main-white-20);
-}
-
 /* the log box: a Pico read-out's black and grey edge (main.css .pico-logbox), in a
    wrapper with no padding of its own */
 .bkp__logwrap {
@@ -477,6 +560,44 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
   display: block;
   width: 100%;
   height: 220px;
+}
+
+/* the log in the line's and the gauge's place, filling the window at the height it had
+   (backup.js showLogView() sets it) down to the button row */
+#bkp__prompt.bkp--log {
+  display: flex;
+  flex-direction: column;
+}
+
+#bkp__prompt.bkp--log .bkp__line,
+#bkp__prompt.bkp--log .bkp__gauge {
+  display: none;
+}
+
+#bkp__prompt.bkp--log > .win-title,
+#bkp__prompt.bkp--log .bkp__actions {
+  flex-shrink: 0;
+}
+
+#bkp__prompt.bkp--log #bkp__logslot {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* main.css gives .popup-ctn height: 100%, which with the wrapper's bottom gap would
+   push the box past the slot into the button row; the flex fill sizes it instead */
+#bkp__prompt.bkp--log .bkp__logwrap {
+  display: flex;
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+#bkp__prompt.bkp--log .bkp__logbox {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
 }
 
 /* a running step's spinner set beside its name rather than over a button */

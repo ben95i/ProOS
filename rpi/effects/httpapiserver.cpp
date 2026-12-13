@@ -78,11 +78,13 @@ void closeGracefully(int socketDescriptor) {
     }
 }
 
-// Pulls b=<value> out of the request target's query string. Matches the
-// parameter name exactly: a plain substring search for "b=" also fires on
-// rgb=, ab= and anything else ending in b, and on a path that merely contains
-// the pair.
-bool extractBrightnessParameter(const std::string& requestLine, std::string& rawValue) {
+// Pulls <parameterName>=<value> out of the request target's query string:
+// extractQueryParameter("GET /set?b=120 HTTP/1.1", "b", value) -> true, "120".
+// Matches the parameter name exactly: a plain substring search for "b=" also
+// fires on rgb=, ab= and anything else ending in b, and on a path that merely
+// contains the pair.
+bool extractQueryParameter(const std::string& requestLine, const std::string& parameterName,
+                           std::string& rawValue) {
     const size_t targetStart = requestLine.find(' ');
     if (targetStart == std::string::npos) {
         return false;
@@ -104,7 +106,7 @@ bool extractBrightnessParameter(const std::string& requestLine, std::string& raw
         }
         const size_t equals = requestLine.find('=', cursor);
         if (equals != std::string::npos && equals < separator &&
-            requestLine.compare(cursor, equals - cursor, "b") == 0) {
+            requestLine.compare(cursor, equals - cursor, parameterName) == 0) {
             rawValue = requestLine.substr(equals + 1, separator - equals - 1);
             return true;
         }
@@ -134,19 +136,23 @@ std::string buildResponse(const char* statusLine, const std::string& body, bool 
 HttpApiServer::HttpApiServer(int targetPort, int rateLimitMilliseconds)
     : serverPort(targetPort),
       rateLimitDuration(rateLimitMilliseconds),
-      isServerRunning(false),
-      // Backdated by one interval: initialising to now() made the very first
-      // request after construction fail the rate-limit check and get a 429.
-      lastRequestTime(std::chrono::steady_clock::now() - rateLimitDuration) {}
+      isServerRunning(false) {}
 
 HttpApiServer::~HttpApiServer() {
     stopServer();
 }
 
-void HttpApiServer::setCallbacks(GetBrightnessFunction getCallback,
-                                 SetBrightnessFunction setCallback) {
-    onGetBrightness = std::move(getCallback);
-    onSetBrightness = std::move(setCallback);
+void HttpApiServer::addLevel(const std::string& levelName, const std::string& parameterName,
+                            GetLevelFunction getCallback, SetLevelFunction setCallback) {
+    LevelControl levelControl;
+    levelControl.readRoute = "GET /" + levelName;
+    levelControl.parameterName = parameterName;
+    levelControl.onGet = std::move(getCallback);
+    levelControl.onSet = std::move(setCallback);
+    // Backdated by one interval: initialising to now() made the very first
+    // write after construction fail the rate-limit check and get a 429.
+    levelControl.lastWriteTime = std::chrono::steady_clock::now() - rateLimitDuration;
+    levelControls.push_back(std::move(levelControl));
 }
 
 void HttpApiServer::startServer() {
@@ -318,56 +324,72 @@ void HttpApiServer::processClientRequest(int clientSocketDescriptor) {
     const std::string requestLine =
         requestString.substr(0, lineEnd == std::string::npos ? requestString.size() : lineEnd);
 
-    std::string responseString;
-    std::string brightnessValue;
-
-    // A b= parameter is a write whatever the path is, so /brightness?b=100 now
+    // A level's parameter is a write whatever the path is, so /brightness?b=100
     // sets rather than reads. The original tested the path first, which made
     // that URL silently return the current value instead.
-    if (extractBrightnessParameter(requestLine, brightnessValue)) {
-        // Rate limiting applies to writes only. Reads are an atomic load and
-        // cost the render loop nothing, and counting them meant a UI polling
-        // /brightness on a timer could consume the window and bounce the
-        // slider write that landed just after it.
-        bool rateLimited = false;
-        {
-            std::lock_guard<std::mutex> lockGuard(rateLimitMutex);
-            const auto currentTime = std::chrono::steady_clock::now();
-            if (std::chrono::duration_cast<std::chrono::milliseconds>(currentTime -
-                                                                     lastRequestTime) <
-                rateLimitDuration) {
-                rateLimited = true;
-            } else {
-                lastRequestTime = currentTime;
-            }
-        }
-
-        if (rateLimited) {
-            // Sent outside the lock: the original held the mutex across the
-            // send, so one slow client blocked every other request thread.
-            sendAll(clientFd, buildResponse("429 Too Many Requests", "BUSY", false));
-            closeGracefully(clientFd);
+    for (LevelControl& levelControl : levelControls) {
+        std::string rawValue;
+        if (extractQueryParameter(requestLine, levelControl.parameterName, rawValue)) {
+            writeLevel(clientFd, levelControl, rawValue);
             return;
         }
+    }
 
-        try {
-            int targetBrightness = std::stoi(brightnessValue);
-            targetBrightness = std::max(0, std::min(targetBrightness, 255));
-
-            if (onSetBrightness) {
-                onSetBrightness(targetBrightness);
-            }
-            responseString = buildResponse("200 OK", "OK\n", false);
-        } catch (...) {
-            responseString = buildResponse("400 Bad Request", "Invalid Value\n", false);
+    std::string responseString = buildResponse("404 Not Found", "Not Found\n", false);
+    for (const LevelControl& levelControl : levelControls) {
+        if (requestLine.find(levelControl.readRoute) != std::string::npos) {
+            const int currentLevel = levelControl.onGet ? levelControl.onGet() : 0;
+            responseString = buildResponse("200 OK", std::to_string(currentLevel), true);
+            break;
         }
-    } else if (requestLine.find("GET /brightness") != std::string::npos) {
-        const int currentBrightness = onGetBrightness ? onGetBrightness() : 0;
-        responseString = buildResponse("200 OK", std::to_string(currentBrightness), true);
-    } else {
-        responseString = buildResponse("404 Not Found", "Not Found\n", false);
     }
 
     sendAll(clientFd, responseString);
     closeGracefully(clientFd);
+}
+
+// Sets one level from a write request and answers it: 200 OK, 429 when the
+// level was written too recently, or 400 for a value that is not a number.
+void HttpApiServer::writeLevel(int clientSocketDescriptor, LevelControl& levelControl,
+                               const std::string& rawValue) {
+    // Rate limiting applies to writes only. Reads are an atomic load and
+    // cost the render loop nothing, and counting them meant a UI polling
+    // /brightness on a timer could consume the window and bounce the
+    // slider write that landed just after it.
+    bool rateLimited = false;
+    {
+        std::lock_guard<std::mutex> lockGuard(rateLimitMutex);
+        const auto currentTime = std::chrono::steady_clock::now();
+        const auto sinceLastWrite = std::chrono::duration_cast<std::chrono::milliseconds>(
+            currentTime - levelControl.lastWriteTime);
+        if (sinceLastWrite < rateLimitDuration) {
+            rateLimited = true;
+        } else {
+            levelControl.lastWriteTime = currentTime;
+        }
+    }
+
+    if (rateLimited) {
+        // Sent outside the lock: the original held the mutex across the
+        // send, so one slow client blocked every other request thread.
+        sendAll(clientSocketDescriptor, buildResponse("429 Too Many Requests", "BUSY", false));
+        closeGracefully(clientSocketDescriptor);
+        return;
+    }
+
+    std::string responseString;
+    try {
+        int targetLevel = std::stoi(rawValue);
+        targetLevel = std::max(0, std::min(targetLevel, 255));
+
+        if (levelControl.onSet) {
+            levelControl.onSet(targetLevel);
+        }
+        responseString = buildResponse("200 OK", "OK\n", false);
+    } catch (...) {
+        responseString = buildResponse("400 Bad Request", "Invalid Value\n", false);
+    }
+
+    sendAll(clientSocketDescriptor, responseString);
+    closeGracefully(clientSocketDescriptor);
 }

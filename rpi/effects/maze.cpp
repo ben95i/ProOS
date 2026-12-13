@@ -1810,15 +1810,17 @@ int main(int argumentCount, char** argumentValues) {
 
     auto frameDelayDuration = std::chrono::microseconds(
         (MILLISECONDS_PER_SECOND * 1000) / parsedOptions.targetAnimationFps);
-    auto previousFrameTimestamp = std::chrono::steady_clock::now();
+    // the animation's time, run at the speed the website sets
+    EffectClock effectClock(networkPixelsClient);
+    double previousAnimationSeconds = effectClock.elapsedSeconds();
 
     // Infinite render loop
     while (true) {
         auto renderedFrameStartTime = std::chrono::steady_clock::now();
 
-        float elapsedDeltaSeconds =
-            std::chrono::duration<float>(renderedFrameStartTime - previousFrameTimestamp).count();
-        previousFrameTimestamp = renderedFrameStartTime;
+        const double animationSeconds = effectClock.elapsedSeconds();
+        float elapsedDeltaSeconds = static_cast<float>(animationSeconds - previousAnimationSeconds);
+        previousAnimationSeconds = animationSeconds;
 
         // A long stall (scheduler hiccup, terminal blocking) must not teleport the
         // trail head across the maze, so clamp the step the animation can take.

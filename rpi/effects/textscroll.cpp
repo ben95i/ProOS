@@ -686,11 +686,13 @@ int main(int argc, char* argv[]) {
     // of on whichever frame happens to come next.
     //
     // steady_clock, not the wall clock: when the Pi sets its time from the network
-    // the wall clock jumps, and the scroll jumped (or ran backwards) with it.
+    // the wall clock jumps, and the scroll jumped (or ran backwards) with it. The
+    // steps are timed on the effect clock, which runs on steady_clock at the speed
+    // the website sets; the frames stay on real time.
     using SteadyClock = std::chrono::steady_clock;
     using FloatSeconds = std::chrono::duration<double>;
 
-    const SteadyClock::time_point scrollStartTime = SteadyClock::now();
+    EffectClock effectClock(networkClient);
     const FloatSeconds frameInterval(1.0 / static_cast<double>(TARGET_FRAMES_PER_SECOND));
     const FloatSeconds minimumFrameInterval(1.0 / static_cast<double>(MAX_FRAMES_PER_SECOND));
 
@@ -700,7 +702,7 @@ int main(int argc, char* argv[]) {
     // 5. Main Render Loop
     while (true) {
         SteadyClock::time_point frameTime = SteadyClock::now();
-        double elapsedSeconds = std::chrono::duration_cast<FloatSeconds>(frameTime - scrollStartTime).count();
+        double elapsedSeconds = effectClock.elapsedSeconds();
 
         long long completedSteps = 0;
         if (isStationary == false) {
@@ -744,7 +746,9 @@ int main(int argc, char* argv[]) {
         SteadyClock::time_point nextFrameTime = frameTime + std::chrono::duration_cast<SteadyClock::duration>(frameInterval);
         if (isStationary == false) {
             double nextStepSeconds = static_cast<double>(completedSteps + 1) / static_cast<double>(stepsPerSecond);
-            SteadyClock::time_point nextStepTime = scrollStartTime + std::chrono::duration_cast<SteadyClock::duration>(FloatSeconds(nextStepSeconds));
+            double animationSecondsToNextStep = nextStepSeconds - elapsedSeconds;
+            double realSecondsToNextStep = effectClock.realSecondsFor(animationSecondsToNextStep);
+            SteadyClock::time_point nextStepTime = frameTime + std::chrono::duration_cast<SteadyClock::duration>(FloatSeconds(realSecondsToNextStep));
             SteadyClock::time_point earliestFrameTime = frameTime + std::chrono::duration_cast<SteadyClock::duration>(minimumFrameInterval);
             if (nextStepTime < nextFrameTime) {
                 nextFrameTime = std::max(nextStepTime, earliestFrameTime);

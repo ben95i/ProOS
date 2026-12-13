@@ -301,7 +301,7 @@ const STREAM_CUT_SHORT = 'The connection closed before the server finished.';
 // The gauge: its waiting bar creeps, filling two thirds only by GAUGE_EXPECTED_MS, so
 // the host's first step (usually within a second) seldom draws it back; one still waiting after GAUGE_SLOW_MS says the server is slow. Each state's
 // icon, word, line and tone: the host's step and result states (apicmds.sh), their line
-// its detail, and the page's own (asking, slow, sending, waiting, offline).
+// its detail (but for wrongpass), and the page's own (asking, slow, sending, waiting, offline).
 const GAUGE_EXPECTED_MS = 6000;
 const GAUGE_SLOW_MS = 8000;
 const ARCHIVE_STATES = {
@@ -318,7 +318,8 @@ const ARCHIVE_STATES = {
   detached:    { icon: 'fad fa-unlink', word: 'Detached', line: '<detail>' },
   notattached: { icon: 'fad fa-unlink', word: 'Not Attached', line: '<detail>', tone: 'warn' },
   busy:        { icon: 'fad fa-lock', word: 'In Use', line: '<detail>', tone: 'warn' },
-  wrongpass:   { icon: 'fad fa-lock', word: 'Wrong Password', line: '<detail>', tone: 'failed' },
+  // the word says it all, so the host's detail is left out
+  wrongpass:   { icon: 'fad fa-lock', word: 'Unlock Failed', line: '', tone: 'failed' },
   failed:      { icon: 'fad fa-exclamation-triangle', word: 'Failed', line: '<detail>', tone: 'failed' },
   offline:     { icon: 'fad fa-wifi-slash', word: 'No Answer', line: '<detail>', tone: 'failed' }
 };
@@ -331,14 +332,14 @@ const RESULT_STATES = ['attached', 'detached', 'notattached', 'busy', 'wrongpass
 let archiveRun = null;
 
 // The overlay's markup, in the options window from the start and hidden: the password
-// dialog (the title, one password box, a line for a missing password, then Cancel and
+// dialog (the Archive title, one password box, a line for a missing password, then Cancel and
 // Unlock) and the progress dialog (the gauge, its title hidden by it, then Close).
 function archiveOverlayTemplate() {
   return `
   <div class="list__overlay" id="${ARCHIVE_OVERLAY_ID}">
     <div class="list__dialog" id="${PASSWORD_DIALOG_ID}">
-      ${windowTitleTemplate({ icon: 'fad fa-lock', text: 'Archive Password' })}
-      ${textBoxTemplate({ boxId: PASSWORD_BOX_ID, type: 'password', placeholder: 'Password' })}
+      ${windowTitleTemplate({ icon: 'fad fa-lock', text: 'Archive' })}
+      ${textBoxTemplate({ boxId: PASSWORD_BOX_ID, type: 'password', placeholder: 'Enter password' })}
       <div class="list__pwerr" id="${PASSWORD_ERROR_ID}"></div>
       <div class="list__dialog-btns">
         ${closeButtonTemplate({

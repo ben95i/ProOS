@@ -267,10 +267,8 @@ chown root:root /etc/sysctl.d/90-swappiness.conf
 ## Disable Firewall
 systemctl disable pve-firewall
 
-## Drives List
-cp -f $TMPDIR/drives.txt /usr/lib/
-chmod 644 /usr/lib/drives.txt
-chown root:root /usr/lib/drives.txt
+## Drives List (removed: disk-status.sh finds the drives from the pools and mounts)
+rm -f /usr/lib/drives.txt
 
 ## ZFS Snapshot Configuration
 if [ ! -e "/etc/zfsautosnap.enabled" ]; then

@@ -73,9 +73,25 @@ rsyncBin="stdbuf -oL nice -n 19 ionice -c 3 rsync"
 fileMarker="@@FILE|"
 rsyncOptions="-a --partial --delete --delete-excluded --no-inc-recursive --info=progress2 --stats"
 rsyncOptions+=" --out-format=${fileMarker}%i|%n%L"
-## excluded file patterns
-usbDataExcludes=( --exclude="**.vma.zst" --exclude="**HD.zip" --exclude="**HD.7z" --exclude="Microsoft/OS-Images/**.iso" --exclude="Apple/**.iso" )
-usbRegionsExcludes=( --exclude="Games/" )
+## Drive types: a pool's type is its name before the first dash (hdd4tb-03 -> hdd4tb),
+## and a pool of a type not in poolTypes is skipped. usb256 pools get the Data and
+## Regions shares, every other type Media as well (POOL_SHARES). Each type's
+## <type><share>Excludes holds the rsync --exclude patterns it leaves out of that share
+## (relative to the share; a leading / anchors one at the share's top). With
+## --delete-excluded, a newly excluded path is deleted from the drive at its next backup.
+poolTypes="hdd4tb,hdd2tb,usb256"
+
+hdd4tbDataExcludes=()
+hdd4tbRegionsExcludes=()
+hdd4tbMediaExcludes=()
+
+hdd2tbDataExcludes=()
+hdd2tbRegionsExcludes=()
+hdd2tbMediaExcludes=( --exclude="TV Shows/" )
+
+usb256DataExcludes=( --exclude="**.vma.zst" --exclude="**HD.zip" --exclude="**HD.7z" --exclude="Microsoft/OS-Images/**.iso" --exclude="Apple/**.iso" )
+usb256RegionsExcludes=( --exclude="Games/" )
+
 ## the most @FILE lines one step writes, so a first backup of a whole share cannot fill
 ## the RAM disk; the rest are only counted (@FILE_MORE)
 fileListMax=1500
@@ -351,18 +367,32 @@ function POOL_STATE() {
   echo "absent"
 }
 
-## Prints the shares a pool gets, by its name's type: "Data Regions" for usb*,
-## "Data Regions Media" for hdd*, nothing for any other.
+## Prints a pool's drive type, its name before the first dash, when poolTypes lists it;
+## nothing for any other. Usage: POOL_TYPE hdd2tb-05   -> hdd2tb
+function POOL_TYPE() {
+  local poolName="$1"
+  local poolType="${poolName%%-*}"
+  local typeList=",$poolTypes,"
+  if [[ "$typeList" == *",$poolType,"* ]]; then
+    echo "$poolType"
+  fi
+}
+
+## Prints the shares a pool gets: "Data Regions" for usb256, "Data Regions Media" for
+## the other types in poolTypes, nothing for any other.
 ## Usage: POOL_SHARES hdd4tb-03
 function POOL_SHARES() {
   local poolName="$1"
-  local poolType="${poolName::3}"
-  if [ "$poolType" == "usb" ]; then
+  local poolType
+  poolType=$(POOL_TYPE "$poolName")
+  if [ -z "$poolType" ]; then
+    return
+  fi
+  if [ "$poolType" == "usb256" ]; then
     echo "Data Regions"
+    return
   fi
-  if [ "$poolType" == "hdd" ]; then
-    echo "Data Regions Media"
-  fi
+  echo "Data Regions Media"
 }
 
 ## Prints a pool's last backup from the status file as "2026-11-20 15:12", or "never".
@@ -832,34 +862,33 @@ function MAKE_JOB_DIR() {
 
 ## Sets syncSource, syncSanity, syncFolder and syncExcludes for one share of a pool:
 ## where it comes from on tank, a path it always holds (so an unmounted datastore is
-## never mirrored over a backup with --delete), its folder on the pool, and what a usb*
-## pool leaves out (disk images, Games).
+## never mirrored over a backup with --delete), its folder on the pool, and what the
+## pool's type leaves out (its <type><share>Excludes, e.g. hdd2tbMediaExcludes).
 ## Usage: SHARE_SETTINGS <pool> <Data|Regions|Media>
 function SHARE_SETTINGS() {
   local poolName="$1"
   local shareName="$2"
-  local poolType="${poolName::3}"
+  local poolType
+  poolType=$(POOL_TYPE "$poolName")
   syncExcludes=()
   if [ "$shareName" == "Data" ]; then
     syncSource="$tankData"
     syncSanity="$proosDir"
     syncFolder="Data"
-    if [ "$poolType" == "usb" ]; then
-      syncExcludes=( "${usbDataExcludes[@]}" )
-    fi
   fi
   if [ "$shareName" == "Regions" ]; then
     syncSource="$regionsData"
     syncSanity="$regionsData/DB"
     syncFolder=".Regions"
-    if [ "$poolType" == "usb" ]; then
-      syncExcludes=( "${usbRegionsExcludes[@]}" )
-    fi
   fi
   if [ "$shareName" == "Media" ]; then
     syncSource="$tankMedia"
     syncSanity="$tankMedia/Music"
     syncFolder="Media"
+  fi
+  if [ -n "$poolType" ]; then
+    local -n typeExcludes="${poolType}${shareName}Excludes"
+    syncExcludes=( "${typeExcludes[@]}" )
   fi
 }
 
@@ -1022,7 +1051,7 @@ function BACKUP_POOLS() {
     fi
     poolShares=$(POOL_SHARES "$poolName")
     if [ -z "$poolShares" ]; then
-      echo "unknown drive type for $poolName (its name must start usb or hdd), skipping."
+      echo "unknown drive type for $poolName (its name must be one of ${poolTypes}, then a dash), skipping."
       EVENT POOL "$poolName" skipped
       skippedPools+=" $poolName"
       continue

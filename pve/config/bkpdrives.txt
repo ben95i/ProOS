@@ -3,5 +3,6 @@ usb256-04
 usb256-05
 hdd4tb-03
 hdd4tb-04
+hdd2tb-05
 hdd4tb-06
 hdd4tb-07

@@ -81,14 +81,40 @@
   white-space: nowrap;
 }
 
-/* .slider-wide_container is sized for a menu row; a little lower in here */
-.pixels__slider {
-  height: 44px;
+/* One slider (brightness, speed): its label over it, between its icons
+   (.icon-slider, dropdowns.css); the gap goes above each after the first. */
+.pixels__level {
   transition: opacity .2s ease;
 }
 
+.pixels__level + .pixels__level {
+  margin-top: 6px;
+}
+
+/* the label's line: a .settings-box__head, its gap to the slider a little smaller */
+.pixels__level-head {
+  margin-bottom: 4px;
+}
+
+/* the * rule in main.css sets the size on every element, so it is set here: a step
+   under the 18px name, in the state line's grey */
+.pixels__level-label {
+  font-size: 16px;
+  color: #c1c1c1;
+}
+
+/* .slider-wide_container is sized for a menu row; a little lower in here */
+.pixels__slider {
+  height: 44px;
+}
+
+/* a slider the host gives no level for: the speed, from a Pi deployed before it */
+.pixels__level:has(.slider-wide:disabled) {
+  opacity: .4;
+}
+
 /* while the host's status is being read */
-.pixels__host.is-loading .pixels__slider {
+.pixels__host.is-loading .pixels__level {
   opacity: .4;
   pointer-events: none;
 }
@@ -102,7 +128,7 @@
   margin-bottom: 0;
 }
 
-.pixels__host.is-down .pixels__slider,
+.pixels__host.is-down .pixels__level,
 .pixels__host.is-down .pixels__state,
 .pixels__host.is-down .pixels__link {
   display: none;

@@ -219,3 +219,59 @@
   height: 100%;
   box-sizing: border-box;
 }
+
+/* A slider between two icons (makeIconSlider() in utils.js): the low end's icon on its
+   left, the high end's on its right, as the Pixels brightness and speed draw. */
+.icon-slider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+/* the * rule in main.css sets the size on every element, so it is set here; the
+   colour is the row's or box's own, as other menu icons */
+.icon-slider__icon {
+  flex-shrink: 0;
+  width: 28px;
+  text-align: center;
+  font-size: 22px;
+}
+
+/* the slider takes the width between the icons */
+.icon-slider__track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+/* The resting value (the speed's real speed): a line across the track where the
+   thumb's middle stands at it. The thumb is 33px wide with its border, so its middle
+   runs from 16.5px in from the left to 16.5px in from the right; the line's 2px are
+   centred on that. */
+.icon-slider__track--rest::after {
+  content: '';
+  position: absolute;
+  top: 22%;
+  bottom: 22%;
+  left: calc(15.5px - -1 * var(--icon-slider-rest) * (100% - 33px));
+  width: 2px;
+  border-radius: 1px;
+  background-color: var(--alt-filler);
+  pointer-events: none;
+}
+
+/* A Control menu row holding one, its icons inset as far as other rows' text, and 4px
+   above and below, so two sliders in a row stand apart. Beats .dd-content a's padding. */
+.dd-content a.icon-slider-row {
+  padding: 4px 10px;
+}
+
+/* The Pixels Control menu holds two of them, so it is wider than its button, which
+   leaves each slider a useful length between its icons, and centred under it. Wide
+   from the start, so it does not grow when its levels land. */
+#fc_leds-menu {
+  min-width: 240px;
+  left: 50%;
+  transform: translateX(-50%);
+}
