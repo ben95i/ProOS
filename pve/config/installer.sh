@@ -170,6 +170,9 @@ chown root:root /usr/bin/pve-backup.sh
 cp -f $TMPDIR/vm-control.sh /usr/bin/
 chmod +x /usr/bin/vm-control.sh
 chown root:root /usr/bin/vm-control.sh
+cp -f $TMPDIR/disk-status.sh /usr/bin/
+chmod +x /usr/bin/disk-status.sh
+chown root:root /usr/bin/disk-status.sh
 cp -f $TMPDIR/file-monitor.sh /usr/bin/
 chmod +x /usr/bin/file-monitor.sh
 chown root:root /usr/bin/file-monitor.sh
@@ -318,7 +321,6 @@ systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 systemctl daemon-reload
 
 ## Service Configuration
-systemctl enable proos-boot
 systemctl enable smartmontools
 systemctl enable apcupsd
 systemctl enable file-monitor.service
@@ -328,9 +330,17 @@ systemctl enable rclone-gsync.service
 systemctl restart rclone-gsync.service
 
 ## Restart the file monitor on its new script (its ignore list keeps data files such as
-## bkplog.save.txt from being run as commands), unless a job holds a lock: a restart stops
-## every running job, a backup included
-if ls /mnt/ramdisk/*.lock >/dev/null 2>&1; then
+## bkplog.save.txt from being run as commands), unless a backup job holds its lock: a
+## restart stops every running job, a backup included. Only the backup jobs' locks are
+## checked, which exist only while a job runs; the VMs and Disks windows' status locks
+## (vmstatus.lock, diskstatus.lock) are flock files that stay on the RAM disk after use
+backupLockHeld="no"
+for backupLockPath in /mnt/ramdisk/bkpjob.lock /mnt/ramdisk/pvebackup.lock; do
+  if [ -e "$backupLockPath" ]; then
+    backupLockHeld="yes"
+  fi
+done
+if [ "$backupLockHeld" == "yes" ]; then
   echo "WARNING: a backup job is running, file-monitor not restarted;"
   echo "run 'systemctl restart file-monitor' once it finishes."
 else

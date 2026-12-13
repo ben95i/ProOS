@@ -40,12 +40,11 @@ const fsPromises = require('fs/promises');
 const path = require('path');
 const express = require('express');
 const { param, query, validationResult } = require('express-validator');
+const { RAM_DIR, readTextOrNull, triggerCommand } = require('./ramdisk');
 
 //// settings ////
 
 const ROUTE = '/api/backup';
-// the host's RAM disk, bind-mounted into the automate LXC
-const RAM_DIR = '/var/www/html/ram';
 const LOCK_FILE = path.join(RAM_DIR, 'bkpjob.lock');
 const STATUS_FILE = path.join(RAM_DIR, 'bkpstatus.save.txt');
 const LOG_FILE = path.join(RAM_DIR, 'bkplog.save.txt');
@@ -70,18 +69,6 @@ const BACKUP_ACTIONS = {
 };
 
 //// host files ////
-
-// A file's text, or null when it does not exist.
-async function readTextOrNull(filePath) {
-    try {
-        return await fsPromises.readFile(filePath, 'utf8');
-    } catch (error) {
-        if (error.code === 'ENOENT') {
-            return null;
-        }
-        throw error;
-    }
-}
 
 // The job a lock file names: "standard|4242\n" -> 'standard'; null without one.
 function jobOfLock(lockText) {
@@ -129,11 +116,6 @@ function parseStatus(statusText) {
         }
     });
     return status;
-}
-
-// Drops the empty trigger file the host's file-monitor runs: ram/bkp_status.txt
-async function triggerCommand(command) {
-    await fsPromises.writeFile(path.join(RAM_DIR, `${command}.txt`), '');
 }
 
 // Writes the passphrase for bkp_attach, readable by its owner only; the job

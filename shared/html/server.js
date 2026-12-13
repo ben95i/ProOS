@@ -3,7 +3,8 @@
 // (/api/svrcmd), which goes back to the panel it came from once closed; the Archive's
 // attach asks for its password first, over the options window. Also the panels the
 // main panel opens: the LAN Scanner and upload panels. The main panel's
-// Backup button opens the backup wizard, and its VMs button the VMs window.
+// Backup button opens the backup wizard, its VMs button the VMs window and its Disks
+// button the Disks window.
 
 import { classDisplay, savePOST, promptWindow, onButtons,
   setDisplayById, registerListeners, gridButtonTemplate, closeButtonTemplate,
@@ -31,8 +32,7 @@ const ARCHIVE_OUTPUT_FILE = 'regions';
 const SERVER_COMMANDS = {
   syslog:            { title: 'System Status' },
   mnt_arch_region:   { title: 'Archive Attach', outputFile: ARCHIVE_OUTPUT_FILE },
-  unmnt_arch_region: { title: 'Archive Detach', outputFile: ARCHIVE_OUTPUT_FILE },
-  pve_listsnaps:     { title: 'Snapshots List' }
+  unmnt_arch_region: { title: 'Archive Detach', outputFile: ARCHIVE_OUTPUT_FILE }
 };
 
 // the command output window
@@ -64,11 +64,12 @@ const RUNNING_BAR_STATES = {
   [RUN_FAILED]:  { icon: 'fas fa-exclamation-triangle', text: 'Failed', className: 'is-failed' }
 };
 
-// the LAN Scanner (Scanner), the backup wizard (Backup) and the VMs window (VMs), each
-// loaded by its first use; main.js preloads them
+// the LAN Scanner (Scanner), the backup wizard (Backup), the VMs window (VMs) and the
+// Disks window (Disks), each loaded by its first use; main.js preloads them
 export const loadLanScanner = onDemandModule(() => import('./lanscan.js'), 'the LAN scanner');
 export const loadBackupWizard = onDemandModule(() => import('./backup.js'), 'the backup wizard');
 export const loadVmsWindow = onDemandModule(() => import('./vms.js'), 'the VMs window');
+export const loadDisksWindow = onDemandModule(() => import('./disks.js'), 'the Disks window');
 
 // The options window's title over a panel, per panel template: the icon of the button
 // that opens it and its name, shown in capitals; a panel not listed (the LAN Scanner,
@@ -154,7 +155,7 @@ function svrOptMainTemplate() {
       <a id="btn-pwd-fusearch"><i class="fad fa-link"></i> Attach</a>
       <a id="btn-svr-unmnt_arch_region"><i class="fad fa-eject"></i> Detach</a>`)}
   ${optionButton('btn-svr-syslog', 'fad fa-tachometer', 'Status')}
-  ${optionButton('btn-svr-pve_listsnaps', 'fad fa-list', 'Snapshots')}
+  ${optionButton('btn-open-disks', 'fad fa-hdd', 'Disks')}
   ${optionButton('btn-open-backup', 'fad fa-sync', 'Backup')}
   ${optionButton('btn-svr-netscan', 'fad fa-chart-network', 'Scanner')}
   ${optionButton('btn-open-vms', 'fad fa-cubes', 'VMs')}
@@ -169,11 +170,12 @@ function svrOptMainTemplate() {
 registerListeners({
   'btn-upload':           () => showUpload(),
   ...menuOpeners(['archive']),
-  ...commandButtons(['unmnt_arch_region', 'syslog', 'pve_listsnaps']),
+  ...commandButtons(['unmnt_arch_region', 'syslog']),
   'btn-pwd-fusearch':     () => getPassword(ARCHIVE_PASSWORD_FILE),
   'btn-svr-netscan':      () => openLanScanner(),
   'btn-open-backup':      () => openBackupWizard(),
-  'btn-open-vms':         () => openVmsWindow()
+  'btn-open-vms':         () => openVmsWindow(),
+  'btn-open-disks':       () => openDisksWindow()
 });
 
 // the command output window: the command's name over a Pico read-out's box (as the
@@ -286,6 +288,16 @@ async function openVmsWindow() {
   const vmsModule = await loadVmsWindow();
   if (vmsModule) {
     vmsModule.openVmsWindow({ onBack: () => openServerPanel(svrOptMainTemplate) });
+  }
+}
+
+// Main panel, Disks: closes the options window and opens the Disks window (disks.js),
+// whose Back comes back to the main panel.
+async function openDisksWindow() {
+  closeServerOptions();
+  const disksModule = await loadDisksWindow();
+  if (disksModule) {
+    disksModule.openDisksWindow({ onBack: () => openServerPanel(svrOptMainTemplate) });
   }
 }
 

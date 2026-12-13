@@ -1,0 +1,507 @@
+/* Automate: Disks window (disks.js), titled Disks: under the title, the list in a Pico
+   log box's black and grey edge (until the first read lands, a loading gauge in its
+   place), then the Close / Back / Refresh row. The list is a tree of the pools, their
+   vdevs and disks, the datasets and the datastore's snapshots, a disk opening in place
+   to its SMART data. The window is at least the page's width on a phone held upright
+   (490 px, less the screen's edge), wider when a row needs it (fitWindowWidth() in
+   disks.js) up to 96% of the screen, and most of the screen's height, the list taking
+   what the buttons leave. Text too long for its row wraps (a row's line between its
+   parts) rather than ending in an ellipsis. Every space is --disks-gap, and no text is
+   smaller than --disks-text-size, a row's name. */
+
+#disks__prompt {
+  --disks-gap: 10px;
+  --disks-line-color: #4a4a52;
+  --disks-sub-color: #a6a9ad;
+  --disks-muted-color: #8d8e94;
+  --disks-off-color: #6f7075;
+  /* every text's size: a row's name, and the least any text has */
+  --disks-text-size: 17px;
+  display: flex;
+  flex-direction: column;
+  /* 96vw of a phone's 490 px page, its border included, at least; disks.js sets the
+     width its widest row needs, which these bound */
+  width: 470px;
+  min-width: min(470px, 96vw);
+  max-width: 96vw;
+  /* the LAN Scanner's height (lanscan.css); dvh is the screen as it shows now */
+  height: 79vh;
+  height: 79dvh;
+  box-sizing: border-box;
+  padding: var(--window-title-top) var(--disks-gap) var(--disks-gap) var(--disks-gap);
+  overflow: hidden;
+  color: #fff;
+}
+
+#disks__prompt > .win-title,
+.disks__actions {
+  flex-shrink: 0;
+}
+
+.disks__good {
+  color: var(--green-ind);
+}
+
+.disks__warn {
+  color: var(--yellow-ind);
+}
+
+.disks__fail {
+  color: var(--alert-red);
+}
+
+/* the tree drawn with every node open, out of sight, to measure the width its widest
+   row needs (fitWindowWidth() in disks.js); scrolled, so the scroll bar is counted */
+.disks__list.disks__measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: max-content;
+  height: auto;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* the list: the LAN Scanner's, the window's height less the title's and the buttons' */
+.disks__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 2px 0 6px 0;
+  overflow: auto;
+  /* keeps a fling in the list; on iOS chaining parks it overscrolled */
+  overscroll-behavior: contain;
+  text-align: left;
+  background-color: #000;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+}
+
+/* the loading gauge, in the list's place until the first read lands: the VMs window's
+   (vms.css .vms__gauge), a word with its icon over main.css's progress bar, then a line
+   under the bar, centred in a box the list's size, colour and edge */
+.disks__gauge {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: var(--disks-gap) calc(var(--disks-gap) * 2);
+  background-color: #000;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+}
+
+.disks__gauge-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.disks__gauge-head i {
+  font-size: 26px;
+  color: var(--main-40-white);
+}
+
+.disks__gauge-big {
+  font-size: 24px;
+  line-height: 30px;
+}
+
+/* across the box, always on, at the VMs window's height */
+.disks__gauge .progress_grid {
+  display: block;
+  width: 100%;
+  height: 22px;
+  margin-top: 8px;
+  margin-bottom: 6px;
+}
+
+/* no answer in red */
+.disks__gauge.is-failed .progress_grid {
+  --bar-color: var(--alert-red);
+}
+
+.disks__gauge-small {
+  font-size: var(--disks-text-size);
+  line-height: 20px;
+  min-height: 20px;
+  color: #c1c1c1;
+  text-align: center;
+}
+
+/* a row of the tree: its lines, one per level above, then its cell */
+.disks__row {
+  display: flex;
+  align-items: stretch;
+  padding: 0 8px;
+}
+
+.disks__row--top {
+  border-top: 1px solid var(--sec-50-black);
+}
+
+.disks__row--top:first-child {
+  border-top: none;
+}
+
+/* an open disk's row joins its SMART box under it */
+.disks__row.is-open > .disks__cell {
+  background-color: var(--main-20-black);
+  border-radius: 6px 6px 0 0;
+}
+
+/* the tree's lines: a pipe through, a tee, an end */
+.disks__guide {
+  position: relative;
+  flex: none;
+  width: 16px;
+}
+
+.disks__guide--pipe::before,
+.disks__guide--tee::before,
+.disks__guide--end::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background-color: var(--disks-line-color);
+}
+
+.disks__guide--end::before {
+  bottom: 50%;
+}
+
+.disks__guide--tee::after,
+.disks__guide--end::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  right: 1px;
+  top: 50%;
+  height: 1px;
+  background-color: var(--disks-line-color);
+}
+
+/* caret | indicator | icon | name over its line | the right column; the caret only on a
+   row that opens and the indicator only on a row with a state, so a row with neither
+   starts at its icon */
+.disks__cell {
+  display: flex;
+  align-items: center;
+  column-gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 4px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: #fff;
+  font: inherit;
+  text-align: left;
+}
+
+.disks__cell--opens {
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .disks__cell--opens:hover {
+    background-color: var(--main-20-black);
+  }
+}
+
+.disks__caret {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: 14px;
+  color: var(--disks-muted-color);
+}
+
+.disks__caret i {
+  font-size: 15px;
+}
+
+/* the LAN Scanner's and VMs window's indicator (lanscan.css, vms.css), with red for
+   failing */
+.disks__ind {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  color: #fff;
+}
+
+.disks__ind i {
+  font-size: 13px;
+}
+
+.disks__ind--ok {
+  background-color: var(--green-ind);
+}
+
+.disks__ind--warn {
+  background-color: var(--yellow-ind);
+  color: #000;
+}
+
+.disks__ind--fail {
+  background-color: var(--alert-red);
+}
+
+.disks__ind--off {
+  border: 3px solid var(--disks-off-color);
+}
+
+.disks__icon {
+  flex: none;
+  width: 24px;
+  font-size: 20px;
+  text-align: center;
+  color: var(--main-40-white);
+}
+
+.disks__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* each part sets its own size: main.css gives every element the site's 22px */
+.disks__name,
+.disks__name * {
+  font-size: var(--disks-text-size);
+}
+
+.disks__name {
+  overflow-wrap: anywhere;
+}
+
+.disks__sub,
+.disks__sub * {
+  font-size: var(--disks-text-size);
+}
+
+.disks__sub {
+  color: var(--disks-sub-color);
+}
+
+/* one part of a row's line (subPartsMarkup() in disks.js), kept on one line unless it is
+   longer than the line itself */
+.disks__part {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* the pool's layout or a file system's type after its name */
+.disks__name .disks__tag {
+  margin-left: 7px;
+  padding: 0 5px;
+  border: 1px solid var(--disks-line-color);
+  border-radius: 5px;
+  font-size: var(--disks-text-size);
+  letter-spacing: .04em;
+  color: var(--disks-sub-color);
+  white-space: nowrap;
+}
+
+.disks__right {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.disks__right-top,
+.disks__right-top * {
+  font-size: var(--disks-text-size);
+}
+
+.disks__right-top {
+  white-space: nowrap;
+}
+
+.disks__right-sub {
+  font-size: var(--disks-text-size);
+  color: var(--disks-sub-color);
+  white-space: nowrap;
+}
+
+.disks__right-sub:empty {
+  display: none;
+}
+
+.disks__right-sub.disks__warn {
+  color: var(--yellow-ind);
+}
+
+.disks__right-sub.disks__fail {
+  color: var(--alert-red);
+}
+
+/* a pool's or file system's usage under its size */
+.disks__minibar {
+  display: block;
+  width: 70px;
+  height: 5px;
+  border-radius: 3px;
+  background-color: #2a2a30;
+  overflow: hidden;
+}
+
+.disks__minibar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background-color: var(--main-75-white);
+}
+
+/* an open disk's SMART data, under its row */
+.disks__detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 0 6px 0;
+  padding: 7px 10px 8px 10px;
+  border-radius: 0 0 6px 6px;
+  background-color: var(--main-20-black);
+  box-shadow: inset 0 -1px 0 var(--main-black-30);
+}
+
+.disks__detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
+  margin-bottom: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--main-black-30);
+}
+
+.disks__detail-head span {
+  font-size: var(--disks-text-size);
+  color: #c1c1c1;
+  overflow-wrap: anywhere;
+}
+
+.disks__detail-note {
+  font-size: var(--disks-text-size);
+  color: #c1c1c1;
+}
+
+/* name and value pairs, two to a line while each has --disks-pair-width, else one */
+.disks__grid {
+  --disks-pair-width: 200px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--disks-pair-width), 1fr));
+  column-gap: 16px;
+  row-gap: 4px;
+}
+
+/* a pair: its name in a column as wide as the longest (Uncorrectable), then its value */
+.disks__pair {
+  display: grid;
+  grid-template-columns: 5.6em minmax(0, 1fr);
+  column-gap: 8px;
+}
+
+.disks__dt {
+  font-size: var(--disks-text-size);
+  color: var(--disks-sub-color);
+  white-space: nowrap;
+}
+
+.disks__dd,
+.disks__dd * {
+  font-size: var(--disks-text-size);
+}
+
+.disks__dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* All N attributes: a press shows them, again hides them */
+.disks__attrs {
+  display: block;
+  margin: 7px 0 0 0;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--disks-text-size);
+  color: var(--main-40-white);
+  text-align: left;
+  cursor: pointer;
+}
+
+.disks__attrs i {
+  width: 14px;
+  margin-right: 3px;
+  font-size: 15px;
+}
+
+/* id | name | value | worst | threshold | raw: each as wide as its widest value, the
+   name and a long raw value (a temperature's Min/Max) wrapping when the window is too
+   narrow for them */
+.disks__attr-table {
+  width: 100%;
+  margin-top: 4px;
+  border-collapse: collapse;
+}
+
+.disks__attr-table th,
+.disks__attr-table td {
+  padding: 2px 3px;
+  font-size: var(--disks-text-size);
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.disks__attr-table th {
+  font-weight: normal;
+  color: var(--disks-sub-color);
+  border-bottom: 1px solid var(--main-black-30);
+}
+
+.disks__attr-table th:nth-child(2),
+.disks__attr-table td.disks__attr-name {
+  text-align: left;
+  white-space: normal;
+}
+
+.disks__attr-table td.disks__attr-raw {
+  white-space: normal;
+}
+
+.disks__attr-table tr.disks__fail td {
+  color: var(--alert-red);
+}
+
+/* Close, Back and Refresh: the VMs window's row */
+.disks__actions {
+  display: flex;
+  gap: 12px;
+  padding: calc(var(--disks-gap) - -5px) 0 0 5px;
+}
+
+.button.disks__action {
+  flex: 1;
+  width: auto;
+  height: var(--window-button-height);
+  margin: 0;
+}

@@ -39,15 +39,14 @@
 //                                                     job's started will not precede
 //      { result: 'refused', reason }                  the reason, as a sentence
 
-const fsPromises = require('fs/promises');
 const path = require('path');
 const { param, validationResult } = require('express-validator');
+const { RAM_DIR, triggerCommand, numberOrNull, textOrNull,
+    requestHostStatus } = require('./ramdisk');
 
 //// settings ////
 
 const ROUTE = '/api/vms';
-// the host's RAM disk, bind-mounted into the automate LXC
-const RAM_DIR = '/var/www/html/ram';
 const STATUS_FILE = path.join(RAM_DIR, 'vmstatus.save.txt');
 const STATUS_COMMAND = 'vm_status';
 // how long a status request waits for the host, and how often it looks meanwhile
@@ -73,38 +72,6 @@ let statusRequest = null;
 const queuedJobs = new Map();
 
 //// host files ////
-
-// A file's text, or null when it does not exist.
-async function readTextOrNull(filePath) {
-    try {
-        return await fsPromises.readFile(filePath, 'utf8');
-    } catch (error) {
-        if (error.code === 'ENOENT') {
-            return null;
-        }
-        throw error;
-    }
-}
-
-// a status field as a number, or null when empty: '3600' -> 3600
-function numberOrNull(field) {
-    if (field === undefined || field === '') {
-        return null;
-    }
-    const fieldNumber = Number(field);
-    if (Number.isNaN(fieldNumber)) {
-        return null;
-    }
-    return fieldNumber;
-}
-
-// a status field as text, or null when empty
-function textOrNull(field) {
-    if (field === undefined || field === '') {
-        return null;
-    }
-    return field;
-}
 
 // A GUEST row's job fields -> the job, or null without one.
 // ['start', 'booting', '', '1765200000000', '1765200004000', '1']
@@ -163,35 +130,20 @@ function parseStatus(statusText) {
     return status;
 }
 
-// Drops the empty trigger file the host's file-monitor runs: ram/vm_status.txt
-async function triggerCommand(command) {
-    await fsPromises.writeFile(path.join(RAM_DIR, `${command}.txt`), '');
-}
-
-// waits ms milliseconds
-function wait(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
-
 // Asks the host for a new status and answers it once written (its UPDATED at or after
 // the request, so read after it), or throws after STATUS_WAIT_MS. The queued actions the
 // status shows begun are dropped (settleQueuedJobs()).
 async function requestStatus() {
-    const requested = Date.now();
-    await triggerCommand(STATUS_COMMAND);
-    const waitEnd = requested + STATUS_WAIT_MS;
-    while (Date.now() < waitEnd) {
-        await wait(STATUS_CHECK_MS);
-        const statusText = await readTextOrNull(STATUS_FILE);
-        if (statusText !== null) {
-            const status = parseStatus(statusText);
-            if (status.updated !== null && status.updated >= requested) {
-                settleQueuedJobs(status);
-                return status;
-            }
-        }
-    }
-    throw new Error(`the Proxmox host did not write the guests' status within ${STATUS_WAIT_MS / 1000} s`);
+    const status = await requestHostStatus({
+        command: STATUS_COMMAND,
+        statusFile: STATUS_FILE,
+        parse: parseStatus,
+        waitMs: STATUS_WAIT_MS,
+        checkMs: STATUS_CHECK_MS,
+        what: "the guests' status"
+    });
+    settleQueuedJobs(status);
+    return status;
 }
 
 // A new status (see requestStatus()), shared by every request made while one is awaited.

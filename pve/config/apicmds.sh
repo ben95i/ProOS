@@ -84,12 +84,17 @@ function RUN_SCRIPT() {
 ## their output to bkplog.save.txt (its outputRoutes).
 ## VMs window (vm-control.sh): every vm_* command, the guests' status and their start,
 ## shutdown, reboot and stop. file-monitor appends their output to vmlog.save.txt.
+## Disks window (disk-status.sh): every disks_* command, the pools', drives' and
+## snapshots' status. file-monitor appends their output to disklog.save.txt.
 case "$CMD" in
   bkp_*)
     RUN_SCRIPT /usr/bin/tank-backup.sh "$CMD" "$RAMDISK"
     ;;
   vm_*)
     RUN_SCRIPT /usr/bin/vm-control.sh "$CMD" "$RAMDISK"
+    ;;
+  disks_*)
+    RUN_SCRIPT /usr/bin/disk-status.sh "$CMD" "$RAMDISK"
     ;;
 esac
 
@@ -101,13 +106,6 @@ if [ "$CMD" == "mnt_arch_region" ]; then
 fi
 if [ "$CMD" == "unmnt_arch_region" ]; then
   UMNT_FUSEFS "Archive"
-  END_ROUTINE
-fi
-
-## List ZFS Snapshots
-if [ "$CMD" == "pve_listsnaps" ]; then
-  echo "Snapshots on ZFS pool (tank/datastore):"
-  zfs list -t snapshot tank/datastore | grep -o '^\S*'
   END_ROUTINE
 fi
 

@@ -392,9 +392,10 @@ export function uptimeText(uptimeSeconds) {
   return `${minutes} m`;
 }
 
-// A size in bytes in its largest unit, one decimal past bytes: 1536 -> '1.5 KB'
+// A size in bytes in its largest unit, one decimal past bytes: 1536 -> '1.5 KB',
+// 3985729650688 -> '3.6 TB'
 export function sizeText(bytes) {
-  const units = ['B', 'KB', 'MB', 'GB'];
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let value = bytes;
   let unit = 0;
   while (value >= 1024 && unit < units.length - 1) {

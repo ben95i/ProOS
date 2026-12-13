@@ -22,6 +22,7 @@ const { registerCameraRoutes } = require('./camstream');
 const { registerNetscanRoutes } = require('./netscan');
 const { registerBackupRoutes } = require('./backup');
 const { registerVmRoutes } = require('./vms');
+const { registerDiskRoutes } = require('./disks');
 const { registerSvrCmdRoutes } = require('./svrcmd');
 const { registerSysinfoRoutes } = require('./sysinfo');
 
@@ -128,6 +129,7 @@ registerCameraRoutes(app);
 registerNetscanRoutes(app);
 registerBackupRoutes(app);
 registerVmRoutes(app);
+registerDiskRoutes(app);
 registerSvrCmdRoutes(app);
 registerSysinfoRoutes(app);
 
