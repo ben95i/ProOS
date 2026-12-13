@@ -28,10 +28,11 @@ ignorePatterns=(
     "*.save.txt"        # data files: saved state, every command's output
                         # (<command>.out.save.txt, regions.out.save.txt), the
                         # backup wizard's bkpstatus / bkplog, the VMs window's
-                        # vmstatus / vmlog / vmjob-<id>, the bkppwd and
+                        # vmstatus / vmlog / vmjob-<id>, the Disks and UPS
+                        # windows' status and log, the bkppwd and
                         # fusearch passfiles
     "*.lock"            # bkpjob.lock / pvebackup.lock / vmstatus.lock /
-                        # diskstatus.lock
+                        # diskstatus.lock / upsstatus.lock
     "*.tmp"
 )
 
@@ -87,6 +88,9 @@ outputRoutes=(
     ## the Disks window: its status takes its own lock (disk-status.sh) and
     ## prints only errors
     "disks_*|disklog.save.txt|append"
+    ## the UPS window: its status takes its own lock (ups-status.sh) and
+    ## prints only errors
+    "ups_*|upslog.save.txt|append"
 )
 
 ## Prints the output file name and mode for a command: its row in

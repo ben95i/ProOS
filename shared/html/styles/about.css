@@ -1,13 +1,26 @@
 /* Automate: About window (about.js), an evenly spaced window (.prompt_win--even,
-   main.css): the title, logo, author and release, a settings box of the device's
-   system details, then Close and Refresh. As wide as a settings window (302px,
-   .settings_win), the buttons spanning the box. */
+   main.css): the title, then the top laid out as macOS's About This Mac (the logo,
+   the page's name large and bold under it, the release and author small and grey
+   under that, with room round them), a settings box of the device's system details,
+   then Close and Refresh. As wide as a settings window (302px, .settings_win), the
+   buttons spanning the box. Every gap in the top measures to the house and to the
+   text's capitals and baseline (.text-trim). */
 
 #about__prompt {
   /* clear rows above and below the house in the 128px automate.png */
   --about-logo-clear: 14px;
   /* the title's capitals to the top of the house */
-  --about-logo-top-gap: 5px;
+  --about-logo-top-gap: 22px;
+  /* the house to the name's capitals: the same gap as over the house */
+  --about-name-gap: var(--about-logo-top-gap);
+  /* the name's baseline to the first grey line, and between the grey lines */
+  --about-sub-gap: 11px;
+  --about-line-gap: 7px;
+  /* the last grey line to the details box, past the window's even gap */
+  --about-hero-bottom: 16px;
+  --about-product-size: 30px;
+  --about-sub-size: 15px;
+  --about-sub-color: #a6a9ad;
   /* a detail's text, and the line between two details */
   --about-detail-size: 15px;
   --about-detail-line: #4a4a52;
@@ -15,16 +28,41 @@
   width: 302px;
 }
 
+/* the logo, name and grey lines, in a column of their own gaps */
+.about__hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: var(--about-hero-bottom);
+}
+
 /* The logo's gaps measure to the house, not to the clear rows above and below it in
-   automate.png, and it sits closer under the title than the even gap. */
+   automate.png; the window's even gap already stands over it. */
 #about__img {
   margin-top: calc(var(--about-logo-top-gap) - var(--window-even-gap) - var(--about-logo-clear));
   margin-bottom: calc(-1 * var(--about-logo-clear));
 }
 
+/* the page's name, large, bold and white; a name too long for the window wraps */
+.about__product {
+  max-width: 100%;
+  margin-top: var(--about-name-gap);
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: var(--about-product-size);
+  font-weight: bold;
+  color: #fff;
+}
+
+/* the release and author, small and grey */
 .about__text {
-  color: #a6a9ad;
-  font-size: 19px;
+  margin-top: var(--about-line-gap);
+  font-size: var(--about-sub-size);
+  color: var(--about-sub-color);
+}
+
+.about__product + .about__text {
+  margin-top: var(--about-sub-gap);
 }
 
 /* the details box, across the window */

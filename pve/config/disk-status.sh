@@ -4,7 +4,7 @@
 ### runs as root ###
 ## The website's Disks window: writes the host's pools, their disks, the datasets, the
 ## ext4 file systems, each drive's SMART data and the datastore's ZFS snapshots into one
-## status file, the same things sys-check prints under ZFS Pools, Drive Usage and Drive
+## status file, which sys-check used to print under ZFS Pools, Drive Usage and Drive
 ## Status. The drives are the ones listed in drivesList, read with smartctl's JSON
 ## output, every drive at once; a drive in standby is left asleep (-n standby).
 ##
@@ -66,7 +66,7 @@
 cmd="${1}"
 ramDisk="${2}"
 
-## the drives read with smartctl, one /dev/disk/by-id path per line (sys-check's)
+## the drives read with smartctl, one /dev/disk/by-id path per line
 drivesList="/usr/lib/drives.txt"
 ## the dataset whose snapshots are listed
 snapshotDataset="tank/datastore"
@@ -78,7 +78,7 @@ snapshotCronFiles=(
   "/etc/cron.weekly/zfs-auto-snapshot"
   "/etc/cron.monthly/zfs-auto-snapshot"
 )
-## the file system types listed besides ZFS, as sys-check's df
+## the file system types listed besides ZFS
 fsTypes="ext4"
 ## seconds one drive's smartctl read may take
 smartSeconds=20

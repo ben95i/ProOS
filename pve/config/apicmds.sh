@@ -86,6 +86,8 @@ function RUN_SCRIPT() {
 ## shutdown, reboot and stop. file-monitor appends their output to vmlog.save.txt.
 ## Disks window (disk-status.sh): every disks_* command, the pools', drives' and
 ## snapshots' status. file-monitor appends their output to disklog.save.txt.
+## UPS window (ups-status.sh): every ups_* command, the APC UPS's readings.
+## file-monitor appends their output to upslog.save.txt.
 case "$CMD" in
   bkp_*)
     RUN_SCRIPT /usr/bin/tank-backup.sh "$CMD" "$RAMDISK"
@@ -95,6 +97,9 @@ case "$CMD" in
     ;;
   disks_*)
     RUN_SCRIPT /usr/bin/disk-status.sh "$CMD" "$RAMDISK"
+    ;;
+  ups_*)
+    RUN_SCRIPT /usr/bin/ups-status.sh "$CMD" "$RAMDISK"
     ;;
 esac
 

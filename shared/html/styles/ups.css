@@ -1,0 +1,342 @@
+/* Automate: UPS window (ups.js), titled UPS Battery: a banner with the UPS's state over
+   six reading tiles three to a row and a line of its transfers, then the Close / Back /
+   Log / Refresh row. The VMs window's width and look (vms.css): the backup wizard's
+   window, its border included, so the tiles span 398px, and as tall as its parts. Every
+   space is --ups-gap. Until the first read lands, the loading gauge stands in the
+   readings' place; Log swaps the readings for a Pico log box of the same height. */
+
+#ups__prompt {
+  --ups-gap: 10px;
+  --ups-sub-color: #a6a9ad;
+  --ups-track-color: #2a2a30;
+  display: flex;
+  flex-direction: column;
+  width: 420px;
+  max-width: 96vw;
+  height: auto;
+  padding: var(--window-title-top) var(--ups-gap) var(--ups-gap) var(--ups-gap);
+  box-sizing: border-box;
+  color: #fff;
+}
+
+#ups__prompt > .win-title,
+.ups__actions {
+  flex-shrink: 0;
+}
+
+/* each part reads left to right and sets its own size: main.css centres a prompt
+   window's text and gives every element the site's 22px */
+.ups__readings {
+  text-align: left;
+}
+
+/* the loading gauge, in the readings' place until the first read lands: the VMs
+   window's (vms.css .vms__gauge), a word with its icon over main.css's progress bar,
+   then a line under the bar, in a grey-edged box */
+.ups__gauge {
+  margin: 0 0 var(--ups-gap) 0;
+  padding: var(--ups-gap);
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+}
+
+.ups__gauge-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.ups__gauge-head i {
+  font-size: 24px;
+  color: var(--main-40-white);
+}
+
+.ups__gauge-big {
+  font-size: 22px;
+  line-height: 28px;
+}
+
+.ups__gauge .progress_grid {
+  display: block;
+  width: 100%;
+  height: 22px;
+  margin-top: 8px;
+  margin-bottom: 6px;
+}
+
+/* no answer in red */
+.ups__gauge.is-failed .progress_grid {
+  --bar-color: var(--alert-red);
+}
+
+.ups__gauge-small {
+  font-size: 14px;
+  line-height: 17px;
+  min-height: 17px;
+  color: #c1c1c1;
+  text-align: center;
+}
+
+/* the banner: the indicator, the state over the model and name, the time read */
+.ups__banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 var(--ups-gap) 0;
+  padding: var(--ups-gap);
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background-color: var(--nav-menus-color);
+}
+
+.ups__banner.is-warn {
+  border-color: var(--yellow-ind);
+}
+
+.ups__banner.is-fail {
+  border-color: var(--alert-red);
+}
+
+.ups__banner-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ups__banner-word {
+  font-size: 22px;
+  font-weight: bold;
+}
+
+.ups__banner.is-warn .ups__banner-word {
+  color: var(--yellow-ind);
+}
+
+.ups__banner.is-fail .ups__banner-word {
+  color: var(--alert-red);
+}
+
+.ups__banner-sub,
+.ups__banner-time {
+  font-size: 14px;
+  color: var(--ups-sub-color);
+}
+
+.ups__banner-sub {
+  overflow-wrap: anywhere;
+}
+
+.ups__banner-time {
+  flex: none;
+}
+
+/* the indicator: the LAN Scanner's and VMs window's dot (lanscan.css, vms.css), green
+   on line, a ! on yellow or red */
+.ups__ind {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  color: #fff;
+}
+
+.ups__ind i {
+  font-size: 13px;
+}
+
+.ups__ind--ok {
+  background-color: var(--green-ind);
+}
+
+.ups__ind--warn {
+  background-color: var(--yellow-ind);
+  color: #000;
+}
+
+.ups__ind--fail {
+  background-color: var(--alert-red);
+}
+
+/* the tiles: three columns, the VMs window's tile */
+.ups__tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ups-gap);
+  margin: 0 0 var(--ups-gap) 0;
+}
+
+.ups__tile {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  min-height: 112px;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background-color: var(--nav-menus-color);
+}
+
+.ups__tile.is-warn {
+  border-color: var(--yellow-ind);
+}
+
+.ups__tile.is-fail {
+  border-color: var(--alert-red);
+}
+
+.ups__tile-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ups__tile-icon {
+  font-size: 19px;
+  color: var(--main-40-white);
+}
+
+.ups__tile.is-warn .ups__tile-icon,
+.ups__tile.is-warn .ups__tile-sub {
+  color: var(--yellow-ind);
+}
+
+.ups__tile.is-fail .ups__tile-icon,
+.ups__tile.is-fail .ups__tile-sub {
+  color: var(--alert-red);
+}
+
+.ups__tile-name {
+  font-size: 13px;
+  color: var(--ups-sub-color);
+}
+
+.ups__tile-value {
+  font-size: 26px;
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ups__tile-sub {
+  margin-top: auto;
+  font-size: 13px;
+  line-height: 1.25;
+  color: var(--ups-sub-color);
+}
+
+/* a tile's bar: the charge or the load, filled to its percent */
+.ups__minibar,
+.ups__band {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background-color: var(--ups-track-color);
+}
+
+.ups__minibar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background-color: var(--main-75-white);
+}
+
+.ups__minibar.is-good > span {
+  background-color: var(--green-ind);
+}
+
+.ups__minibar.is-warn > span {
+  background-color: var(--yellow-ind);
+}
+
+.ups__minibar.is-fail > span {
+  background-color: var(--alert-red);
+}
+
+/* the input's transfer band: green between the transfer points, red while the input
+   is outside them, a white mark at the reading */
+.ups__band {
+  background-color: color-mix(in srgb, var(--green-ind) 45%, #000);
+}
+
+.ups__band.is-out {
+  background-color: color-mix(in srgb, var(--alert-red) 45%, #000);
+}
+
+.ups__band-mark {
+  position: absolute;
+  top: -3px;
+  width: 4px;
+  height: 12px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background-color: #fff;
+}
+
+/* the transfers' line */
+.ups__foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 var(--ups-gap) 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+}
+
+.ups__foot i {
+  font-size: 20px;
+  color: var(--main-40-white);
+}
+
+.ups__foot-text,
+.ups__foot-text * {
+  font-size: 15px;
+}
+
+.ups__foot-sub {
+  color: var(--ups-sub-color);
+}
+
+/* the log box in the readings' place: a Pico read-out's black and grey edge (main.css
+   .pico-logbox), in a wrapper with no padding of its own; ups.js sets its height */
+.ups__logwrap {
+  height: 300px;
+  margin-bottom: var(--ups-gap);
+  padding: 0;
+}
+
+.ups__logbox {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Close, Back, Log and Refresh: the VMs window's row */
+.ups__actions {
+  display: flex;
+  gap: 12px;
+  padding: 5px 0 0 5px;
+}
+
+.button.ups__action {
+  flex: 1;
+  width: auto;
+  height: var(--window-button-height);
+  margin: 0;
+}
+
+/* the Log button while the log is shown, a step lighter, as the backup wizard's */
+.button.ups__action.is-on {
+  background-color: var(--main-white-20);
+}

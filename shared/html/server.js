@@ -3,8 +3,8 @@
 // (/api/svrcmd), which goes back to the panel it came from once closed; the Archive's
 // attach asks for its password first, over the options window. Also the panels the
 // main panel opens: the LAN Scanner and upload panels. The main panel's
-// Backup button opens the backup wizard, its VMs button the VMs window and its Disks
-// button the Disks window.
+// Backup button opens the backup wizard, its VMs button the VMs window, its Disks
+// button the Disks window and its UPS button the UPS window.
 
 import { classDisplay, savePOST, promptWindow, onButtons,
   setDisplayById, registerListeners, gridButtonTemplate, closeButtonTemplate,
@@ -64,12 +64,14 @@ const RUNNING_BAR_STATES = {
   [RUN_FAILED]:  { icon: 'fas fa-exclamation-triangle', text: 'Failed', className: 'is-failed' }
 };
 
-// the LAN Scanner (Scanner), the backup wizard (Backup), the VMs window (VMs) and the
-// Disks window (Disks), each loaded by its first use; main.js preloads them
+// the LAN Scanner (Scanner), the backup wizard (Backup), the VMs window (VMs), the
+// Disks window (Disks) and the UPS window (UPS), each loaded by its first use; main.js
+// preloads them
 export const loadLanScanner = onDemandModule(() => import('./lanscan.js'), 'the LAN scanner');
 export const loadBackupWizard = onDemandModule(() => import('./backup.js'), 'the backup wizard');
 export const loadVmsWindow = onDemandModule(() => import('./vms.js'), 'the VMs window');
 export const loadDisksWindow = onDemandModule(() => import('./disks.js'), 'the Disks window');
+export const loadUpsWindow = onDemandModule(() => import('./ups.js'), 'the UPS window');
 
 // The options window's title over a panel, per panel template: the icon of the button
 // that opens it and its name, shown in capitals; a panel not listed (the LAN Scanner,
@@ -165,6 +167,7 @@ function svrOptMainTemplate() {
     buttonClass: OPTION_BUTTON_CLASS
   })}
   ${optionButton('btn-upload', 'fad fa-cloud-upload', 'Upload')}
+  ${optionButton('btn-open-ups', 'fad fa-car-battery', 'UPS')}
 </div>`;
 }
 registerListeners({
@@ -175,7 +178,8 @@ registerListeners({
   'btn-svr-netscan':      () => openLanScanner(),
   'btn-open-backup':      () => openBackupWizard(),
   'btn-open-vms':         () => openVmsWindow(),
-  'btn-open-disks':       () => openDisksWindow()
+  'btn-open-disks':       () => openDisksWindow(),
+  'btn-open-ups':         () => openUpsWindow()
 });
 
 // the command output window: the command's name over a Pico read-out's box (as the
@@ -298,6 +302,16 @@ async function openDisksWindow() {
   const disksModule = await loadDisksWindow();
   if (disksModule) {
     disksModule.openDisksWindow({ onBack: () => openServerPanel(svrOptMainTemplate) });
+  }
+}
+
+// Main panel, UPS: closes the options window and opens the UPS window (ups.js), whose
+// Back comes back to the main panel.
+async function openUpsWindow() {
+  closeServerOptions();
+  const upsModule = await loadUpsWindow();
+  if (upsModule) {
+    upsModule.openUpsWindow({ onBack: () => openServerPanel(svrOptMainTemplate) });
   }
 }
 

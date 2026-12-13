@@ -7,10 +7,6 @@ echo "------------------------ PVE Version ------------------------"
 pveversion --verbose
 
 echo ""
-echo "------------------------ UPS Battery ------------------------"
-/sbin/apcaccess status
-
-echo ""
 echo "------------------------ Network ------------------------"
 ip -statistics address
 echo ""
@@ -19,24 +15,6 @@ cat /proc/net/bonding/bond0
 echo ""
 echo "------------------------ Top Processes ------------------------"
 top -b -n 1  | head -n 15
-
-echo ""
-echo "------------------------ ZFS Pools ------------------------"
-/sbin/zpool status
-/sbin/zpool list -v
-
-echo ""
-echo "------------------------ Drive Usage ------------------------"
-df -h --type=zfs --type=ext4
-
-echo ""
-echo "------------------------ Drive Status------------------------"
-readarray -t DRIVES_TBL < /usr/lib/drives.txt
-for DISK_DRIVE in "${DRIVES_TBL[@]}"; do
-  echo "==== $DISK_DRIVE ===="
-  /usr/sbin/smartctl --attributes --log=selftest --log=error --log=ssd $DISK_DRIVE
-  echo ""
-done
 
 echo ""
 echo "------------------------ Public IP ------------------------"

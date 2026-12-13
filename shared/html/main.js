@@ -18,7 +18,7 @@ import { LIVING_ROOM_CONFIG } from './livingrm.js';
 import { BEDROOM_CONFIG } from './bedrm.js';
 import { BATHROOM_CONFIG, closeBathroomSettings } from './bathrm.js';
 import { serverOptionsTemplate, openServerOptions, closeServerWindows,
-  loadLanScanner, loadBackupWizard, loadVmsWindow, loadDisksWindow } from './server.js';
+  loadLanScanner, loadBackupWizard, loadVmsWindow, loadDisksWindow, loadUpsWindow } from './server.js';
 import RoomStateManager from './roomstate.js';
 import RoomSwipe, { roomCubeTemplate } from './roomswipe.js';
 import AnimatedBackground from './stars.js';
@@ -38,7 +38,7 @@ const loadCamera = onDemandModule(() => import('./camera.js'), 'the camera windo
 // a Pi's Wi-Fi selector, opened by its top bar icon; never on the server page
 const loadWiFiSelector = onDemandModule(() => import('./wifisel.js'), 'the Wi-Fi selector');
 const SERVER_PRELOADS = [loadThermo, loadPixels, loadColorPrompt, loadLists, loadBookmarks, loadCamera,
-  loadLanScanner, loadBackupWizard, loadVmsWindow, loadDisksWindow];
+  loadLanScanner, loadBackupWizard, loadVmsWindow, loadDisksWindow, loadUpsWindow];
 // the longest a server page waits for an idle moment before preloading them
 const PRELOAD_WAIT_MS = 2000;
 
@@ -72,6 +72,7 @@ window.App = {
   backupWizard: null,
   vmsWindow: null,
   disksWindow: null,
+  upsWindow: null,
   mainMenu: null,
   activeSwitches: [],
   dynMenuNodes: [],
@@ -1012,6 +1013,10 @@ App.destroyAll = function() {
   const disksModule = loadDisksWindow.loaded();
   if (disksModule) {
     disksModule.closeDisksWindow();
+  }
+  const upsModule = loadUpsWindow.loaded();
+  if (upsModule) {
+    upsModule.closeUpsWindow();
   }
   const wifiModule = loadWiFiSelector.loaded();
   if (wifiModule) {

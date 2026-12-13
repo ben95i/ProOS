@@ -1,4 +1,5 @@
-// Automate - the About window: the page's name, logo, author and release over a box of
+// Automate - the About window, laid out as macOS's About This Mac: the logo, the page's
+// name large under it and the author and release small and grey, over a box of
 // this device's system details (OS, kernel, CPU, load, memory, uptime), read from
 // /api/sysinfo: the automate server's on the server page, the Pi's on a Pi's. Close and
 // Refresh under the box; Refresh reads the details again. Loaded on its first use by
@@ -16,6 +17,8 @@ const ABOUT_REFRESH_ID = 'about__btn-refresh';
 // the Refresh button's label and the spinner standing in for its icon while it reads
 const ABOUT_REFRESH = spinnerIds('about__refresh');
 const ABOUT_TITLE_ICON = 'fad fa-info';
+// the window's title; the page's name stands large under the logo
+const ABOUT_TITLE = 'About';
 const ABOUT_AUTHOR = 'by Ben Provenzano III';
 const MONTHS_PER_QUARTER = 3;
 
@@ -114,14 +117,17 @@ function detailsTemplate() {
     </div>`;
 }
 
-// The window: the page's name as its title, the logo, author and release, the details,
-// then Close and Refresh.
+// The window: its title, then the logo with the page's name large under it and the
+// author and release small under that, the details, then Close and Refresh.
 function aboutTemplate() {
   return `
-    ${windowTitleTemplate({ icon: ABOUT_TITLE_ICON, text: App.sysModel })}
-    <img src="img/automate.png" id="about__img" />
-    <div class="about__text ${TRIMMED_TEXT_CLASS}">${ABOUT_AUTHOR}</div>
-    <div class="about__text ${TRIMMED_TEXT_CLASS}">${releaseText()}</div>
+    ${windowTitleTemplate({ icon: ABOUT_TITLE_ICON, text: ABOUT_TITLE })}
+    <div class="about__hero">
+      <img src="img/automate.png" id="about__img" />
+      <div class="about__product ${TRIMMED_TEXT_CLASS}">${App.sysModel}</div>
+      <div class="about__text ${TRIMMED_TEXT_CLASS}">${releaseText()}</div>
+      <div class="about__text ${TRIMMED_TEXT_CLASS}">${ABOUT_AUTHOR}</div>
+    </div>
     ${detailsTemplate()}
     <div class="popup-actions">
       ${closeButtonTemplate({
