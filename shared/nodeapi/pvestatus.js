@@ -1,7 +1,7 @@
 //// Automate REST API - Status window ////
 //
 // The Status window's route. Everything comes from the Proxmox host's
-// pve/config/pve-status.sh, started as every server command is: an empty trigger file
+// pve/config/apiscripts/pve-status.sh, started as every server command is: an empty trigger file
 // ram/pve_status.txt that the host's file-monitor claims and runs. It writes back into
 // the same RAM disk:
 //   pvestatus.save.txt    the host's state (its rows are listed at the top of

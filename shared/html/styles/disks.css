@@ -1,13 +1,14 @@
 /* Automate: Disks window (disks.js), titled Disks: under the title, the list in a Pico
-   log box's black and grey edge (until the first read lands, a loading gauge in its
-   place), then the Close / Back / Refresh row. The list is a tree of the pools, their
-   vdevs and disks, the datasets and the datastore's snapshots, a disk opening in place
-   to its SMART data. The window is at least the page's width on a phone held upright
-   (490 px, less the screen's edge), wider when a row needs it (fitWindowWidth() in
-   disks.js) up to 96% of the screen, and most of the screen's height, the list taking
-   what the buttons leave. Text too long for its row wraps (a row's line between its
-   parts) rather than ending in an ellipsis. Every space is --disks-gap, and no text is
-   smaller than --disks-text-size, a row's name. */
+   log box's black and grey edge (until the first read lands, the server windows' loading
+   gauge alone in the window, at the VMs window's size: loadgauge.css), then the Close /
+   Back / Refresh row. The list is a tree of the pools, their vdevs and disks, the
+   datasets and the datastore's snapshots, a disk opening in place to its SMART data. The
+   window is at least the page's width on a phone held upright (490 px, less the screen's
+   edge), wider when a row needs it (fitWindowWidth() in disks.js) up to 96% of the
+   screen, and most of the screen's height, the list taking what the buttons leave. Text
+   too long for its row wraps (a row's line between its parts) rather than ending in an
+   ellipsis. Every space is --disks-gap, and no text is smaller than --disks-text-size, a
+   row's name. */
 
 #disks__prompt {
   --disks-gap: 10px;
@@ -68,6 +69,7 @@
 .disks__list {
   flex: 1 1 auto;
   min-height: 0;
+  margin: 0 0 var(--disks-gap) 0;
   padding: 2px 0 6px 0;
   overflow: auto;
   /* keeps a fling in the list; on iOS chaining parks it overscrolled */
@@ -76,60 +78,6 @@
   background-color: #000;
   border: 1px solid var(--border-color);
   border-radius: 7px;
-}
-
-/* the loading gauge, in the list's place until the first read lands: the VMs window's
-   (vms.css .vms__gauge), a word with its icon over main.css's progress bar, then a line
-   under the bar, centred in a box the list's size, colour and edge */
-.disks__gauge {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: var(--disks-gap) calc(var(--disks-gap) * 2);
-  background-color: #000;
-  border: 1px solid var(--border-color);
-  border-radius: 7px;
-}
-
-.disks__gauge-head {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-}
-
-.disks__gauge-head i {
-  font-size: 26px;
-  color: var(--main-40-white);
-}
-
-.disks__gauge-big {
-  font-size: 24px;
-  line-height: 30px;
-}
-
-/* across the box, always on, at the VMs window's height */
-.disks__gauge .progress_grid {
-  display: block;
-  width: 100%;
-  height: 22px;
-  margin-top: 8px;
-  margin-bottom: 6px;
-}
-
-/* no answer in red */
-.disks__gauge.is-failed .progress_grid {
-  --bar-color: var(--alert-red);
-}
-
-.disks__gauge-small {
-  font-size: var(--disks-text-size);
-  line-height: 20px;
-  min-height: 20px;
-  color: #c1c1c1;
-  text-align: center;
 }
 
 /* a row of the tree: its lines, one per level above, then its cell */
@@ -341,6 +289,7 @@
   white-space: nowrap;
 }
 
+.disks__right-top:empty,
 .disks__right-sub:empty {
   display: none;
 }
@@ -496,7 +445,7 @@
 .disks__actions {
   display: flex;
   gap: 12px;
-  padding: calc(var(--disks-gap) - -5px) 0 0 5px;
+  padding: 5px 0 0 5px;
 }
 
 .button.disks__action {

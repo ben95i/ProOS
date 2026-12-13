@@ -1,6 +1,6 @@
 // Automate - Status window (Server > Options > Status): the Proxmox host's state. Under
-// its title (STATUS, with the Proxmox mark), the mark in its own colours and PROXMOX VE
-// on the left, and on the right the version and host, Healthy or what is wrong, the
+// its title (STATUS, with the info icon), Proxmox's own stacked logo on the left, and on
+// the right Proxmox VE's version and the host, Healthy or what is wrong, the
 // public and local addresses and the busiest process. Then six tiles, three to a row,
 // as the UPS window's: CPU, Memory, Fans, CPU temp, Network and Uptime. A pressed tile
 // grows from its place to fill the six tiles' area with its detail; its collapse button,
@@ -8,47 +8,39 @@
 // Back and Refresh under them.
 // Everything comes from the host's pve-status.sh through GET /api/pve/status
 // (nodeapi/pvestatus.js), read when the window opens and on Refresh only, Refresh's
-// spinner turning while it reads. Until the first read lands, the UPS window's loading
-// gauge stands in the tiles' place. Temperatures are read in °C and shown in °F.
+// spinner turning while it reads. Until the first read lands, the server windows' loading
+// gauge (loadgauge.js) stands alone in the window, its title hidden. Temperatures are read in °C and shown in °F.
 // Loaded on demand by server.js; App.pveStatusWindow while open.
 
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
   showSpinner, apiURL, windowTitleTemplate, uptimeText, sizeText,
-  cpuShortName } from './utils.js';
+  cpuShortName, fahrenheitText } from './utils.js';
 import { removeDropdowns, spinnerIds } from './dropdowns.js';
 import { HttpError, reportError } from './error.js';
+import { LoadGauge, loadGaugeTemplate } from './loadgauge.js';
 
 //// settings ////
 
 const STATUS_ROUTE = 'api/pve/status';
 const WINDOW_ID = 'pvestatus__prompt';
-// the Proxmox mark as an icon (server.css .pve-logo), as the Status button shows it
-const WINDOW_ICON = 'pve-logo';
+// the Status button's icon, before the window's title and on the loading gauge
+const WINDOW_ICON = 'fad fa-info';
 const WINDOW_TITLE = 'Status';
 const REFRESH_BUTTON = spinnerIds('pvestatus__refresh');
 const TILE_ID_PREFIX = 'pvestatus__tile-';
 const COLLAPSE_BUTTON_ID = 'pvestatus__collapse';
 
-// The loading gauge, in the tiles' place until the first read lands (the UPS window's):
-// the bar fills towards LOAD_WAIT_PERCENT while the host reads, a read of about
-// LOAD_EXPECTED_MS filling two thirds of that, moved every LOAD_TICK_MS
-const LOAD_WAIT_PERCENT = 90;
+// The loading gauge (loadgauge.js) until the first read lands: a read of about
+// LOAD_EXPECTED_MS fills two thirds of its bar, and one still waiting after LOAD_SLOW_MS
+// says the host is slow (it gives the public address up after 3 s)
 const LOAD_EXPECTED_MS = 1500;
-const LOAD_TICK_MS = 200;
-// a read still waiting this long says the host is slow
 const LOAD_SLOW_MS = 5000;
-// how long the full bar shows before the tiles take its place
-const LOAD_DONE_MS = 400;
-// each loading state's icon, word and line under the bar
+// each loading state's icon, word, line under the bar and tone
 const LOAD_STATES = {
   asking:  { icon: WINDOW_ICON, word: 'Loading', line: 'Asking Proxmox for its status' },
   slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'Proxmox is slow to answer' },
   drawing: { icon: WINDOW_ICON, word: 'Loading', line: 'Drawing the status' },
-  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press Refresh to try again' }
-};
-// the bar's colour per state, for the ones not in the theme colour
-const LOAD_BAR_CLASSES = {
-  offline: 'is-failed'
+  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press Refresh to try again', tone: 'failed' }
 };
 
 // how long a tile takes to grow into the tiles' area, or shrink back into its place
@@ -83,12 +75,13 @@ const TILES = [
   { key: 'uptime', icon: 'fad fa-clock', name: 'Uptime' }
 ];
 
-// The Proxmox mark in its own colours: orange outside, light grey inside, for the hero.
-const PROXMOX_MARK = `
-  <svg class="pvestatus__mark" viewBox="0 0 100 84" aria-hidden="true">
-    <path fill="#e57000" d="M0 0H19L43 42L19 84H0L24 42ZM100 0H81L57 42L81 84H100L76 42Z"/>
-    <path fill="#e8e8e8" d="M26 0H40L50 14L60 0H74L50 34ZM26 84H40L50 70L60 84H74L50 50Z"/>
-  </svg>`;
+// Proxmox's own logo for the hero, as its media kit gives it (proxmox.com, the logo pack's
+// proxmox-logo-stacked-inverted-color.svg: the mark over PROXMOX, for a dark background),
+// its editor data taken out and its viewBox cut to the drawing; Proxmox asks that the
+// logo itself is not changed
+const PROXMOX_LOGO = '<img class="pvestatus__logo" src="img/logos/proxmox-stacked.svg" alt="Proxmox">';
+// the product's name, before its version on the hero's first line
+const PRODUCT_NAME = 'Proxmox VE';
 
 //// API ////
 
@@ -116,21 +109,6 @@ function valueText(value) {
     return NO_VALUE;
   }
   return escapeText(value);
-}
-
-// a °C reading as whole °F: 47 -> 117
-function fahrenheit(celsius) {
-  const scaled = celsius * 9 / 5;
-  const shifted = scaled + 32;
-  return Math.round(shifted);
-}
-
-// a °C reading as text in °F, or NO_VALUE: 47 -> '117 °F'
-function tempText(celsius) {
-  if (celsius === null) {
-    return NO_VALUE;
-  }
-  return `${fahrenheit(celsius)} °F`;
 }
 
 // a share as a whole percent, or null: (21.4, 31.2) -> 69
@@ -373,10 +351,10 @@ function tileFace(key, status, summary) {
       let sub = escapeText(reading.label);
       if (cores.length > 0) {
         const hottest = cores.reduce((hot, core) => (core.value > hot.value ? core : hot));
-        sub = `${escapeText(hottest.label)} ${tempText(hottest.value)}`;
+        sub = `${escapeText(hottest.label)} ${fahrenheitText(hottest.value)}`;
       }
       return {
-        value: tempText(reading.value),
+        value: fahrenheitText(reading.value),
         bar: tempBarMarkup(reading, summary.tempHigh),
         sub: sub,
         tone: summary.tempTone
@@ -559,11 +537,11 @@ function tempDetail(status, summary) {
     if (core.value >= summary.tempHigh) {
       tone = 'warn';
     }
-    return chipMarkup('', escapeText(core.label), tempText(core.value), tone);
+    return chipMarkup('', escapeText(core.label), fahrenheitText(core.value), tone);
   });
-  let limitsText = `high ${tempText(summary.tempHigh)}`;
+  let limitsText = `high ${fahrenheitText(summary.tempHigh)}`;
   if (reading.crit !== null) {
-    limitsText = `${limitsText} · critical ${tempText(reading.crit)}`;
+    limitsText = `${limitsText} · critical ${fahrenheitText(reading.crit)}`;
   }
   const boardRows = status.temps
     .filter(temp => temp.chip === null || !temp.chip.startsWith('coretemp'))
@@ -576,7 +554,7 @@ function tempDetail(status, summary) {
       if (chipName === 'acpitz') {
         name = 'ACPI zone';
       }
-      return rowMarkup(nameWithNote(name, escapeText(`${chipName} ${temp.label}`)), tempText(temp.value));
+      return rowMarkup(nameWithNote(name, escapeText(`${chipName} ${temp.label}`)), fahrenheitText(temp.value));
     });
   let boardMarkup = '';
   if (boardRows.length > 0) {
@@ -584,7 +562,7 @@ function tempDetail(status, summary) {
   }
   return `
     ${barRowMarkup(escapeText(reading.label), tempBarMarkup(reading, summary.tempHigh),
-      toneText(summary.tempTone, tempText(reading.value)))}
+      toneText(summary.tempTone, fahrenheitText(reading.value)))}
     <div class="pvestatus__chips pvestatus__chips--3">${coreChips.join('')}</div>
     ${rowMarkup('Limits', limitsText)}
     ${boardMarkup}`;
@@ -724,21 +702,13 @@ export function openPveStatusWindow(actions = {}) {
   removeDropdowns();
   const win = promptWindow(WINDOW_ID, `
     ${windowTitleTemplate({ icon: WINDOW_ICON, text: WINDOW_TITLE })}
-    <div class="pvestatus__hero">
+    <div class="pvestatus__hero" id="pvestatus__hero">
       <div class="pvestatus__brand">
-        ${PROXMOX_MARK}
-        <div class="pvestatus__product">Proxmox VE</div>
+        ${PROXMOX_LOGO}
       </div>
       <div class="pvestatus__facts" id="pvestatus__facts"></div>
     </div>
-    <div class="ups__gauge" id="pvestatus__gauge">
-      <div class="ups__gauge-head">
-        <i id="pvestatus__gauge-icon"></i>
-        <span class="ups__gauge-big" id="pvestatus__gauge-big"></span>
-      </div>
-      <div class="progress_grid"><div class="bar_progress" id="pvestatus__bar"></div></div>
-      <div class="ups__gauge-small" id="pvestatus__gauge-small"></div>
-    </div>
+    ${loadGaugeTemplate('pvestatus__gauge')}
     <div class="pvestatus__tiles" id="pvestatus__tiles">
       <div class="pvestatus__tile-grid" id="pvestatus__tile-grid"></div>
       <div class="pvestatus__detail" id="pvestatus__detail" hidden></div>
@@ -758,16 +728,13 @@ export function openPveStatusWindow(actions = {}) {
   const statusWin = {
     win: win,
     onBack: actions.onBack,
+    hero: document.getElementById('pvestatus__hero'),
     facts: document.getElementById('pvestatus__facts'),
-    gauge: document.getElementById('pvestatus__gauge'),
     tiles: document.getElementById('pvestatus__tiles'),
     tileGrid: document.getElementById('pvestatus__tile-grid'),
     detail: document.getElementById('pvestatus__detail'),
-    // the gauge stands in the tiles' place (until the first read lands)
-    gaugeShown: true,
-    // the gauge's bar timer while a first read waits, and when that read began
-    loadTimer: null,
-    loadStarted: 0,
+    // the loading gauge, in the window's place until the first read lands
+    gauge: null,
     refreshText: document.getElementById(REFRESH_BUTTON.textId),
     refreshSpinner: document.getElementById(REFRESH_BUTTON.spinnerId),
     // the last status read, or null
@@ -784,7 +751,14 @@ export function openPveStatusWindow(actions = {}) {
     }
   };
   App.pveStatusWindow = statusWin;
-  statusWin.tiles.style.display = 'none';
+  statusWin.gauge = new LoadGauge({
+    win: win,
+    gaugeId: 'pvestatus__gauge',
+    parts: [statusWin.hero, statusWin.tiles],
+    states: LOAD_STATES,
+    expectedMs: LOAD_EXPECTED_MS,
+    slowMs: LOAD_SLOW_MS
+  });
   onButtons(win, button => pressButton(statusWin, button));
   document.addEventListener('keydown', statusWin.onKey);
   readStatus(statusWin);
@@ -798,7 +772,7 @@ export function closePveStatusWindow() {
   }
   App.pveStatusWindow = null;
   statusWin.closed = true;
-  stopLoadTimer(statusWin);
+  statusWin.gauge.destroy();
   document.removeEventListener('keydown', statusWin.onKey);
   statusWin.win.remove();
 }
@@ -813,7 +787,7 @@ async function readStatus(statusWin) {
   statusWin.reading = true;
   showSpinner(statusWin.refreshText, statusWin.refreshSpinner, true);
   if (statusWin.status === null) {
-    startLoadTimer(statusWin);
+    statusWin.gauge.start();
   }
   try {
     statusWin.status = await requestStatus();
@@ -826,7 +800,6 @@ async function readStatus(statusWin) {
   if (statusWin.closed) {
     return;
   }
-  stopLoadTimer(statusWin);
   showSpinner(statusWin.refreshText, statusWin.refreshSpinner, false);
   drawGaugeAfterRead(statusWin);
   drawWindow(statusWin);
@@ -834,72 +807,14 @@ async function readStatus(statusWin) {
 
 //// loading gauge ////
 
-// Draws the gauge: a LOAD_STATES state's icon, word and line, and the bar at a percent.
-// drawGauge(statusWin, 'offline', 100)
-function drawGauge(statusWin, stateName, percent) {
-  const loadState = LOAD_STATES[stateName];
-  let gaugeClass = 'ups__gauge';
-  if (LOAD_BAR_CLASSES[stateName]) {
-    gaugeClass = `${gaugeClass} ${LOAD_BAR_CLASSES[stateName]}`;
-  }
-  statusWin.gauge.className = gaugeClass;
-  document.getElementById('pvestatus__gauge-icon').className = loadState.icon;
-  document.getElementById('pvestatus__gauge-big').textContent = loadState.word;
-  document.getElementById('pvestatus__gauge-small').textContent = loadState.line;
-  document.getElementById('pvestatus__bar').style.width = `${percent}%`;
-}
-
-// The bar's percent while a read waits on the host, rising ever slower towards
-// LOAD_WAIT_PERCENT: 0 ms -> 0, LOAD_EXPECTED_MS -> 57, 3 x that -> 86.
-function waitingPercent(elapsedMs) {
-  const expectedShare = elapsedMs / LOAD_EXPECTED_MS;
-  const filledShare = 1 - Math.exp(-expectedShare);
-  const percent = LOAD_WAIT_PERCENT * filledShare;
-  return Math.round(percent);
-}
-
-// Starts the gauge on a read that will draw the first tiles: the bar from empty, moved
-// every LOAD_TICK_MS, saying the host is slow once it has waited LOAD_SLOW_MS.
-function startLoadTimer(statusWin) {
-  stopLoadTimer(statusWin);
-  statusWin.loadStarted = Date.now();
-  drawGauge(statusWin, 'asking', 0);
-  statusWin.loadTimer = setInterval(() => {
-    const elapsedMs = Date.now() - statusWin.loadStarted;
-    let stateName = 'asking';
-    if (elapsedMs >= LOAD_SLOW_MS) {
-      stateName = 'slow';
-    }
-    drawGauge(statusWin, stateName, waitingPercent(elapsedMs));
-  }, LOAD_TICK_MS);
-}
-
-// stops moving the gauge's bar
-function stopLoadTimer(statusWin) {
-  clearInterval(statusWin.loadTimer);
-  statusWin.loadTimer = null;
-}
-
-// After a read, while the gauge stands in the tiles' place: no answer (Refresh tries
-// again), or the tiles drawing, the full bar showing LOAD_DONE_MS before they take its
-// place.
+// After a read, while the gauge shows: no answer (Refresh tries again), or the status
+// drawing, which then takes its place.
 function drawGaugeAfterRead(statusWin) {
-  if (!statusWin.gaugeShown) {
-    return;
-  }
   if (statusWin.status === null) {
-    drawGauge(statusWin, 'offline', 100);
+    statusWin.gauge.show('offline');
     return;
   }
-  drawGauge(statusWin, 'drawing', 100);
-  statusWin.gaugeShown = false;
-  setTimeout(() => {
-    if (statusWin.closed) {
-      return;
-    }
-    statusWin.gauge.style.display = 'none';
-    statusWin.tiles.style.display = '';
-  }, LOAD_DONE_MS);
+  statusWin.gauge.finish('drawing');
 }
 
 //// drawing ////
@@ -908,9 +823,9 @@ function drawGaugeAfterRead(statusWin) {
 // local addresses and the busiest process.
 function factsMarkup(status, summary) {
   const host = status.host;
-  let versionText = NO_VALUE;
+  let versionText = `${PRODUCT_NAME} ${NO_VALUE}`;
   if (host !== null) {
-    versionText = `${valueText(host.version)} · ${valueText(host.name)}`;
+    versionText = `${PRODUCT_NAME} ${valueText(host.version)} · ${valueText(host.name)}`;
   }
   let stateText = 'Healthy';
   if (summary.problems.length > 0) {

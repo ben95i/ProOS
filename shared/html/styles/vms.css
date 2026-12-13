@@ -3,8 +3,8 @@
    wizard's width (backup.css) and as tall as its rows, so it grows with the guests Proxmox has, up to
    the space a prompt window may take (.prompt_win, main.css), past which it scrolls.
    Every space is --vms-gap: the window's edge to the tiles, the tiles to the buttons'
-   faces. Until the first read lands, a loading gauge stands in the tiles' place; a
-   reboot-only guest's Reboot asks first in a dialog over the window. */
+   faces. Until the first read lands, the server windows' loading gauge (loadgauge.css)
+   stands alone in the window; a reboot-only guest's Reboot asks first in a dialog over the window. */
 
 #vms__prompt {
   --vms-gap: 10px;
@@ -30,59 +30,6 @@
 #vms__prompt > .win-title,
 .vms__actions {
   flex-shrink: 0;
-}
-
-/* the loading gauge, in the tiles' place until the first read lands: the backup
-   wizard's (backup.css .bkp__box, .bkp__gauge), a word with its icon over main.css's
-   progress bar, then a line under the bar, in a grey-edged box */
-.vms__gauge {
-  margin: 0 0 var(--vms-gap) 0;
-  padding: var(--vms-gap);
-  border: 1px solid var(--border-color);
-  border-radius: 7px;
-}
-
-.vms__gauge-head {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-}
-
-.vms__gauge-head i {
-  font-size: 24px;
-  color: var(--main-40-white);
-}
-
-.vms__gauge-big {
-  font-size: 22px;
-  line-height: 28px;
-}
-
-/* across the box, always on, at the backup wizard's height */
-.vms__gauge .progress_grid {
-  display: block;
-  width: 100%;
-  height: 22px;
-  margin-top: 8px;
-  margin-bottom: 6px;
-}
-
-/* no answer in red, no guests in yellow */
-.vms__gauge.is-failed .progress_grid {
-  --bar-color: var(--alert-red);
-}
-
-.vms__gauge.is-warn .progress_grid {
-  --bar-color: var(--yellow-ind);
-}
-
-.vms__gauge-small {
-  font-size: 14px;
-  line-height: 17px;
-  min-height: 17px;
-  color: #c1c1c1;
-  text-align: center;
 }
 
 /* the tiles: three columns, as many rows as there are guests */

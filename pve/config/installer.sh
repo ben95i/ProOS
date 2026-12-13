@@ -152,29 +152,30 @@ cp -f $TMPDIR/hourlyjob-sd.service /etc/systemd/system/
 chmod 664 /etc/systemd/system/hourlyjob-sd.service
 chown root:root /etc/systemd/system/hourlyjob-sd.service
 
-## File Trigger Scripts
+## File Trigger Scripts: file-monitor, and the scripts its triggers run (apiscripts/)
+apiScriptsDir="$TMPDIR/apiscripts"
 cp -f $TMPDIR/file-monitor.service /etc/systemd/system/
 chmod 664 /etc/systemd/system/file-monitor.service
 chown root:root /etc/systemd/system/file-monitor.service
-cp -f $TMPDIR/apicmds.sh /usr/bin/
+cp -f "$apiScriptsDir/apicmds.sh" /usr/bin/
 chmod +x /usr/bin/apicmds.sh
 chown root:root /usr/bin/apicmds.sh
-cp -f $TMPDIR/tank-backup.sh /usr/bin/
+cp -f "$apiScriptsDir/tank-backup.sh" /usr/bin/
 chmod +x /usr/bin/tank-backup.sh
 chown root:root /usr/bin/tank-backup.sh
-cp -f $TMPDIR/pve-backup.sh /usr/bin/
+cp -f "$apiScriptsDir/pve-backup.sh" /usr/bin/
 chmod +x /usr/bin/pve-backup.sh
 chown root:root /usr/bin/pve-backup.sh
-cp -f $TMPDIR/vm-control.sh /usr/bin/
+cp -f "$apiScriptsDir/vm-control.sh" /usr/bin/
 chmod +x /usr/bin/vm-control.sh
 chown root:root /usr/bin/vm-control.sh
-cp -f $TMPDIR/disk-status.sh /usr/bin/
+cp -f "$apiScriptsDir/disk-status.sh" /usr/bin/
 chmod +x /usr/bin/disk-status.sh
 chown root:root /usr/bin/disk-status.sh
-cp -f $TMPDIR/ups-status.sh /usr/bin/
+cp -f "$apiScriptsDir/ups-status.sh" /usr/bin/
 chmod +x /usr/bin/ups-status.sh
 chown root:root /usr/bin/ups-status.sh
-cp -f $TMPDIR/pve-status.sh /usr/bin/
+cp -f "$apiScriptsDir/pve-status.sh" /usr/bin/
 chmod +x /usr/bin/pve-status.sh
 chown root:root /usr/bin/pve-status.sh
 cp -f $TMPDIR/file-monitor.sh /usr/bin/

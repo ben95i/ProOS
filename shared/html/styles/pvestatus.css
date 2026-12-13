@@ -1,8 +1,9 @@
-/* Automate: Status window (pvestatus.js), titled Status with the Proxmox mark: a hero
-   with the mark and the host's facts over six tiles three to a row, then the Close /
+/* Automate: Status window (pvestatus.js), titled Status with the info icon: a hero with
+   Proxmox's logo and the host's facts over six tiles three to a row, then the Close /
    Back / Refresh row. The UPS window's width and parts (ups.css: its tiles, bars,
-   indicator, loading gauge and buttons), so its variables are set here too. A pressed
-   tile's detail fills the tiles' area, which keeps its size. */
+   indicator and buttons), so its variables are set here too; until the first read lands,
+   the server windows' loading gauge (loadgauge.css). A pressed tile's detail fills the
+   tiles' area, which keeps its size. */
 
 #pvestatus__prompt {
   --ups-gap: 10px;
@@ -49,24 +50,15 @@
 }
 
 .pvestatus__brand {
-  display: flex;
   flex: none;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
   width: 132px;
 }
 
-.pvestatus__mark {
+/* Proxmox's stacked logo (img/logos/proxmox-stacked.svg), the column's width */
+.pvestatus__logo {
   display: block;
-  width: 100px;
-  height: 84px;
-}
-
-.pvestatus__product {
-  font-size: 21px;
-  font-weight: bold;
-  white-space: nowrap;
+  width: 100%;
+  height: auto;
 }
 
 .pvestatus__facts {

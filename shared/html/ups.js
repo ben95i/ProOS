@@ -1,8 +1,8 @@
 // Automate - UPS window (Server > Options > UPS): the APC UPS's state as the VMs
 // window's tiles. A banner with the state (On Line, On Battery ...) and the LAN
 // Scanner's indicator over six tiles, three to a row (Charge, Runtime, Load, Input,
-// Output, Battery), then a line of the transfers to battery. Log swaps them for every
-// reading apcaccess printed, in a Pico log box. Close, Back, Log and Refresh under them.
+// Output, Battery), then a line of the transfers to battery. Close, Back and Refresh
+// under them.
 // Everything comes from the host's ups-status.sh through GET /api/ups/status
 // (nodeapi/ups.js), read when the window opens and on Refresh only, Refresh's spinner
 // turning while it reads. Until the first read lands, the VMs window's loading gauge
@@ -12,6 +12,7 @@
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
   showSpinner, apiURL, windowTitleTemplate, uptimeText } from './utils.js';
 import { removeDropdowns, spinnerIds } from './dropdowns.js';
+import { LoadGauge, loadGaugeTemplate } from './loadgauge.js';
 import { HttpError, reportError } from './error.js';
 
 //// settings ////
@@ -20,30 +21,19 @@ const STATUS_ROUTE = 'api/ups/status';
 const WINDOW_ID = 'ups__prompt';
 const WINDOW_ICON = 'fad fa-car-battery';
 const WINDOW_TITLE = 'UPS Battery';
-const LOG_BOX_ID = 'ups__logbox';
-const LOG_ON_CLASS = 'is-on';
 const REFRESH_BUTTON = spinnerIds('ups__refresh');
 
-// The loading gauge, in the tiles' place until the first read lands (the VMs window's):
-// the bar fills towards LOAD_WAIT_PERCENT while the host reads the UPS, a read of about
-// LOAD_EXPECTED_MS filling two thirds of that, moved every LOAD_TICK_MS
-const LOAD_WAIT_PERCENT = 90;
+// The loading gauge (loadgauge.js) until the first read lands: a read of about
+// LOAD_EXPECTED_MS fills two thirds of its bar, and one still waiting after LOAD_SLOW_MS
+// says apcupsd is slow (the host gives up at 10 s)
 const LOAD_EXPECTED_MS = 1500;
-const LOAD_TICK_MS = 200;
-// a read still waiting this long says apcupsd is slow (the host gives up at 10 s)
 const LOAD_SLOW_MS = 5000;
-// how long the full bar shows before the tiles take its place
-const LOAD_DONE_MS = 400;
-// each loading state's icon, word and line under the bar
+// each loading state's icon, word, line under the bar and tone
 const LOAD_STATES = {
   asking:  { icon: WINDOW_ICON, word: 'Loading', line: 'Asking apcupsd for the readings' },
   slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'The UPS is slow to answer' },
   drawing: { icon: WINDOW_ICON, word: 'Loading', line: 'Drawing the readings' },
-  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press Refresh to try again' }
-};
-// the bar's colour per state, for the ones not in the theme colour
-const LOAD_BAR_CLASSES = {
-  offline: 'is-failed'
+  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press Refresh to try again', tone: 'failed' }
 };
 
 // The UPS's power in watts when it does not report NOMPOWER, for the load in watts: the
@@ -53,8 +43,6 @@ const NOMINAL_WATTS = 390;
 const LOAD_WARN_PERCENT = 80;
 // shown in place of a reading the UPS does not give
 const NO_VALUE = '--';
-// apcaccess pads its names to this width before the colon
-const LOG_NAME_WIDTH = 9;
 const DAY_MS = 86400000;
 const DAYS_PER_MONTH = 30.44;
 
@@ -83,7 +71,7 @@ const INDICATOR_TEXT = {
 
 //// API ////
 
-// Reads the status: { updated, error, fields, ups } (nodeapi/ups.js), or throws
+// Reads the status: { updated, error, ups } (nodeapi/ups.js), or throws
 // HttpError.
 async function requestStatus() {
   const response = await fetch(apiURL(STATUS_ROUTE), { cache: 'no-store' });
@@ -150,16 +138,6 @@ function clockText(epochMs) {
   const minutes = String(when.getMinutes()).padStart(2, '0');
   const seconds = String(when.getSeconds()).padStart(2, '0');
   return `${hours}:${minutes}:${seconds}`;
-}
-
-// The readings as apcaccess prints them, one per line: 'LINEV    : 120.9 Volts'
-function logText(status) {
-  if (status.error !== null) {
-    return `apcaccess gave no reading:\n${status.error}`;
-  }
-  const lines = status.fields.map(([fieldName, fieldValue]) =>
-    `${fieldName.padEnd(LOG_NAME_WIDTH)}: ${fieldValue}`);
-  return lines.join('\n');
 }
 
 //// state ////
@@ -384,38 +362,25 @@ export function openUpsWindow(actions = {}) {
   removeDropdowns();
   const win = promptWindow(WINDOW_ID, `
     ${windowTitleTemplate({ icon: WINDOW_ICON, text: WINDOW_TITLE })}
-    <div class="ups__gauge" id="ups__gauge">
-      <div class="ups__gauge-head">
-        <i id="ups__gauge-icon"></i>
-        <span class="ups__gauge-big" id="ups__gauge-big"></span>
-      </div>
-      <div class="progress_grid"><div class="bar_progress" id="ups__bar"></div></div>
-      <div class="ups__gauge-small" id="ups__gauge-small"></div>
-    </div>
+    ${loadGaugeTemplate('ups__gauge')}
     <div class="ups__body" id="ups__body">
-      <div class="ups__readings" id="ups__readings">
-        <div class="ups__banner" id="ups__banner">
-          <span class="ups__ind" id="ups__ind"></span>
-          <div class="ups__banner-text">
-            <span class="ups__banner-word" id="ups__banner-word"></span>
-            <span class="ups__banner-sub" id="ups__banner-sub"></span>
-          </div>
-          <span class="ups__banner-time" id="ups__banner-time"></span>
+      <div class="ups__banner" id="ups__banner">
+        <span class="ups__ind" id="ups__ind"></span>
+        <div class="ups__banner-text">
+          <span class="ups__banner-word" id="ups__banner-word"></span>
+          <span class="ups__banner-sub" id="ups__banner-sub"></span>
         </div>
-        <div class="ups__tiles" id="ups__tiles"></div>
-        <div class="ups__foot" id="ups__foot">
-          <i class="fad fa-exchange"></i>
-          <span id="ups__foot-text"></span>
-        </div>
+        <span class="ups__banner-time" id="ups__banner-time"></span>
       </div>
-      <div class="popup-ctn ups__logwrap" id="ups__logwrap">
-        <textarea readonly spellcheck="false" class="pico-logbox scroll-bar-style ups__logbox" id="${LOG_BOX_ID}"></textarea>
+      <div class="ups__tiles" id="ups__tiles"></div>
+      <div class="ups__foot" id="ups__foot">
+        <i class="fad fa-exchange"></i>
+        <span id="ups__foot-text"></span>
       </div>
     </div>
     <div class="ups__actions">
       ${closeButtonTemplate({ buttonId: 'ups__close', onClose: () => closeUpsWindow(), buttonClass: 'ups__action' })}
       ${gridButtonTemplate({ buttonId: 'ups__back', icon: 'fad fa-arrow-left', buttonClass: 'ups__action' })}
-      ${gridButtonTemplate({ buttonId: 'ups__log', icon: 'fad fa-terminal', buttonClass: 'ups__action' })}
       ${gridButtonTemplate({
         buttonId: 'ups__refresh',
         icon: 'fad fa-sync-alt',
@@ -429,28 +394,24 @@ export function openUpsWindow(actions = {}) {
     win: win,
     onBack: actions.onBack,
     body: document.getElementById('ups__body'),
-    readings: document.getElementById('ups__readings'),
-    logWrap: document.getElementById('ups__logwrap'),
-    logBox: document.getElementById(LOG_BOX_ID),
-    logButton: document.getElementById('ups__log'),
-    gauge: document.getElementById('ups__gauge'),
-    // the gauge stands in the readings' place (until the first read lands)
-    gaugeShown: true,
-    // the gauge's bar timer while a first read waits, and when that read began
-    loadTimer: null,
-    loadStarted: 0,
+    // the loading gauge, in the window's place until the first read lands
+    gauge: null,
     refreshText: document.getElementById(REFRESH_BUTTON.textId),
     refreshSpinner: document.getElementById(REFRESH_BUTTON.spinnerId),
     // the last status read, or null
     status: null,
-    // the readings as apcaccess prints them are shown in the tiles' place
-    showLog: false,
     reading: false,
     closed: false
   };
   App.upsWindow = upsWin;
-  upsWin.body.style.display = 'none';
-  upsWin.logWrap.style.display = 'none';
+  upsWin.gauge = new LoadGauge({
+    win: win,
+    gaugeId: 'ups__gauge',
+    parts: [upsWin.body],
+    states: LOAD_STATES,
+    expectedMs: LOAD_EXPECTED_MS,
+    slowMs: LOAD_SLOW_MS
+  });
   onButtons(win, button => pressButton(upsWin, button));
   readStatus(upsWin);
 }
@@ -463,7 +424,7 @@ export function closeUpsWindow() {
   }
   App.upsWindow = null;
   upsWin.closed = true;
-  stopLoadTimer(upsWin);
+  upsWin.gauge.destroy();
   upsWin.win.remove();
 }
 
@@ -477,7 +438,7 @@ async function readStatus(upsWin) {
   upsWin.reading = true;
   showSpinner(upsWin.refreshText, upsWin.refreshSpinner, true);
   if (upsWin.status === null) {
-    startLoadTimer(upsWin);
+    upsWin.gauge.start();
   }
   try {
     upsWin.status = await requestStatus();
@@ -490,7 +451,6 @@ async function readStatus(upsWin) {
   if (upsWin.closed) {
     return;
   }
-  stopLoadTimer(upsWin);
   showSpinner(upsWin.refreshText, upsWin.refreshSpinner, false);
   drawGaugeAfterRead(upsWin);
   drawWindow(upsWin);
@@ -498,79 +458,20 @@ async function readStatus(upsWin) {
 
 //// loading gauge ////
 
-// Draws the gauge: a LOAD_STATES state's icon, word and line, and the bar at a percent.
-// drawGauge(upsWin, 'offline', 100)
-function drawGauge(upsWin, stateName, percent) {
-  const loadState = LOAD_STATES[stateName];
-  const line = loadState.line;
-  let gaugeClass = 'ups__gauge';
-  if (LOAD_BAR_CLASSES[stateName]) {
-    gaugeClass = `${gaugeClass} ${LOAD_BAR_CLASSES[stateName]}`;
-  }
-  upsWin.gauge.className = gaugeClass;
-  document.getElementById('ups__gauge-icon').className = loadState.icon;
-  document.getElementById('ups__gauge-big').textContent = loadState.word;
-  document.getElementById('ups__gauge-small').textContent = line;
-  document.getElementById('ups__bar').style.width = `${percent}%`;
-}
-
-// The bar's percent while a read waits on the host, rising ever slower towards
-// LOAD_WAIT_PERCENT: 0 ms -> 0, LOAD_EXPECTED_MS -> 57, 3 x that -> 86.
-function waitingPercent(elapsedMs) {
-  const expectedShare = elapsedMs / LOAD_EXPECTED_MS;
-  const filledShare = 1 - Math.exp(-expectedShare);
-  const percent = LOAD_WAIT_PERCENT * filledShare;
-  return Math.round(percent);
-}
-
-// Starts the gauge on a read that will draw the first tiles: the bar from empty, moved
-// every LOAD_TICK_MS, saying the UPS is slow once it has waited LOAD_SLOW_MS.
-function startLoadTimer(upsWin) {
-  stopLoadTimer(upsWin);
-  upsWin.loadStarted = Date.now();
-  drawGauge(upsWin, 'asking', 0);
-  upsWin.loadTimer = setInterval(() => {
-    const elapsedMs = Date.now() - upsWin.loadStarted;
-    let stateName = 'asking';
-    if (elapsedMs >= LOAD_SLOW_MS) {
-      stateName = 'slow';
-    }
-    drawGauge(upsWin, stateName, waitingPercent(elapsedMs));
-  }, LOAD_TICK_MS);
-}
-
-// stops moving the gauge's bar
-function stopLoadTimer(upsWin) {
-  clearInterval(upsWin.loadTimer);
-  upsWin.loadTimer = null;
-}
-
-// After a read, while the gauge stands in the readings' place: no answer (Refresh tries
-// again), or the readings drawing, the full bar showing LOAD_DONE_MS
-// before they take its place.
+// After a read, while the gauge shows: no answer (Refresh tries again), or the readings
+// drawing, which then take its place.
 function drawGaugeAfterRead(upsWin) {
-  if (!upsWin.gaugeShown) {
-    return;
-  }
   if (upsWin.status === null) {
-    drawGauge(upsWin, 'offline', 100);
+    upsWin.gauge.show('offline');
     return;
   }
-  drawGauge(upsWin, 'drawing', 100);
-  upsWin.gaugeShown = false;
-  setTimeout(() => {
-    if (upsWin.closed) {
-      return;
-    }
-    upsWin.gauge.style.display = 'none';
-    upsWin.body.style.display = '';
-  }, LOAD_DONE_MS);
+  upsWin.gauge.finish('drawing');
 }
 
 //// drawing ////
 
 // Draws the last status: the banner, and the tiles and transfers' line, or with no
-// reading only the banner saying why; the log box when Log is on.
+// reading only the banner saying why.
 function drawWindow(upsWin) {
   const status = upsWin.status;
   if (status === null) {
@@ -600,36 +501,9 @@ function drawWindow(upsWin) {
     tiles.style.display = '';
     foot.style.display = '';
   }
-  drawLog(upsWin);
 }
 
-// Shows the readings as apcaccess prints them in the readings' place while Log is on,
-// the box as tall as the readings were, so the window keeps its size; Log lit
-// meanwhile. The box keeps its scroll across reads.
-function drawLog(upsWin) {
-  upsWin.logButton.classList.toggle(LOG_ON_CLASS, upsWin.showLog);
-  upsWin.logButton.setAttribute('aria-pressed', String(upsWin.showLog));
-  if (!upsWin.showLog) {
-    upsWin.logWrap.style.display = 'none';
-    upsWin.readings.style.display = '';
-    return;
-  }
-  if (upsWin.readings.style.display !== 'none') {
-    const readingsHeight = upsWin.readings.getBoundingClientRect().height;
-    if (readingsHeight > 0) {
-      upsWin.logWrap.style.height = `${Math.round(readingsHeight)}px`;
-    }
-  }
-  upsWin.readings.style.display = 'none';
-  upsWin.logWrap.style.display = '';
-  if (upsWin.status !== null) {
-    const scrollTop = upsWin.logBox.scrollTop;
-    upsWin.logBox.value = logText(upsWin.status);
-    upsWin.logBox.scrollTop = scrollTop;
-  }
-}
-
-// One handler for the window's buttons: Back, Log and Refresh.
+// One handler for the window's buttons: Back and Refresh.
 function pressButton(upsWin, button) {
   switch (button.id) {
     case 'ups__back':
@@ -637,10 +511,6 @@ function pressButton(upsWin, button) {
       if (upsWin.onBack) {
         upsWin.onBack();
       }
-      break;
-    case 'ups__log':
-      upsWin.showLog = !upsWin.showLog;
-      drawLog(upsWin);
       break;
     case 'ups__refresh':
       readStatus(upsWin);

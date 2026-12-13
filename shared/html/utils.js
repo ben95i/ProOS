@@ -436,6 +436,21 @@ export function sizeText(bytes) {
   return `${shown} ${units[unit]}`;
 }
 
+// A °C reading as whole °F: 47 -> 117
+export function fahrenheit(celsius) {
+  const scaled = celsius * 9 / 5;
+  const shifted = scaled + 32;
+  return Math.round(shifted);
+}
+
+// A °C reading as text in °F, or '--' when there is none: 47 -> '117 °F'
+export function fahrenheitText(celsius) {
+  if (celsius === null || celsius === undefined) {
+    return '--';
+  }
+  return `${fahrenheit(celsius)} °F`;
+}
+
 // one dynamic menu row: menuRow('cmd~lrxmit~usb', 'grnind', 'USB')
 export function menuRow(col0, col1, col2) {
   return `${col0}|${col1}|${col2}\n`;

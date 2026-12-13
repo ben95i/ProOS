@@ -7,8 +7,8 @@
 // does not answer, a grey ring while stopped), its name, a line of state and a switch
 // across its foot (on starts it, off shuts it down). A reboot-only guest
 // (rebootOnlyGuests in the host's vm-control.sh) has a Reboot button there instead, which
-// asks first (Yes / No) over the window. Until the first read lands, a gauge in the
-// tiles' place (the backup wizard's) shows how the read is going.
+// asks first (Yes / No) over the window. Until the first read lands, the server windows'
+// loading gauge (loadgauge.js) stands alone in the window, its title hidden.
 // Everything comes from Proxmox through the API's /api/vms routes (nodeapi/vms.js), which
 // ask the host's vm-control.sh for a new status on each read: when the window opens,
 // after an action, on Refresh, and every POLL_MS while it is open, each read turning
@@ -23,6 +23,7 @@ import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
 import { removeDropdowns, spinnerIds } from './dropdowns.js';
 import { HttpError, reportError, reportException, showPopup } from './error.js';
 import ToggleSwitch from './switch.js';
+import { LoadGauge, loadGaugeTemplate } from './loadgauge.js';
 
 //// settings ////
 
@@ -43,29 +44,19 @@ const REFRESH_BUTTON = spinnerIds('vms__refresh');
 const SWITCH_WIDTH = '108px';
 const SWITCH_HEIGHT = '45px';
 
-// The loading gauge, in the tiles' place until the first read lands: the bar fills
-// towards LOAD_WAIT_PERCENT while the host writes the guests' status, a read of about
-// LOAD_EXPECTED_MS filling two thirds of that, moved every LOAD_TICK_MS
-const LOAD_WAIT_PERCENT = 90;
+// The loading gauge (loadgauge.js) until the first read lands: a read of about
+// LOAD_EXPECTED_MS fills two thirds of its bar, and one still waiting after LOAD_SLOW_MS
+// says Proxmox is slow (the API gives up at 10 s)
 const LOAD_EXPECTED_MS = 2500;
-const LOAD_TICK_MS = 200;
-// a read still waiting this long says Proxmox is slow (the API gives up at 10 s)
 const LOAD_SLOW_MS = 5000;
-// how long the full bar shows before the tiles take its place
-const LOAD_DONE_MS = 400;
-// each loading state's icon, word and line under the bar; <count> is the guests' count
-// and <seconds> the time to the next read
+// each loading state's icon, word, line under the bar and tone; <count> is the guests'
+// count and <seconds> the time to the next read
 const LOAD_STATES = {
   asking:  { icon: 'fad fa-cubes', word: 'Loading', line: 'Requesting the VMs list' },
   slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'System is slow to answer' },
   drawing: { icon: 'fad fa-cubes', word: 'Loading', line: 'Loading <count> VMs' },
-  empty:   { icon: 'fad fa-ban', word: 'No guests', line: 'The server exposes no VMs' },
-  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Trying again every <seconds> s' }
-};
-// the bar's colour per state, for the ones not in the theme colour
-const LOAD_BAR_CLASSES = {
-  empty: 'is-warn',
-  offline: 'is-failed'
+  empty:   { icon: 'fad fa-ban', word: 'No guests', line: 'The server exposes no VMs', tone: 'warn' },
+  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Trying again every <seconds> s', tone: 'failed' }
 };
 // the reboot prompt's ids
 const CONFIRM_YES_ID = 'vms__confirm-yes';
@@ -317,14 +308,7 @@ export function openVmsWindow(actions = {}) {
   removeDropdowns();
   const win = promptWindow(WINDOW_ID, `
     ${windowTitleTemplate({ icon: WINDOW_ICON, text: WINDOW_TITLE })}
-    <div class="vms__gauge" id="vms__gauge">
-      <div class="vms__gauge-head">
-        <i id="vms__gauge-icon"></i>
-        <span class="vms__gauge-big" id="vms__gauge-big"></span>
-      </div>
-      <div class="progress_grid"><div class="bar_progress" id="vms__bar"></div></div>
-      <div class="vms__gauge-small" id="vms__gauge-small"></div>
-    </div>
+    ${loadGaugeTemplate('vms__gauge')}
     <div class="vms__tiles" id="vms__tiles"></div>
     <div class="vms__actions">
       ${closeButtonTemplate({ buttonId: 'vms__close', onClose: () => closeVmsWindow(), buttonClass: 'vms__action' })}
@@ -342,12 +326,8 @@ export function openVmsWindow(actions = {}) {
     win: win,
     onBack: actions.onBack,
     tiles: document.getElementById('vms__tiles'),
-    gauge: document.getElementById('vms__gauge'),
-    // the gauge stands in the tiles' place (until the first read with guests lands)
-    gaugeShown: true,
-    // the gauge's bar timer while a first read waits, and when that read began
-    loadTimer: null,
-    loadStarted: 0,
+    // the loading gauge, in the window's place until the first read with guests lands
+    gauge: null,
     // the reboot prompt's No while it is shown, else null
     confirmCancel: null,
     refreshText: document.getElementById(REFRESH_BUTTON.textId),
@@ -374,7 +354,14 @@ export function openVmsWindow(actions = {}) {
     closed: false
   };
   App.vmsWindow = vmsWin;
-  vmsWin.tiles.style.display = 'none';
+  vmsWin.gauge = new LoadGauge({
+    win: win,
+    gaugeId: 'vms__gauge',
+    parts: [vmsWin.tiles],
+    states: LOAD_STATES,
+    expectedMs: LOAD_EXPECTED_MS,
+    slowMs: LOAD_SLOW_MS
+  });
   onButtons(win, button => pressButton(vmsWin, button));
   readStatus(vmsWin);
 }
@@ -391,7 +378,7 @@ export function closeVmsWindow() {
     vmsWin.confirmCancel();
   }
   clearTimeout(vmsWin.pollTimer);
-  stopLoadTimer(vmsWin);
+  vmsWin.gauge.destroy();
   dropSwitches(vmsWin);
   vmsWin.win.remove();
 }
@@ -414,7 +401,7 @@ async function readStatus(vmsWin) {
   vmsWin.reading = true;
   showSpinner(vmsWin.refreshText, vmsWin.refreshSpinner, true);
   if (vmsWin.status === null) {
-    startLoadTimer(vmsWin);
+    vmsWin.gauge.start();
   }
   try {
     vmsWin.status = await vmsRequest('GET', 'status');
@@ -429,7 +416,6 @@ async function readStatus(vmsWin) {
   if (vmsWin.closed) {
     return;
   }
-  stopLoadTimer(vmsWin);
   showSpinner(vmsWin.refreshText, vmsWin.refreshSpinner, false);
   drawGaugeAfterRead(vmsWin);
   drawWindow(vmsWin);
@@ -469,81 +455,20 @@ export function resumeVmsRefresh() {
 
 //// loading gauge ////
 
-// Draws the gauge: a LOAD_STATES state's icon, word and line, and the bar at a percent.
-// drawGauge(vmsWin, 'drawing', 100, { count: 8 })
-function drawGauge(vmsWin, stateName, percent, fill = {}) {
-  const loadState = LOAD_STATES[stateName];
-  let line = loadState.line;
-  line = line.replace('<count>', fill.count);
-  line = line.replace('<seconds>', fill.seconds);
-  let gaugeClass = 'vms__gauge';
-  if (LOAD_BAR_CLASSES[stateName]) {
-    gaugeClass = `${gaugeClass} ${LOAD_BAR_CLASSES[stateName]}`;
-  }
-  vmsWin.gauge.className = gaugeClass;
-  document.getElementById('vms__gauge-icon').className = loadState.icon;
-  document.getElementById('vms__gauge-big').textContent = loadState.word;
-  document.getElementById('vms__gauge-small').textContent = line;
-  document.getElementById('vms__bar').style.width = `${percent}%`;
-}
-
-// The bar's percent while a read waits on the host, rising ever slower towards
-// LOAD_WAIT_PERCENT: 0 ms -> 0, LOAD_EXPECTED_MS -> 57, 3 x that -> 86.
-function waitingPercent(elapsedMs) {
-  const expectedShare = elapsedMs / LOAD_EXPECTED_MS;
-  const filledShare = 1 - Math.exp(-expectedShare);
-  const percent = LOAD_WAIT_PERCENT * filledShare;
-  return Math.round(percent);
-}
-
-// Starts the gauge on a read that will draw the first tiles: the bar from empty, moved
-// every LOAD_TICK_MS, saying Proxmox is slow once it has waited LOAD_SLOW_MS.
-function startLoadTimer(vmsWin) {
-  stopLoadTimer(vmsWin);
-  vmsWin.loadStarted = Date.now();
-  drawGauge(vmsWin, 'asking', 0);
-  vmsWin.loadTimer = setInterval(() => {
-    const elapsedMs = Date.now() - vmsWin.loadStarted;
-    let stateName = 'asking';
-    if (elapsedMs >= LOAD_SLOW_MS) {
-      stateName = 'slow';
-    }
-    drawGauge(vmsWin, stateName, waitingPercent(elapsedMs));
-  }, LOAD_TICK_MS);
-}
-
-// stops moving the gauge's bar
-function stopLoadTimer(vmsWin) {
-  clearInterval(vmsWin.loadTimer);
-  vmsWin.loadTimer = null;
-}
-
-// After a read, while the gauge stands in the tiles' place: no answer yet (trying again
-// at the next read), no guests, or the guests drawing, the full bar showing LOAD_DONE_MS
-// before the tiles take its place.
+// After a read, while the gauge shows: no answer yet (trying again at the next read), no
+// guests, or the guests drawing, which then take its place.
 function drawGaugeAfterRead(vmsWin) {
-  if (!vmsWin.gaugeShown) {
-    return;
-  }
   const status = vmsWin.status;
   if (status === null) {
-    drawGauge(vmsWin, 'offline', 100, { seconds: POLL_MS / 1000 });
+    vmsWin.gauge.show('offline', { seconds: POLL_MS / 1000 });
     return;
   }
   const guestCount = status.guests.length;
   if (guestCount === 0) {
-    drawGauge(vmsWin, 'empty', 100);
+    vmsWin.gauge.show('empty');
     return;
   }
-  drawGauge(vmsWin, 'drawing', 100, { count: guestCount });
-  vmsWin.gaugeShown = false;
-  setTimeout(() => {
-    if (vmsWin.closed) {
-      return;
-    }
-    vmsWin.gauge.style.display = 'none';
-    vmsWin.tiles.style.display = '';
-  }, LOAD_DONE_MS);
+  vmsWin.gauge.finish('drawing', { count: guestCount });
 }
 
 //// drawing ////

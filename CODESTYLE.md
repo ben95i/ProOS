@@ -29,6 +29,7 @@ These are the code style rules for everything in ProOS. Project structure (where
 
 - Draw a grid's or a window's buttons with `gridButtonTemplate()` and `dropdownButtonTemplate()` rather than writing the `<button>` markup out.
 - Draw a window's title with `windowTitleTemplate()` (`utils.js`), the icon of the button that opens the window before its text, and change it with `setWindowTitle()`; give the window `--window-title-top` as its top padding, so the title sits where every window's does.
+- Give a server window that waits on its first read (VMs, UPS, Disks, Status) the shared loading gauge, `LoadGauge` and `loadGaugeTemplate()` (`loadgauge.js`), rather than a gauge of its own.
 - Draw a prompt window's text box with `textBoxTemplate()`; any other text box takes the `.text-box` class from `main.css`, so every box has the one look.
 - Give every button an id; handlers pick a button by its id, not its place in the window.
 - A Back (`fad fa-arrow-left`) button is icon only, with no label.

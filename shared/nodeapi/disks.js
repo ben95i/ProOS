@@ -1,7 +1,7 @@
 //// Automate REST API - Disks window ////
 //
 // The Disks window's route. Everything comes from the Proxmox host's
-// pve/config/disk-status.sh, started as every server command is: an empty trigger file
+// pve/config/apiscripts/disk-status.sh, started as every server command is: an empty trigger file
 // ram/disks_status.txt that the host's file-monitor claims and runs. It writes back into
 // the same RAM disk:
 //   diskstatus.save.txt   the pools, their devices, the datasets, the ext4 file systems,

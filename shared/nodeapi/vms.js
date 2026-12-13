@@ -1,7 +1,7 @@
 //// Automate REST API - VMs window ////
 //
 // The VMs window's routes. Everything about the guests comes from Proxmox, through the
-// host's pve/config/vm-control.sh, which lists only the guests its exposedGuests names
+// host's pve/config/apiscripts/vm-control.sh, which lists only the guests its exposedGuests names
 // and refuses any other, so a guest not in the status cannot be reached from here. The
 // script is started as every server command is: an empty trigger file ram/<command>.txt
 // that the host's file-monitor claims and runs. The host writes back into the same RAM

@@ -5,7 +5,7 @@
 // main panel opens: the LAN Scanner and upload panels. The main panel's
 // Status button opens the Status window (the Proxmox host's state), its Backup button
 // the backup wizard, its VMs button the VMs window, its Disks button the Disks window
-// and its UPS button the UPS window.
+// and its Battery button the UPS window.
 
 import { classDisplay, savePOST, promptWindow, onButtons,
   setDisplayById, registerListeners, gridButtonTemplate, closeButtonTemplate,
@@ -157,7 +157,7 @@ function svrOptMainTemplate() {
   ${optionMenu('archive', 'fad fa-th', 'Archive', `
       <a id="btn-pwd-fusearch"><i class="fad fa-link"></i> Attach</a>
       <a id="btn-svr-unmnt_arch_region"><i class="fad fa-eject"></i> Detach</a>`)}
-  ${optionButton('btn-open-status', 'pve-logo', 'Status')}
+  ${optionButton('btn-open-status', 'fad fa-info', 'Status')}
   ${optionButton('btn-open-disks', 'fad fa-hdd', 'Disks')}
   ${optionButton('btn-open-backup', 'fad fa-sync', 'Backup')}
   ${optionButton('btn-svr-netscan', 'fad fa-chart-network', 'Scanner')}
@@ -168,7 +168,7 @@ function svrOptMainTemplate() {
     buttonClass: OPTION_BUTTON_CLASS
   })}
   ${optionButton('btn-upload', 'fad fa-cloud-upload', 'Upload')}
-  ${optionButton('btn-open-ups', 'fad fa-car-battery', 'UPS')}
+  ${optionButton('btn-open-ups', 'fad fa-car-battery', 'Battery')}
 </div>`;
 }
 registerListeners({
@@ -307,7 +307,7 @@ async function openDisksWindow() {
   }
 }
 
-// Main panel, UPS: closes the options window and opens the UPS window (ups.js), whose
+// Main panel, Battery: closes the options window and opens the UPS window (ups.js), whose
 // Back comes back to the main panel.
 async function openUpsWindow() {
   closeServerOptions();

@@ -1,7 +1,7 @@
 //// Automate REST API - UPS window ////
 //
 // The UPS window's route. Everything comes from the Proxmox host's
-// pve/config/ups-status.sh, started as every server command is: an empty trigger file
+// pve/config/apiscripts/ups-status.sh, started as every server command is: an empty trigger file
 // ram/ups_status.txt that the host's file-monitor claims and runs. It writes back into
 // the same RAM disk:
 //   upsstatus.save.txt    apcupsd's readings of the APC UPS, as apcaccess prints them
@@ -15,11 +15,9 @@
 // GET /api/ups/status
 //   Asks the host for a new status (ups_status) and answers it once written, so every
 //   answer is read now; requests made while one is awaited share it.
-//   -> { updated, error, fields, ups }
+//   -> { updated, error, ups }
 //      updated   the host's epoch ms, when it began reading
 //      error     why apcaccess gave no reading, or null
-//      fields    [[name, value]] every line apcaccess printed, in its order, as printed
-//                ([['LINEV', '120.9 Volts'], ...]); empty with an error
 //      ups       { name, model, flags, lineV, outputV, lineFreq, load, charge, timeLeft,
 //                  battV, nomBattV, nomPower, loTrans, hiTrans, minCharge, minTime,
 //                  transfers, lastTransfer, onBattery, totalOnBattery, battDate,
@@ -169,9 +167,9 @@ function parseUps(fields) {
     };
 }
 
-// The status file's rows as { updated, error, fields, ups } (see the top).
+// The status file's rows as { updated, error, ups } (see the top).
 function parseStatus(statusText) {
-    const status = { updated: null, error: null, fields: [], ups: null };
+    const status = { updated: null, error: null, ups: null };
     const fieldsByName = new Map();
     statusText.split('\n').forEach(line => {
         const fields = line.split('|');
@@ -188,7 +186,6 @@ function parseStatus(statusText) {
         if (rowType === 'FIELD' && fields.length >= 3) {
             const fieldName = fields[1];
             const fieldValue = fields.slice(2).join(' ');
-            status.fields.push([fieldName, fieldValue]);
             fieldsByName.set(fieldName, fieldValue);
         }
     });

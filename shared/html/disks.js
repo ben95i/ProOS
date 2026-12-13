@@ -3,17 +3,19 @@
 // datasets, each ext4 file system to its disk, and a disk opens in place to its SMART
 // data, with every attribute a press further. The datastore's ZFS snapshots are a node
 // of its pool, closed to begin with: one node per label (hourly, daily ...), each
-// snapshot a row in it, newest first, with when it was taken, when it ages out and the
+// snapshot a row in it, newest first, with when it was taken, when it rolls off and the
 // space it holds. Close, Back and Refresh under the list.
 // Everything comes from the host's disk-status.sh through GET /api/disks/status
 // (nodeapi/disks.js), read when the window opens and on Refresh, Refresh's spinner
-// turning while it reads. Until the first read lands, the VMs window's loading gauge
-// stands in the list's place.
+// turning while it reads. Until the first read lands, the server windows' loading gauge
+// (loadgauge.js) stands alone in the window, its title hidden, at the VMs window's size.
 // Loaded on demand by server.js; App.disksWindow while open.
 
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
-  showSpinner, apiURL, windowTitleTemplate, sizeText } from './utils.js';
+  showSpinner, apiURL, windowTitleTemplate, sizeText, fahrenheit,
+  fahrenheitText } from './utils.js';
 import { removeDropdowns, spinnerIds } from './dropdowns.js';
+import { LoadGauge, loadGaugeTemplate } from './loadgauge.js';
 import { HttpError, reportError } from './error.js';
 
 //// settings ////
@@ -25,35 +27,29 @@ const WINDOW_TITLE = 'Disks';
 const LIST_ID = 'disks__list';
 const REFRESH_BUTTON = spinnerIds('disks__refresh');
 
-// The loading gauge, in the list's place until the first read lands (the VMs window's):
-// the bar fills towards LOAD_WAIT_PERCENT while the host reads the pools and drives, a
-// read of about LOAD_EXPECTED_MS filling two thirds of that, moved every LOAD_TICK_MS
-const LOAD_WAIT_PERCENT = 90;
+// The loading gauge (loadgauge.js) until the first read lands: a read of about
+// LOAD_EXPECTED_MS fills two thirds of its bar, and one still waiting after LOAD_SLOW_MS
+// says the drives are slow (smartctl may take 20 s on one, and the API gives up at 60 s)
 const LOAD_EXPECTED_MS = 4000;
-const LOAD_TICK_MS = 200;
-// a read still waiting this long says the drives are slow (smartctl may take 20 s on
-// one, and the API gives up at 60 s)
 const LOAD_SLOW_MS = 10000;
-// how long the full bar shows before the list takes its place
-const LOAD_DONE_MS = 400;
-// each loading state's icon, word and line under the bar; <count> is the drives' count
+// each loading state's icon, word, line under the bar and tone; <count> is the drives'
+// count
 const LOAD_STATES = {
-  asking:  { icon: 'fad fa-hdd', word: 'Loading', line: 'Reading the pools and drives' },
+  asking:  { icon: WINDOW_ICON, word: 'Loading', line: 'Reading the pools and drives' },
   slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'The drives are slow to answer' },
-  drawing: { icon: 'fad fa-hdd', word: 'Loading', line: 'Loading <count> drives' },
-  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press Refresh to try again' }
+  drawing: { icon: WINDOW_ICON, word: 'Loading', line: 'Loading <count> drives' },
+  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press Refresh to try again', tone: 'failed' }
 };
-// the bar's colour per state, for the ones not in the theme colour
-const LOAD_BAR_CLASSES = {
-  offline: 'is-failed'
-};
-// shown in place of a value the host did not report
-const NO_VALUE = '--';
-
 // A disk needs a look from these: a temperature at or over its kind's limit (°C), an
 // SSD worn this far (%)
 const HDD_HOT_CELSIUS = 50;
 const SSD_HOT_CELSIUS = 65;
+
+// A SMART attribute read in °C (Temperature_Celsius, Airflow_Temperature_Cel), whose raw
+// value ('39', '39 (Min/Max 18/49)') the table shows in °F, its name without the unit
+const TEMPERATURE_ATTRIBUTE_PATTERN = /Temperature/i;
+const TEMPERATURE_RAW_PATTERN = /^(\d+)(?: \(Min\/Max (\d+)\/(\d+)\))?$/;
+const TEMPERATURE_UNIT_PATTERN = / Cel(sius)?$/i;
 const WEAR_WARN_PERCENT = 90;
 // the line zpool status gives a pool with no errors
 const NO_POOL_ERRORS = 'No known data errors';
@@ -104,17 +100,50 @@ function escapeText(text) {
   return String(text).replace(/[&<>"']/g, character => replacements[character]);
 }
 
-// a number with its thousands grouped, or NO_VALUE: 38920 -> '38,920'
+// Whether a reading has something to show: not unknown and not exactly 0, which the
+// window leaves out (an error count's 0 is shown, as 0 is its reading).
+// hasReading(0) -> false, hasReading(null) -> false, hasReading(42) -> true
+function hasReading(value) {
+  if (value === null || value === undefined || value === '') {
+    return false;
+  }
+  return value !== 0;
+}
+
+// a line's parts joined by ' · ', the empty ones left out: ['4 TB', '', '3 y'] -> '4 TB · 3 y'
+function joinParts(parts) {
+  const shownParts = parts.filter(part => part !== '');
+  return shownParts.join(' · ');
+}
+
+// a number with its thousands grouped, or nothing when unknown: 38920 -> '38,920'
 function countText(number) {
   if (number === null || number === undefined) {
-    return NO_VALUE;
+    return '';
   }
   return number.toLocaleString('en-US');
 }
 
+// a reading's number with its thousands grouped, or nothing when unknown or 0
+function readingCountText(number) {
+  if (!hasReading(number)) {
+    return '';
+  }
+  return countText(number);
+}
+
+// the right column's size over its label ('71.8 GB' over 'used'), the size alone with an
+// empty label, or nothing when the size is unknown or 0
+function rightSize(bytes, label) {
+  if (!hasReading(bytes)) {
+    return '';
+  }
+  return rightTwo(sizeText(bytes), label);
+}
+
 // a drive's sold size, in decimal units: 4000787030016 -> '4 TB', 480103981056 -> '480 GB'
 function driveSizeText(bytes) {
-  if (bytes === null) {
+  if (!hasReading(bytes)) {
     return '';
   }
   const terabytes = bytes / 1e12;
@@ -125,11 +154,18 @@ function driveSizeText(bytes) {
   return `${Math.round(gigabytes)} GB`;
 }
 
-// power-on hours as years and months: 38920 -> '4 y 5 mo', 9120 -> '1 y'
+// power-on hours as years and months, or nothing under a month (or unknown):
+// 38920 -> '4 y 5 mo', 9120 -> '1 y', 300 -> ''
 function powerOnText(hours) {
+  if (!hasReading(hours)) {
+    return '';
+  }
   const months = Math.floor(hours / HOURS_PER_MONTH);
   const years = Math.floor(months / 12);
   const restMonths = months % 12;
+  if (months === 0) {
+    return '';
+  }
   if (years === 0) {
     return `${restMonths} mo`;
   }
@@ -194,22 +230,18 @@ function ageText(when, now) {
   return `${months} mo ago`;
 }
 
-// A drive's model and serial from its /dev/disk/by-id name, for a drive asleep or not
-// answering, whose own are not read: its bus, then the model with _ for spaces, then
-// the serial after the last _.
-// idNameParts('ata-WDC_WD40EFPX-68C6CN0_WD-WXK2AA2PX1YR')
-// -> { model: 'WDC WD40EFPX-68C6CN0', serial: 'WD-WXK2AA2PX1YR' }
-function idNameParts(idName) {
+// A drive's model from its /dev/disk/by-id name, for a drive asleep or not answering,
+// whose own is not read: its bus, then the model with _ for spaces, then the serial
+// after the last _, which is left out.
+// idNameModel('ata-WDC_WD40EFPX-68C6CN0_WD-WXK2AA2PX1YR') -> 'WDC WD40EFPX-68C6CN0'
+function idNameModel(idName) {
   const withoutBus = idName.replace(/^[a-z]+-/, '');
   const serialStart = withoutBus.lastIndexOf('_');
   if (serialStart <= 0) {
-    return { model: withoutBus, serial: '' };
+    return withoutBus;
   }
   const modelPart = withoutBus.slice(0, serialStart);
-  return {
-    model: modelPart.replace(/_/g, ' '),
-    serial: withoutBus.slice(serialStart + 1)
-  };
+  return modelPart.replace(/_/g, ' ');
 }
 
 // a device path's last part, without its partition: '/dev/disk/by-id/ata-X_123-part1'
@@ -267,7 +299,7 @@ function diskHealth(disk, device) {
     hotLimit = SSD_HOT_CELSIUS;
   }
   if (disk.temp !== null && disk.temp >= hotLimit) {
-    warnNotes.push(`${disk.temp} °C`);
+    warnNotes.push(fahrenheitText(disk.temp));
   }
   if (disk.lastTest !== null && disk.lastTest.passed === false) {
     warnNotes.push('Self-test failed');
@@ -346,8 +378,12 @@ function scanText(scan, now) {
   }
   if (scan.state === 'finished' && scan.time !== null) {
     const doneWord = scan.kind === 'resilver' ? 'resilvered' : 'scrubbed';
+    const doneText = `${doneWord} ${whenText(new Date(scan.time), now, false)}`;
+    if (scan.errors === null) {
+      return doneText;
+    }
     const errorsText = scan.errors === 1 ? '1 error' : `${countText(scan.errors)} errors`;
-    return `${doneWord} ${whenText(new Date(scan.time), now, false)}, ${errorsText}`;
+    return `${doneText}, ${errorsText}`;
   }
   return 'never scrubbed';
 }
@@ -509,7 +545,7 @@ function finishVdevNode(node) {
       state: device.state === 'ONLINE' ? 'ok' : 'warn',
       icon: 'fad fa-hdd',
       name: escapeText(deviceShortName(device.name)),
-      sub: `${whyText} · ${zfsCountsText(device)}`,
+      sub: joinParts([whyText, zfsCountsText(device)]),
       right: stateMarkup
     };
     return;
@@ -527,7 +563,7 @@ function finishVdevNode(node) {
   node.row = {
     icon: 'fad fa-clone',
     name: escapeText(device.name),
-    sub: `${node.children.length} ${diskWord} · ${zfsCountsText(device)}`,
+    sub: joinParts([`${node.children.length} ${diskWord}`, zfsCountsText(device)]),
     right: stateMarkup
   };
 }
@@ -541,12 +577,16 @@ function deviceStateMarkup(state) {
   return rightTwo(`<span class="${stateClass}">${escapeText(state)}</span>`, '');
 }
 
-// a device's error counts: 'read 0 · write 0 · cksum 0'
+// a device's error counts, an unknown one left out: 'read 0 · write 0 · cksum 0'
 function zfsCountsText(device) {
-  const read = escapeText(device.read || NO_VALUE);
-  const write = escapeText(device.write || NO_VALUE);
-  const cksum = escapeText(device.cksum || NO_VALUE);
-  return `read ${read} · write ${write} · cksum ${cksum}`;
+  const counts = [['read', device.read], ['write', device.write], ['cksum', device.cksum]];
+  const parts = counts.map(count => {
+    if (!count[1]) {
+      return '';
+    }
+    return `${count[0]} ${escapeText(count[1])}`;
+  });
+  return joinParts(parts);
 }
 
 // A pool's datasets under one node, closed to begin with, nested by name; null for a
@@ -571,20 +611,20 @@ function datasetsNode(status, pool) {
     }
   });
   let ratioText = '';
-  if (rootDataset && rootDataset.compressRatio !== null) {
-    ratioText = ` · compressed ${rootDataset.compressRatio.toFixed(2)}x`;
+  if (rootDataset && hasReading(rootDataset.compressRatio)) {
+    ratioText = `compressed ${rootDataset.compressRatio.toFixed(2)}x`;
   }
   const datasetWord = poolDatasets.length === 1 ? 'dataset' : 'datasets';
   let usedText = '';
-  if (rootDataset && rootDataset.used !== null) {
-    usedText = rightTwo(sizeText(rootDataset.used), 'used');
+  if (rootDataset) {
+    usedText = rightSize(rootDataset.used, 'used');
   }
   return {
     key: `datasets:${pool.name}`,
     row: {
       icon: 'fad fa-folders',
       name: `${poolDatasets.length} ${datasetWord}`,
-      sub: `${escapeText(pool.name)}${ratioText}`,
+      sub: joinParts([escapeText(pool.name), ratioText]),
       right: usedText
     },
     children: topNodes,
@@ -597,26 +637,34 @@ function datasetNode(dataset) {
   const nameParts = dataset.name.split('/');
   const shortName = nameParts[nameParts.length - 1];
   let icon = 'fad fa-folder';
-  let where = escapeText(dataset.mountpoint || NO_VALUE);
+  let where = escapeText(dataset.mountpoint || '');
   if (dataset.type === 'volume') {
     icon = 'fad fa-compact-disc';
     where = 'volume';
   }
   let ratioText = '';
-  if (dataset.compressRatio !== null) {
-    ratioText = ` · ${dataset.compressRatio.toFixed(2)}x`;
+  if (hasReading(dataset.compressRatio)) {
+    ratioText = `${dataset.compressRatio.toFixed(2)}x`;
   }
   let snapshotsText = '';
-  if (dataset.usedBySnapshots > 0) {
+  if (hasReading(dataset.usedBySnapshots)) {
     snapshotsText = `${sizeText(dataset.usedBySnapshots)} snaps`;
+  }
+  let usedText = '';
+  if (hasReading(dataset.used)) {
+    usedText = sizeText(dataset.used);
+  }
+  let rightText = '';
+  if (usedText !== '' || snapshotsText !== '') {
+    rightText = rightTwo(usedText, snapshotsText);
   }
   return {
     key: `dataset:${dataset.name}`,
     row: {
       icon: icon,
       name: escapeText(shortName),
-      sub: `${where}${ratioText}`,
-      right: rightTwo(sizeText(dataset.used || 0), snapshotsText)
+      sub: joinParts([where, ratioText]),
+      right: rightText
     },
     children: [],
     defaultOpen: true
@@ -657,28 +705,23 @@ function filesystemNode(status, filesystem, placedDisks) {
 // null.
 function diskNode(status, disk, device) {
   const health = diskHealth(disk, device);
-  const idParts = idNameParts(disk.key);
-  const model = disk.model || idParts.model;
-  let sub = escapeText(disk.serial || idParts.serial);
-  const sizeName = driveSizeText(disk.capacity);
-  if (sizeName !== '') {
-    sub = `${sub} · ${sizeName}`;
-  }
+  const model = disk.model || idNameModel(disk.key);
+  // its size, then asleep, no answer or its age: '4 TB · 3 y 7 mo'
+  let stateText = powerOnText(disk.hours);
   if (disk.power === 'standby') {
-    sub = `${sub} · asleep`;
+    stateText = 'asleep';
   } else if (disk.power === 'missing') {
-    sub = `${sub} · no answer`;
-  } else if (disk.hours !== null) {
-    sub = `${sub} · ${powerOnText(disk.hours)}`;
+    stateText = 'no answer';
   }
-  let tempText = NO_VALUE;
-  if (disk.temp !== null) {
-    tempText = `${disk.temp} °C`;
+  const sub = joinParts([driveSizeText(disk.capacity), stateText]);
+  let tempText = '';
+  if (hasReading(disk.temp)) {
+    tempText = fahrenheitText(disk.temp);
   }
   let noteText = 'no errors';
   if (health.notes.length > 0) {
     noteText = health.notes[0];
-  } else if (disk.rotation === 0 && disk.wearUsed !== null) {
+  } else if (disk.rotation === 0 && hasReading(disk.wearUsed)) {
     noteText = `${disk.wearUsed}% worn`;
   }
   let noteClass = '';
@@ -844,10 +887,11 @@ function treeMarkup(disksWin, nodes, prefix, isTop) {
 
 //// disk detail ////
 
-// a value in yellow when over 0: 8 -> '<span class="disks__warn">8</span>'
+// an error count, in yellow when over 0, or nothing when unknown:
+// 8 -> '<span class="disks__warn">8</span>', 0 -> '0'
 function countMarkup(count, warnClass = 'disks__warn') {
   if (count === null) {
-    return NO_VALUE;
+    return '';
   }
   if (count > 0) {
     return `<span class="${warnClass}">${countText(count)}</span>`;
@@ -856,14 +900,14 @@ function countMarkup(count, warnClass = 'disks__warn') {
 }
 
 // the newest self-test: its day (worked out from the power-on hours it ran at) and how
-// it went: 'Dec 2 passed', or NO_VALUE without one
+// it went: 'Dec 2 passed', or nothing without one
 function selfTestMarkup(disk, now) {
   const lastTest = disk.lastTest;
   if (lastTest === null) {
-    return NO_VALUE;
+    return '';
   }
   let testDay = '';
-  if (lastTest.hours !== null && disk.hours !== null) {
+  if (hasReading(lastTest.hours) && hasReading(disk.hours)) {
     const hoursAgo = disk.hours - lastTest.hours;
     const testTime = new Date(now - hoursAgo * HOUR_MS);
     testDay = `${dayText(testTime)} `;
@@ -874,7 +918,10 @@ function selfTestMarkup(disk, now) {
   if (lastTest.passed === false) {
     return `<span class="disks__fail">${testDay}${escapeText(lastTest.status || 'failed')}</span>`;
   }
-  return `${testDay}${escapeText(lastTest.status || NO_VALUE)}`;
+  if (!lastTest.status) {
+    return '';
+  }
+  return `${testDay}${escapeText(lastTest.status)}`;
 }
 
 // A drive's SMART data, under its row: its model and firmware, then its health as name
@@ -882,7 +929,7 @@ function selfTestMarkup(disk, now) {
 function diskDetailMarkup(disksWin, status, disk, device) {
   const head = `
     <div class="disks__detail-head">
-      <span>${escapeText(disk.model || idNameParts(disk.key).model)}</span>
+      <span>${escapeText(disk.model || idNameModel(disk.key))}</span>
       <span>${escapeText(disk.firmware || '')}</span>
     </div>`;
   if (disk.power === 'standby') {
@@ -891,52 +938,74 @@ function diskDetailMarkup(disksWin, status, disk, device) {
   if (disk.power === 'missing') {
     return `${head}<div class="disks__detail-note">The drive did not answer smartctl.</div>`;
   }
-  const cells = detailCells(status, disk, device);
+  const cells = detailCells(status, disk, device).filter(cell => cell[1] !== '');
   const cellsMarkup = cells.map(cell =>
     `<div class="disks__pair"><span class="disks__dt">${cell[0]}</span><span class="disks__dd">${cell[1]}</span></div>`).join('');
   return `${head}<div class="disks__grid">${cellsMarkup}</div>${attributesMarkup(disksWin, disk)}`;
 }
 
-// a drive's detail cells, [name, value markup] each
+// An attribute's name and raw value as the table shows them: the name with spaces for
+// its _, and a temperature attribute's raw °C readings in °F, its name without its unit.
+// attributeShown({ name: 'Temperature_Celsius', raw: '39 (Min/Max 18/49)' })
+// -> { name: 'Temperature', raw: '102 °F (Min/Max 64/120)' }
+function attributeShown(attribute) {
+  const name = attribute.name.replace(/_/g, ' ');
+  const raw = attribute.raw || '';
+  const isTemperature = TEMPERATURE_ATTRIBUTE_PATTERN.test(attribute.name);
+  const rawMatch = TEMPERATURE_RAW_PATTERN.exec(raw);
+  if (!isTemperature || !rawMatch) {
+    return { name: name, raw: raw };
+  }
+  let rawShown = fahrenheitText(Number(rawMatch[1]));
+  if (rawMatch[2] !== undefined) {
+    const lowest = fahrenheit(Number(rawMatch[2]));
+    const highest = fahrenheit(Number(rawMatch[3]));
+    rawShown = `${rawShown} (Min/Max ${lowest}/${highest})`;
+  }
+  return { name: name.replace(TEMPERATURE_UNIT_PATTERN, ''), raw: rawShown };
+}
+
+// a drive's detail cells, [name, value markup] each, a value of '' (unknown, or a
+// reading of 0) left out by the caller
 function detailCells(status, disk, device) {
-  let smartMarkup = NO_VALUE;
+  let smartMarkup = '';
   if (disk.smart === 'PASSED') {
     smartMarkup = '<span class="disks__good">PASSED</span>';
   }
   if (disk.smart === 'FAILED') {
     smartMarkup = '<span class="disks__fail">FAILED</span>';
   }
-  let tempMarkup = NO_VALUE;
-  if (disk.temp !== null) {
-    tempMarkup = `${disk.temp} °C`;
+  let tempMarkup = '';
+  if (hasReading(disk.temp)) {
+    tempMarkup = fahrenheitText(disk.temp);
   }
-  let hoursMarkup = NO_VALUE;
-  if (disk.hours !== null) {
+  let hoursMarkup = '';
+  if (hasReading(disk.hours)) {
     hoursMarkup = `${countText(disk.hours)} h`;
   }
   const cells = [
     ['SMART', smartMarkup],
     ['Temperature', tempMarkup],
     ['Powered on', hoursMarkup],
-    ['Power cycles', countText(disk.powerCycles)],
+    ['Power cycles', readingCountText(disk.powerCycles)],
     ['Reallocated', countMarkup(disk.reallocated)],
     ['Pending', countMarkup(disk.pending, 'disks__fail')],
     ['Uncorrectable', countMarkup(disk.uncorrectable, 'disks__fail')],
     ['CRC errors', countMarkup(disk.crc)]
   ];
   if (disk.rotation === 0) {
-    let wearMarkup = NO_VALUE;
-    if (disk.wearUsed !== null) {
+    let wearMarkup = '';
+    if (hasReading(disk.wearUsed)) {
       wearMarkup = `${disk.wearUsed}%`;
     }
     cells.push(['Wear', wearMarkup]);
   } else {
-    cells.push(['Load cycles', countText(disk.loadCycles)]);
+    cells.push(['Load cycles', readingCountText(disk.loadCycles)]);
   }
   cells.push(['Error log', countMarkup(disk.errorCount)]);
   cells.push(['Self-test', selfTestMarkup(disk, status.updated)]);
-  if (device !== null) {
-    const zfsMarkup = `${escapeText(device.read || NO_VALUE)} / ${escapeText(device.write || NO_VALUE)} / ${escapeText(device.cksum || NO_VALUE)}`;
+  if (device !== null && device.read && device.write && device.cksum) {
+    const zfsMarkup = `${escapeText(device.read)} / ${escapeText(device.write)} / ${escapeText(device.cksum)}`;
     const zfsClass = zfsErrorCount(device) > 0 ? 'disks__warn' : '';
     cells.push(['ZFS errors', `<span class="${zfsClass}">${zfsMarkup}</span>`]);
   }
@@ -963,14 +1032,15 @@ function attributesMarkup(disksWin, disk) {
   }
   const rows = disk.attributes.map(attribute => {
     const rowClass = attribute.failed ? 'disks__fail' : '';
+    const shown = attributeShown(attribute);
     return `
       <tr class="${rowClass}">
         <td>${countText(attribute.id)}</td>
-        <td class="disks__attr-name">${escapeText(attribute.name.replace(/_/g, ' '))}</td>
+        <td class="disks__attr-name">${escapeText(shown.name)}</td>
         <td>${countText(attribute.value)}</td>
         <td>${countText(attribute.worst)}</td>
         <td>${countText(attribute.thresh)}</td>
-        <td class="disks__attr-raw">${escapeText(attribute.raw || NO_VALUE)}</td>
+        <td class="disks__attr-raw">${escapeText(shown.raw)}</td>
       </tr>`;
   }).join('');
   return `${toggle}
@@ -1052,10 +1122,10 @@ function addPeriods(when, every, count) {
   return moved;
 }
 
-// When a snapshot ages out: zfs-auto-snapshot removes it once keep newer ones of its
+// When a snapshot rolls off: zfs-auto-snapshot removes it once keep newer ones of its
 // label exist, so the (keep - newer)th snapshot after the label's newest takes its
 // place, one period apart. null for a label it does not keep a count of.
-function agesOut(snapshots, group, snapshot) {
+function rollsOff(snapshots, group, snapshot) {
   const keep = snapshots.keep[group.label];
   const labelSpec = SNAPSHOT_LABELS[group.label];
   if (!keep || !labelSpec) {
@@ -1098,7 +1168,7 @@ function snapshotsNode(status) {
       icon: 'fad fa-history',
       name: `${snapshots.list.length} ${snapshotWord}`,
       sub: `${escapeText(snapshots.dataset || '')} · newest ${ageText(newest, now)}`,
-      right: rightTwo(sizeText(heldSize), 'held')
+      right: rightSize(heldSize, '')
     },
     children: groups.map(group => snapshotGroupNode(snapshots, group, now)),
     defaultOpen: false
@@ -1123,16 +1193,33 @@ function snapshotGroupNode(snapshots, group, now) {
       icon: 'fad fa-layer-group',
       name: escapeText(labelName(group.label)),
       sub: `${keptText} · since ${labelTimeText(group.label, oldest)}`,
-      right: rightTwo(sizeText(usedSum(group.snapshots)), 'held')
+      right: rightSize(usedSum(group.snapshots), '')
     },
     children: newestFirst.map(snapshot => snapshotNode(snapshots, group, snapshot, now)),
     defaultOpen: false
   };
 }
 
-// A snapshot's row: when it was taken, how long ago and when it ages out, the space it
+// A snapshot's right column: the space it alone holds over the space it refers to, each
+// left out when unknown or 0: '1.2 GB' over 'refers 2.1 TB'
+function snapshotSizesMarkup(snapshot) {
+  let usedText = '';
+  if (hasReading(snapshot.used)) {
+    usedText = sizeText(snapshot.used);
+  }
+  let referText = '';
+  if (hasReading(snapshot.refer)) {
+    referText = `refers ${sizeText(snapshot.refer)}`;
+  }
+  if (usedText === '' && referText === '') {
+    return '';
+  }
+  return rightTwo(usedText, referText);
+}
+
+// A snapshot's row: when it was taken, how long ago and when it rolls off, the space it
 // alone holds and the space it refers to; its full name is the tooltip.
-// 'Sat Dec 12 14:17' over '4 h ago · ages out tomorrow 14:17'
+// 'Sat Dec 12 14:17' over '4 h ago · rolls-off tomorrow 14:17'
 function snapshotNode(snapshots, group, snapshot, now) {
   const taken = new Date(snapshot.created);
   let name = `${longDayText(taken)} ${clockText(taken)}`;
@@ -1141,13 +1228,13 @@ function snapshotNode(snapshots, group, snapshot, now) {
     name = escapeText(snapshot.name);
     sub = `${longDayText(taken)} ${clockText(taken)} · ${sub}`;
   }
-  const agesOutTime = agesOut(snapshots, group, snapshot);
-  if (agesOutTime !== null) {
-    let agesOutText = longDayText(agesOutTime);
-    if (agesOutTime - now < DAY_MS * 2) {
-      agesOutText = whenText(agesOutTime, now);
+  const rollOffTime = rollsOff(snapshots, group, snapshot);
+  if (rollOffTime !== null) {
+    let rollOffText = longDayText(rollOffTime);
+    if (rollOffTime - now < DAY_MS * 2) {
+      rollOffText = whenText(rollOffTime, now);
     }
-    sub = `${sub} · ages out ${agesOutText}`;
+    sub = `${sub} · rolls-off ${rollOffText}`;
   }
   return {
     key: `snapshot:${snapshot.name}`,
@@ -1156,7 +1243,7 @@ function snapshotNode(snapshots, group, snapshot, now) {
       name: name,
       title: escapeText(snapshot.name),
       sub: sub,
-      right: rightTwo(sizeText(snapshot.used || 0), `refers ${sizeText(snapshot.refer || 0)}`)
+      right: snapshotSizesMarkup(snapshot)
     },
     children: [],
     defaultOpen: false
@@ -1174,14 +1261,7 @@ export function openDisksWindow(actions = {}) {
   removeDropdowns();
   const win = promptWindow(WINDOW_ID, `
     ${windowTitleTemplate({ icon: WINDOW_ICON, text: WINDOW_TITLE })}
-    <div class="disks__gauge" id="disks__gauge">
-      <div class="disks__gauge-head">
-        <i id="disks__gauge-icon"></i>
-        <span class="disks__gauge-big" id="disks__gauge-big"></span>
-      </div>
-      <div class="progress_grid"><div class="bar_progress" id="disks__bar"></div></div>
-      <div class="disks__gauge-small" id="disks__gauge-small"></div>
-    </div>
+    ${loadGaugeTemplate('disks__gauge')}
     <div class="disks__list scroll-bar-style" id="${LIST_ID}"></div>
     <div class="disks__actions">
       ${closeButtonTemplate({ buttonId: 'disks__close', onClose: () => closeDisksWindow(), buttonClass: 'disks__action' })}
@@ -1199,12 +1279,8 @@ export function openDisksWindow(actions = {}) {
     win: win,
     onBack: actions.onBack,
     list: document.getElementById(LIST_ID),
-    gauge: document.getElementById('disks__gauge'),
-    // the gauge stands in the list's place (until the first read lands)
-    gaugeShown: true,
-    // the gauge's bar timer while a first read waits, and when that read began
-    loadTimer: null,
-    loadStarted: 0,
+    // the loading gauge, in the window's place until the first read lands
+    gauge: null,
     refreshText: document.getElementById(REFRESH_BUTTON.textId),
     refreshSpinner: document.getElementById(REFRESH_BUTTON.spinnerId),
     // the last status read, or null
@@ -1217,7 +1293,14 @@ export function openDisksWindow(actions = {}) {
     closed: false
   };
   App.disksWindow = disksWin;
-  disksWin.list.style.display = 'none';
+  disksWin.gauge = new LoadGauge({
+    win: win,
+    gaugeId: 'disks__gauge',
+    parts: [disksWin.list],
+    states: LOAD_STATES,
+    expectedMs: LOAD_EXPECTED_MS,
+    slowMs: LOAD_SLOW_MS
+  });
   onButtons(win, button => pressButton(disksWin, button));
   readStatus(disksWin);
 }
@@ -1230,7 +1313,7 @@ export function closeDisksWindow() {
   }
   App.disksWindow = null;
   disksWin.closed = true;
-  stopLoadTimer(disksWin);
+  disksWin.gauge.destroy();
   disksWin.win.remove();
 }
 
@@ -1244,7 +1327,7 @@ async function readStatus(disksWin) {
   disksWin.reading = true;
   showSpinner(disksWin.refreshText, disksWin.refreshSpinner, true);
   if (disksWin.status === null) {
-    startLoadTimer(disksWin);
+    disksWin.gauge.start();
   }
   try {
     disksWin.status = await requestStatus();
@@ -1257,10 +1340,11 @@ async function readStatus(disksWin) {
   if (disksWin.closed) {
     return;
   }
-  stopLoadTimer(disksWin);
   showSpinner(disksWin.refreshText, disksWin.refreshSpinner, false);
   drawGaugeAfterRead(disksWin);
-  fitWindowWidth(disksWin);
+  if (!disksWin.gauge.shown) {
+    fitWindowWidth(disksWin);
+  }
   drawWindow(disksWin);
 }
 
@@ -1290,74 +1374,19 @@ function fitWindowWidth(disksWin) {
 
 //// loading gauge ////
 
-// Draws the gauge: a LOAD_STATES state's icon, word and line, and the bar at a percent.
-// drawGauge(disksWin, 'drawing', 100, { count: 6 })
-function drawGauge(disksWin, stateName, percent, fill = {}) {
-  const loadState = LOAD_STATES[stateName];
-  const line = loadState.line.replace('<count>', fill.count);
-  let gaugeClass = 'disks__gauge';
-  if (LOAD_BAR_CLASSES[stateName]) {
-    gaugeClass = `${gaugeClass} ${LOAD_BAR_CLASSES[stateName]}`;
-  }
-  disksWin.gauge.className = gaugeClass;
-  document.getElementById('disks__gauge-icon').className = loadState.icon;
-  document.getElementById('disks__gauge-big').textContent = loadState.word;
-  document.getElementById('disks__gauge-small').textContent = line;
-  document.getElementById('disks__bar').style.width = `${percent}%`;
-}
-
-// The bar's percent while a read waits on the host, rising ever slower towards
-// LOAD_WAIT_PERCENT: 0 ms -> 0, LOAD_EXPECTED_MS -> 57, 3 x that -> 86.
-function waitingPercent(elapsedMs) {
-  const expectedShare = elapsedMs / LOAD_EXPECTED_MS;
-  const filledShare = 1 - Math.exp(-expectedShare);
-  const percent = LOAD_WAIT_PERCENT * filledShare;
-  return Math.round(percent);
-}
-
-// Starts the gauge on a read that will draw the first tree: the bar from empty, moved
-// every LOAD_TICK_MS, saying the drives are slow once it has waited LOAD_SLOW_MS.
-function startLoadTimer(disksWin) {
-  stopLoadTimer(disksWin);
-  disksWin.loadStarted = Date.now();
-  drawGauge(disksWin, 'asking', 0);
-  disksWin.loadTimer = setInterval(() => {
-    const elapsedMs = Date.now() - disksWin.loadStarted;
-    let stateName = 'asking';
-    if (elapsedMs >= LOAD_SLOW_MS) {
-      stateName = 'slow';
-    }
-    drawGauge(disksWin, stateName, waitingPercent(elapsedMs));
-  }, LOAD_TICK_MS);
-}
-
-// stops moving the gauge's bar
-function stopLoadTimer(disksWin) {
-  clearInterval(disksWin.loadTimer);
-  disksWin.loadTimer = null;
-}
-
-// After a read, while the gauge stands in the list's place: no answer (Refresh tries
-// again), or the drives drawing, the full bar showing LOAD_DONE_MS before the list takes
-// its place.
+// After a read, while the gauge shows: no answer (Refresh tries again), or the drives
+// drawing, which then take its place, the window then fitted to its widest row.
 function drawGaugeAfterRead(disksWin) {
-  if (!disksWin.gaugeShown) {
-    return;
-  }
   const status = disksWin.status;
   if (status === null) {
-    drawGauge(disksWin, 'offline', 100);
+    disksWin.gauge.show('offline');
     return;
   }
-  drawGauge(disksWin, 'drawing', 100, { count: status.disks.length });
-  disksWin.gaugeShown = false;
-  setTimeout(() => {
-    if (disksWin.closed) {
-      return;
+  disksWin.gauge.finish('drawing', { count: status.disks.length }, () => {
+    if (!disksWin.closed) {
+      fitWindowWidth(disksWin);
     }
-    disksWin.gauge.style.display = 'none';
-    disksWin.list.style.display = '';
-  }, LOAD_DONE_MS);
+  });
 }
 
 //// drawing ////
