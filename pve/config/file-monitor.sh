@@ -71,8 +71,8 @@ IS_IGNORED() {
 ## asked for has begun and ended:
 ##   @START|<command>|<epoch ms>
 ##   @END|<command>|<exit code>|<epoch ms>
-## The website's Server window (shared/html/server.js, SERVER_COMMANDS)
-## names the same shared files for the commands below.
+## The website's Server window (shared/html/server.js, ARCHIVE_OUTPUT_FILE)
+## names the same shared file for the Archive's commands below.
 outputRoutes=(
     ## the Archive's attach and detach share one file, one at a time
     "mnt_arch_region|regions.out.save.txt|replace"

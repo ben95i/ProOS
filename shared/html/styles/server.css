@@ -1,16 +1,14 @@
-/* Automate: Server window (server.js): the options window, the command output window
-   and the prompts the options open. .svropt_button and .svrout__btn come after
-   .button to resize it. The Archive password over the options window takes the
-   lists window's dialog rules (lists.css). */
+/* Automate: Server window (server.js): the options window and the prompts the options
+   open. .svropt_button comes after .button to resize it. The Archive's password and
+   progress over the options window take the lists window's dialog rules (lists.css). */
 
 /*
  *  Window Measures
  */
 
-/* The options window's spacing and button size, which the command output window and
-   the upload panel are measured in too. */
-.svropt__prompt,
-#svrout__prompt {
+/* The options window's spacing and button size, which the upload panel is measured in
+   too. */
+.svropt__prompt {
   /* the black space between the window's border and the buttons, the same
      on all four sides */
   --svropt-edge: 10px;
@@ -30,51 +28,10 @@
 }
 
 /*
- *  Command Output Window
- */
-
-/* A command's output as it runs: its name over a Pico read-out's box (.pico-logbox,
-   main.css), as the thermostat titles its status, and Close and Back under it, as
-   the bathroom settings' log view. The size of the options window on its main panel
-   (its title, three columns and four rows of option buttons, the panel's padding and
-   the window's 1px border: 458 x 482 px), worked out from the same measures so it
-   follows them; .prompt_win keeps it under the top bar on a short screen. */
-#svrout__prompt {
-  width: calc(3 * var(--svropt-button-width) - -2 * var(--svropt-row-step) - -2 * var(--svropt-edge) - -1 * var(--svropt-wall) - -2px);
-  max-width: 95vw;
-  height: calc(4 * var(--svropt-button-height) - -3 * var(--svropt-row-step) - -2 * var(--svropt-edge) - -1 * var(--svropt-wall) - -2px - -1 * var(--svropt-title-height) - -1 * var(--svropt-title-gap) - var(--svropt-edge));
-  padding: var(--svropt-edge);
-}
-
-/* the box's column (.popup-ctn, main.css), filling the window, its padding dropped */
-.svrout__log {
-  height: 100%;
-  padding: 0;
-}
-
-/* Close and Back centred under the box, as far from it as from the window's edge,
-   faces and walls together: a face sits a wall up and left of its button's place, so
-   the row's top padding is the window's edge and a wall (the box to the faces, the
-   edge), the window's padding is under the walls (the edge), and a wall of padding on
-   the left centres faces and walls across the window. The buttons are as far apart
-   as two option buttons. */
-#svrout__prompt .svrout__actions {
-  justify-content: center;
-  gap: var(--svropt-row-step);
-  padding: calc(var(--svropt-edge) - -1 * var(--svropt-wall)) 0 0 var(--svropt-wall);
-}
-
-.svrout__btn {
-  width: 120px;
-  height: var(--window-button-height);
-  margin: 0;
-}
-
-/*
  *  Server Options Window
  */
 
-/* A column: the running bar over the panel. Shown as flex by server.js. */
+/* A column: the title over the panel. Shown as flex by server.js. */
 .svropt__prompt {
   display: none;
   flex-direction: column;
@@ -97,8 +54,8 @@
 
 /* The panel's title (server.js, drawPanelTitle(), a .win-title, groups.css): the
    window's edge above its capitals and the title gap under them to the first row's
-   faces, which the panel's padding sets an edge down. Its band is the title height, so
-   the command output window can grow by the same. The window's class beats .win-title's
+   faces, which the panel's padding sets an edge down. Its band is the title height, a
+   whole pixel. The window's class beats .win-title's
    padding (groups.css, loaded later). */
 .svropt__prompt .svropt__title {
   flex-shrink: 0;
@@ -119,44 +76,34 @@
   height: var(--svropt-button-height);
 }
 
-/* The bar over the panel while the command output window is hidden (server.js,
-   drawRunningBar()): the command's name and state across the panel's width, a press
-   opening the window again. Padded as the panel is, and as far from its first row as
-   two rows are from each other. */
-.svropt__running-row {
-  padding-top: calc(var(--svropt-edge) - -1 * var(--svropt-wall));
-  padding-left: calc(var(--svropt-edge) - -1 * var(--svropt-wall));
-  padding-right: var(--svropt-edge);
-  margin-bottom: calc(var(--svropt-gap) - var(--svropt-edge));
-}
-
-.svropt__running-row.is-hidden {
-  display: none;
-}
-
-.svropt__running {
-  display: block;
-  margin: 0;
-  width: 100%;
-  height: 55px;
-}
-
-/* the state's icon: green once finished, red once failed */
-.svropt__running.is-done i {
-  color: var(--green-ind);
-}
-
-.svropt__running.is-failed i {
-  color: var(--alert-red);
-}
-
 /*
- *  Archive Password
+ *  Archive Password and Progress
  */
 
 /* The lists window's password dialog (lists.css) over the options window: half its
    padding above and below. */
-#svropt__pwd .list__dialog {
+#svropt__pwd {
   padding-top: 10px;
   padding-bottom: 10px;
+}
+
+/* The attach's or detach's progress (server.js) in the password dialog's place: the
+   loading gauge (loadgauge.css, which sets the dialog's width while it shows) over
+   Close, as far from the options window's edges as the panel's buttons are. Hidden
+   until server.js shows it. */
+.svropt__arch-progress {
+  display: none;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: var(--svropt-edge);
+}
+
+/* the gauge's box solid black, so the dimmed buttons do not show through it */
+.svropt__arch-progress .load-gauge {
+  background-color: #000;
+}
+
+/* Close centred under the gauge */
+.svropt__arch-progress .list__dialog-btns {
+  padding: 0 0 0 var(--svropt-wall);
 }

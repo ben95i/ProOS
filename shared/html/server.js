@@ -1,19 +1,19 @@
 // Automate - Server window (server page only): the options window and its panels,
-// opened by the Server button. A panel's command runs at once and its output streams into the command output window
-// (/api/svrcmd), which goes back to the panel it came from once closed; the Archive's
-// attach asks for its password first, over the options window. Also the panels the
-// main panel opens: the LAN Scanner and upload panels. The main panel's
-// Status button opens the Status window (the Proxmox host's state), its Backup button
-// the backup wizard, its VMs button the VMs window, its Disks button the Disks window
-// and its Battery button the UPS window.
+// opened by the Server button. The main panel's Archive menu attaches the Archive (its
+// password asked for first) and detaches it, each followed step by step in the server
+// windows' loading gauge over the options window; the host's steps stream through
+// /api/svrcmd. Also the panels the main panel opens: the LAN Scanner and upload panels.
+// The main panel's Status button opens the Status window (the Proxmox host's state), its
+// Backup button the backup wizard, its VMs button the VMs window, its Disks button the
+// Disks window and its Battery button the UPS window.
 
-import { classDisplay, savePOST, promptWindow, onButtons,
+import { classDisplay, writeFile, reportFileFailure,
   setDisplayById, registerListeners, gridButtonTemplate, closeButtonTemplate,
   dropdownButtonTemplate, textBoxTemplate, onDemandModule, apiURL,
   readEventStream, windowTitleTemplate, setWindowTitle } from './utils.js';
 import { removeDropdowns, openDropdown } from './dropdowns.js';
-import { reportError, reportException, reportNotConnected,
-  showPopup } from './error.js';
+import { reportError, reportException, reportNotConnected } from './error.js';
+import { LoadGauge, loadGaugeTemplate } from './loadgauge.js';
 import Uploader from './upload.js';
 
 // the Archive's gocryptfs passfile, ram/fusearch.save.txt on the host
@@ -22,47 +22,8 @@ const OPTIONS_WINDOW_CLASS = 'svropt__prompt';
 const OPTIONS_PANEL_CONTAINER_ID = 'svropt-panel-container';
 // every option panel button's size
 const OPTION_BUTTON_CLASS = 'svropt_button';
-
-// The commands the panels run: each one's output window title and, for a command whose
-// output shares a file, that file (ram/<file>.out.save.txt; any other command's is
-// <command>.out.save.txt). These shared files are the ones the host's file-monitor.sh
-// (outputRoutes) writes the same commands to.
-// the Archive's attach and detach, which wait for each other (the host's routes name
-// the file regions.out.save.txt)
-const ARCHIVE_OUTPUT_FILE = 'regions';
-const SERVER_COMMANDS = {
-  mnt_arch_region:   { title: 'Archive Attach', outputFile: ARCHIVE_OUTPUT_FILE },
-  unmnt_arch_region: { title: 'Archive Detach', outputFile: ARCHIVE_OUTPUT_FILE }
-};
-
-// the command output window
-const OUTPUT_WINDOW_ID = 'svrout__prompt';
-const OUTPUT_TITLE_ID = 'svrout__title';
-const OUTPUT_BOX_ID = 'svrout__box';
-const OUTPUT_BACK_BUTTON_ID = 'svrout__btn-back';
-const OUTPUT_CLOSE_BUTTON_ID = 'svrout__btn-close';
-const OUTPUT_HIDDEN_CLASS = 'is-hidden';
-const OUTPUT_PATH = 'api/svrcmd';
-// the box's line while nothing has been written into it
-const OUTPUT_STARTING_TEXT = 'Starting...';
-const OUTPUT_RUNNING_TEXT = 'Running...';
-const OUTPUT_EMPTY_TEXT = 'Finished with no output.';
-const OUTPUT_CUT_SHORT = 'The connection closed before the command finished.';
-// within this many pixels of the box's end, new output keeps it on its newest line
-const OUTPUT_END_SLACK = 24;
-// a run's outcome
-const RUN_RUNNING = 'running';
-const RUN_DONE = 'done';
-const RUN_FAILED = 'failed';
-// the bar over the options while the output window is hidden: per outcome, its icon,
-// the word after the command's name and its class
-const RUNNING_BAR_ROW_ID = 'svropt-running';
-const RUNNING_BAR_BUTTON_ID = 'svropt__btn-running';
-const RUNNING_BAR_STATES = {
-  [RUN_RUNNING]: { icon: 'fad fa-terminal', text: 'Running', className: 'is-running' },
-  [RUN_DONE]:    { icon: 'fas fa-check', text: 'Finished', className: 'is-done' },
-  [RUN_FAILED]:  { icon: 'fas fa-exclamation-triangle', text: 'Failed', className: 'is-failed' }
-};
+// a panel without a title (the LAN Scanner, the upload)
+const TITLE_HIDDEN_CLASS = 'is-hidden';
 
 // the LAN Scanner (Scanner), the backup wizard (Backup), the VMs window (VMs), the
 // Disks window (Disks), the UPS window (UPS) and the Status window (Status), each
@@ -81,15 +42,6 @@ const OPTIONS_TITLE_ID = 'svropt-title';
 const PANEL_TITLES = new Map([
   [svrOptMainTemplate, { icon: 'fad fa-server', text: 'Server Options' }]
 ]);
-
-// the panel the options window last showed, and what it does once drawn (the LAN
-// Scanner's scan, the upload's rows), which the output window's Back goes back to
-let lastPanelTemplate = svrOptMainTemplate;
-let lastPanelAfterDraw = null;
-
-// the command output window, shown or hidden: its elements, its stream's AbortController,
-// the command's title and outcome, and whether it has ended or is hidden; null once closed
-let outputRun = null;
 
 //// page templates ////
 
@@ -125,28 +77,17 @@ function menuOpeners(names) {
   return listeners;
 }
 
-// handlers for btn-svr-<command> buttons, which run their command
-function commandButtons(commands) {
-  const listeners = {};
-  commands.forEach(command => {
-    listeners[`btn-svr-${command}`] = () => runServerCommand(command);
-  });
-  return listeners;
-}
-
-// The options window: the panel's title (drawn by drawPanelTitle()) over the bar for a
-// hidden command output window, over the container for the panels and the Archive
-// password over them.
+// The options window: the panel's title (drawn by drawPanelTitle()) over the container
+// for the panels, and the Archive's password and progress over them.
 export function serverOptionsTemplate() {
   return `
 <div class="svropt__prompt prompt_win">
   ${windowTitleTemplate({
     titleId: OPTIONS_TITLE_ID,
-    titleClass: `svropt__title ${OUTPUT_HIDDEN_CLASS}`
+    titleClass: `svropt__title ${TITLE_HIDDEN_CLASS}`
   })}
-  <div class="svropt__running-row ${OUTPUT_HIDDEN_CLASS}" id="${RUNNING_BAR_ROW_ID}"></div>
   <div id="${OPTIONS_PANEL_CONTAINER_ID}"></div>
-  ${archivePasswordTemplate()}
+  ${archiveOverlayTemplate()}
 </div>`;
 }
 
@@ -155,8 +96,8 @@ function svrOptMainTemplate() {
   return `
 <div class="svropt__panel svropt__main">
   ${optionMenu('archive', 'fad fa-th', 'Archive', `
-      <a id="btn-pwd-fusearch"><i class="fad fa-link"></i> Attach</a>
-      <a id="btn-svr-unmnt_arch_region"><i class="fad fa-eject"></i> Detach</a>`)}
+      <a id="btn-archive-attach"><i class="fad fa-link"></i> Attach</a>
+      <a id="btn-archive-detach"><i class="fad fa-eject"></i> Detach</a>`)}
   ${optionButton('btn-open-status', 'fad fa-info', 'Status')}
   ${optionButton('btn-open-disks', 'fad fa-hdd', 'Disks')}
   ${optionButton('btn-open-backup', 'fad fa-sync', 'Backup')}
@@ -174,8 +115,8 @@ function svrOptMainTemplate() {
 registerListeners({
   'btn-upload':           () => showUpload(),
   ...menuOpeners(['archive']),
-  ...commandButtons(['unmnt_arch_region']),
-  'btn-pwd-fusearch':     () => getPassword(ARCHIVE_PASSWORD_FILE),
+  'btn-archive-attach':   () => askArchivePassword(),
+  'btn-archive-detach':   () => detachArchive(),
   'btn-svr-netscan':      () => openLanScanner(),
   'btn-open-backup':      () => openBackupWizard(),
   'btn-open-vms':         () => openVmsWindow(),
@@ -184,44 +125,17 @@ registerListeners({
   'btn-open-status':      () => openPveStatusWindow()
 });
 
-// the command output window: the command's name over a Pico read-out's box (as the
-// thermostat's status), then Close and Back, as the bathroom settings' log view
-function outputWindowTemplate() {
-  return `
-  <div class="popup-ctn svrout__log">
-    ${windowTitleTemplate({ titleId: OUTPUT_TITLE_ID, icon: 'fad fa-terminal', titleClass: 'svrout__title' })}
-    <textarea readonly class="scroll-bar-style pico-logbox" id="${OUTPUT_BOX_ID}" spellcheck="false"
-      placeholder="${OUTPUT_STARTING_TEXT}"></textarea>
-    <div class="popup-actions svrout__actions">
-      ${closeButtonTemplate({
-        buttonId: OUTPUT_CLOSE_BUTTON_ID,
-        onClose: () => putAwayCommandOutput(),
-        buttonClass: 'svrout__btn'
-      })}
-      ${gridButtonTemplate({
-        buttonId: OUTPUT_BACK_BUTTON_ID,
-        icon: 'fad fa-arrow-left',
-        buttonClass: 'svrout__btn'
-      })}
-    </div>
-  </div>`;
-}
-
 //// options window ////
 
-// Server button: the options window on its main panel, with the bar for a hidden command
-// output window over it.
+// Server button: the options window on its main panel.
 export function openServerOptions() {
   openServerPanel(svrOptMainTemplate);
 }
 
-// Puts every Server window away: closes the options window and hides the command output
-// window, whose command runs on and is opened again from the options' bar; main.js does
+// Puts every Server window away: closes the options window, an Archive attach or detach
+// running on (its progress is shown again by Archive's Attach or Detach); main.js does
 // this as it opens the camera.
 export function closeServerWindows() {
-  if (outputRun !== null && !outputRun.hidden) {
-    hideCommandOutput();
-  }
   closeServerOptions();
 }
 
@@ -230,14 +144,11 @@ export function closeServerWindows() {
 // openServerPanel(svrOptMainTemplate)
 function openServerPanel(panelTemplate, afterDraw = null) {
   closeServerOptions();
-  lastPanelTemplate = panelTemplate;
-  lastPanelAfterDraw = afterDraw;
   const panelContainer = document.getElementById(OPTIONS_PANEL_CONTAINER_ID);
   panelContainer.innerHTML = panelTemplate();
   drawPanelTitle(panelTemplate);
-  drawRunningBar();
   // a column (server.css), so a panel that sizes itself by the window (the LAN Scanner)
-  // takes the height the running bar leaves
+  // takes the height the title leaves
   classDisplay(OPTIONS_WINDOW_CLASS, "flex");
   if (afterDraw) {
     afterDraw(panelContainer);
@@ -251,23 +162,19 @@ function drawPanelTitle(panelTemplate) {
   const titleRow = document.getElementById(OPTIONS_TITLE_ID);
   const panelTitle = PANEL_TITLES.get(panelTemplate);
   if (!panelTitle) {
-    titleRow.classList.add(OUTPUT_HIDDEN_CLASS);
+    titleRow.classList.add(TITLE_HIDDEN_CLASS);
     return;
   }
   setWindowTitle(titleRow, panelTitle.text, panelTitle.icon);
-  titleRow.classList.remove(OUTPUT_HIDDEN_CLASS);
-}
-
-// Opens the panel the options window last showed again.
-function openLastPanel() {
-  openServerPanel(lastPanelTemplate, lastPanelAfterDraw);
+  titleRow.classList.remove(TITLE_HIDDEN_CLASS);
 }
 
 // Closes the options window and its menus, and removes the panel, stopping the LAN
-// Scanner's scan when it is the one shown; an upload goes on.
+// Scanner's scan when it is the one shown; an upload and an Archive attach or detach
+// go on.
 function closeServerOptions() {
   removeDropdowns();
-  closePasswordOverlay();
+  closeArchiveOverlay();
   const lanScanModule = loadLanScanner.loaded();
   if (lanScanModule) {
     lanScanModule.closeLanScanner();
@@ -357,260 +264,86 @@ function showUpload() {
   App.uploader.pick();
 }
 
-//// command output window ////
+/////// Archive ///////
 
-// the command each password file is saved for
-const PASSWORD_COMMANDS = { [ARCHIVE_PASSWORD_FILE]: 'mnt_arch_region' };
-
-// A password was saved: runs the command that uses it.
-function afterPOSTActions(passwordFile) {
-  runServerCommand(PASSWORD_COMMANDS[passwordFile]);
-}
-
-// True, with a notice, while a command has not finished: one runs at a time, so a panel
-// starts no other (nor asks for its password) until then.
-function commandStillRunning() {
-  const isRunning = outputRun !== null && !outputRun.finished;
-  if (isRunning) {
-    showPopup(`[server] ${outputRun.title} is still running.`);
-  }
-  return isRunning;
-}
-
-// Runs a panel's command: closes the options window and opens the output window, which
-// shows the command's output as it runs. Refused while another command runs; a finished
-// one's window is replaced. runServerCommand('mnt_arch_region')
-function runServerCommand(command) {
-  if (commandStillRunning()) {
-    return;
-  }
-  closeServerOptions();
-  closeCommandOutput();
-  const commandSpec = SERVER_COMMANDS[command];
-  const win = promptWindow(OUTPUT_WINDOW_ID, outputWindowTemplate());
-  const run = {
-    win: win,
-    box: document.getElementById(OUTPUT_BOX_ID),
-    abortController: new AbortController(),
-    title: commandSpec.title,
-    what: `running ${commandSpec.title}`,
-    // running, then done or failed
-    outcome: RUN_RUNNING,
-    finished: false,
-    hidden: false
-  };
-  setWindowTitle(document.getElementById(OUTPUT_TITLE_ID), commandSpec.title);
-  outputRun = run;
-  onButtons(win, (button) => {
-    if (button.id === OUTPUT_BACK_BUTTON_ID) {
-      putAwayCommandOutput();
-      openLastPanel();
-    }
-  });
-  followCommandOutput(run, command, outputFileName(command));
-}
-
-// A command's window title: 'mnt_arch_region' -> 'Archive Attach'; one the page does not
-// list goes by its name.
-function commandTitle(command) {
-  const commandSpec = SERVER_COMMANDS[command];
-  if (commandSpec) {
-    return commandSpec.title;
-  }
-  return command;
-}
-
-// A command's output file, as /api/svrcmd names it: 'mnt_arch_region' -> 'regions.out.save'
-function outputFileName(command) {
-  let fileName = command;
-  const commandSpec = SERVER_COMMANDS[command];
-  if (commandSpec.outputFile) {
-    fileName = commandSpec.outputFile;
-  }
-  return `${fileName}.out.save`;
-}
-
-// the stream's address: /api/svrcmd?cmd=unmnt_arch_region&out=regions.out.save
-function outputStreamURL(command, outputFile) {
-  return apiURL(OUTPUT_PATH, { cmd: command, out: outputFile });
-}
-
-// Starts the command and writes its output into the window as each event arrives (one
-// JSON event per line, see shared/nodeapi/svrcmd.js), shown or hidden, until it ends or
-// fails.
-async function followCommandOutput(run, command, outputFile) {
-  try {
-    const streamURL = outputStreamURL(command, outputFile);
-    const finished = await readEventStream(streamURL, run.abortController.signal,
-      (outputEvent) => readOutputEvent(run, outputEvent));
-    if (!finished) {
-      run.outcome = RUN_FAILED;
-      reportNotConnected(run.what, OUTPUT_CUT_SHORT);
-      appendOutput(run, OUTPUT_CUT_SHORT + '\n');
-    }
-  } catch (error) {
-    // replaced by a newer command
-    if (error.name === 'AbortError' || run !== outputRun) {
-      return;
-    }
-    run.outcome = RUN_FAILED;
-    reportError(run.what, error);
-    appendOutput(run, `${error.message}\n`);
-  }
-  showCommandFinished(run);
-}
-
-// Acts on one event of the stream; true once it is the last ('done' or 'error').
-function readOutputEvent(run, outputEvent) {
-  switch (outputEvent.type) {
-    case 'waiting':
-      // another command holds the output file, on this page or another user's
-      run.box.placeholder = `Waiting for ${commandTitle(outputEvent.command)} to finish...`;
-      return false;
-    case 'start':
-      run.box.placeholder = OUTPUT_RUNNING_TEXT;
-      return false;
-    case 'text':
-      appendOutput(run, outputEvent.text);
-      return false;
-    case 'done':
-      run.outcome = RUN_DONE;
-      if (outputEvent.code !== 0) {
-        run.outcome = RUN_FAILED;
-        appendOutput(run, `(exit code ${outputEvent.code})\n`);
-      }
-      return true;
-    case 'error':
-      // "unmnt_arch_region did not start"
-      run.outcome = RUN_FAILED;
-      reportException(run.what, outputEvent.message);
-      appendOutput(run, `${outputEvent.message}\n`);
-      return true;
-    default:
-      return false;
-  }
-}
-
-// Adds text to the box, kept on its newest line unless scrolled up from it.
-function appendOutput(run, text) {
-  if (run !== outputRun) {
-    return;
-  }
-  const box = run.box;
-  const hiddenBelow = box.scrollHeight - box.scrollTop - box.clientHeight;
-  const atEnd = hiddenBelow <= OUTPUT_END_SLACK;
-  box.value += text;
-  if (atEnd) {
-    box.scrollTop = box.scrollHeight;
-  }
-}
-
-// The command has ended: the bar over the options shows how it went.
-function showCommandFinished(run) {
-  if (run !== outputRun) {
-    return;
-  }
-  run.finished = true;
-  run.box.placeholder = OUTPUT_EMPTY_TEXT;
-  drawRunningBar();
-}
-
-// Close or Back: a finished command's window is closed; one still running is hidden,
-// still followed, and the options' bar opens it again. Back then opens the last panel.
-function putAwayCommandOutput() {
-  if (outputRun === null) {
-    return;
-  }
-  if (outputRun.finished) {
-    closeCommandOutput();
-    return;
-  }
-  hideCommandOutput();
-}
-
-// Hides the output window while its command runs on; the options' bar opens it again.
-function hideCommandOutput() {
-  outputRun.hidden = true;
-  outputRun.win.style.display = 'none';
-}
-
-// The bar over the options: shows the hidden output window again, on its newest line.
-function restoreCommandOutput() {
-  if (outputRun === null) {
-    return;
-  }
-  closeServerOptions();
-  outputRun.hidden = false;
-  outputRun.win.style.display = '';
-  outputRun.box.scrollTop = outputRun.box.scrollHeight;
-}
-
-// Removes the output window, if any; only a finished command's, or one being replaced.
-function closeCommandOutput() {
-  if (outputRun === null) {
-    return;
-  }
-  const run = outputRun;
-  outputRun = null;
-  run.abortController.abort();
-  run.win.remove();
-  drawRunningBar();
-}
-
-// Draws the bar over the options for a hidden output window, or clears it: the command's
-// name with its state, running, finished or failed, and a press opens the window again.
-function drawRunningBar() {
-  const barRow = document.getElementById(RUNNING_BAR_ROW_ID);
-  if (!barRow) {
-    return;
-  }
-  const showBar = outputRun !== null && outputRun.hidden;
-  if (!showBar) {
-    barRow.innerHTML = '';
-    barRow.classList.add(OUTPUT_HIDDEN_CLASS);
-    return;
-  }
-  const barState = RUNNING_BAR_STATES[outputRun.outcome];
-  barRow.innerHTML = gridButtonTemplate({
-    buttonId: RUNNING_BAR_BUTTON_ID,
-    icon: barState.icon,
-    label: `${outputRun.title} · ${barState.text}`,
-    buttonClass: `svropt__running ${barState.className}`
-  });
-  barRow.classList.remove(OUTPUT_HIDDEN_CLASS);
-}
-registerListeners({
-  'svropt__btn-running': () => restoreCommandOutput()
-});
-
-/////// Archive password ///////
-
-// The Archive password, drawn over the options window as the lists window asks for its
-// password (lists.js), with the lists window's own dialog rules (lists.css): a dimmed
-// cover, the title, one password box, a line for a missing password, then Cancel and
-// Unlock.
-const PASSWORD_OVERLAY_ID = 'svropt__pwd';
+// The Archive's attach and detach, drawn over the options window with the lists
+// window's dialog rules (lists.css): Attach first asks for the password, and once it is
+// sent the server windows' loading gauge (loadgauge.js) takes the password's place; Detach
+// shows the gauge at once. The host's command (apicmds.sh) streams through /api/svrcmd and
+// prints its steps as event lines, which the gauge draws, each field split by |:
+//   @STEP|<state>|<n>|<count>|<detail>    @STEP|unlocking|3|5|Unlocking the Archive with gocryptfs
+//   @RESULT|<state>|<detail>              @RESULT|attached|2481 items in /mnt/fusemnts/Archive
+// One runs at a time from this page: Attach or Detach pressed while one runs shows it
+// again. Closing the dialog or the options window leaves it running on the host.
+const ARCHIVE_OVERLAY_ID = 'svropt__arch';
+const PASSWORD_DIALOG_ID = 'svropt__pwd';
 const PASSWORD_BOX_ID = 'svropt__pwd-box';
 const PASSWORD_ERROR_ID = 'svropt__pwd-err';
 const PASSWORD_CANCEL_BUTTON_ID = 'svropt__btn-pwd-cancel';
 const PASSWORD_UNLOCK_BUTTON_ID = 'svropt__btn-pwd-unlock';
 const PASSWORD_MISSING_TEXT = 'enter the password';
+const PROGRESS_DIALOG_ID = 'svropt__arch-progress';
+const PROGRESS_GAUGE_ID = 'svropt__arch-gauge';
+const PROGRESS_CLOSE_BUTTON_ID = 'svropt__btn-arch-close';
 
-// the password file the overlay is asking for (ARCHIVE_PASSWORD_FILE), or null while shut
-let pendingPasswordFile = null;
+// the commands and the file their output shares on the host (file-monitor.sh
+// outputRoutes: ram/regions.out.save.txt), so one waits for the other
+const SVRCMD_ROUTE = 'api/svrcmd';
+const ARCHIVE_OUTPUT_FILE = 'regions.out.save';
+const ATTACH_COMMAND = 'mnt_arch_region';
+const DETACH_COMMAND = 'unmnt_arch_region';
+const ARCHIVE_TITLES = {
+  [ATTACH_COMMAND]: 'Archive Attach',
+  [DETACH_COMMAND]: 'Archive Detach'
+};
+const STREAM_CUT_SHORT = 'The connection closed before the server finished.';
 
-// the overlay's markup, in the server's options window from the start and hidden
-function archivePasswordTemplate() {
+// The gauge: its waiting bar creeps, filling two thirds only by GAUGE_EXPECTED_MS, so
+// the host's first step (usually within a second) seldom draws it back; one still waiting after GAUGE_SLOW_MS says the server is slow. Each state's
+// icon, word, line and tone: the host's step and result states (apicmds.sh), their line
+// its detail, and the page's own (asking, slow, sending, waiting, offline).
+const GAUGE_EXPECTED_MS = 6000;
+const GAUGE_SLOW_MS = 8000;
+const ARCHIVE_STATES = {
+  sending:     { icon: 'fad fa-paper-plane', word: 'Sending', line: 'Sending the password to the server' },
+  asking:      { icon: 'fad fa-server', word: 'Starting', line: 'Waiting for the server to begin' },
+  slow:        { icon: 'fad fa-hourglass-half', word: 'Starting', line: 'The server is slow to begin' },
+  waiting:     { icon: 'fad fa-hourglass-half', word: 'Waiting', line: '<command> is still running' },
+  checking:    { icon: 'fad fa-search', word: 'Checking', line: '<detail>' },
+  detaching:   { icon: 'fad fa-eject', word: 'Detaching', line: '<detail>' },
+  unlocking:   { icon: 'fad fa-key', word: 'Unlocking', line: '<detail>' },
+  shredding:   { icon: 'fad fa-eraser', word: 'Securing', line: '<detail>' },
+  verifying:   { icon: 'fad fa-clipboard-check', word: 'Verifying', line: '<detail>' },
+  attached:    { icon: 'fad fa-link', word: 'Attached', line: '<detail>' },
+  detached:    { icon: 'fad fa-unlink', word: 'Detached', line: '<detail>' },
+  notattached: { icon: 'fad fa-unlink', word: 'Not Attached', line: '<detail>', tone: 'warn' },
+  busy:        { icon: 'fad fa-lock', word: 'In Use', line: '<detail>', tone: 'warn' },
+  wrongpass:   { icon: 'fad fa-lock', word: 'Wrong Password', line: '<detail>', tone: 'failed' },
+  failed:      { icon: 'fad fa-exclamation-triangle', word: 'Failed', line: '<detail>', tone: 'failed' },
+  offline:     { icon: 'fad fa-wifi-slash', word: 'No Answer', line: '<detail>', tone: 'failed' }
+};
+// the host's step states and result states (apicmds.sh)
+const STEP_STATES = ['checking', 'detaching', 'unlocking', 'shredding', 'verifying'];
+const RESULT_STATES = ['attached', 'detached', 'notattached', 'busy', 'wrongpass', 'failed'];
+
+// The run shown or last shown, or null: { command, what, gauge, abortController,
+// finished }; finished once its result is drawn.
+let archiveRun = null;
+
+// The overlay's markup, in the options window from the start and hidden: the password
+// dialog (the title, one password box, a line for a missing password, then Cancel and
+// Unlock) and the progress dialog (the gauge, its title hidden by it, then Close).
+function archiveOverlayTemplate() {
   return `
-  <div class="list__overlay" id="${PASSWORD_OVERLAY_ID}">
-    <div class="list__dialog">
+  <div class="list__overlay" id="${ARCHIVE_OVERLAY_ID}">
+    <div class="list__dialog" id="${PASSWORD_DIALOG_ID}">
       ${windowTitleTemplate({ icon: 'fad fa-lock', text: 'Archive Password' })}
       ${textBoxTemplate({ boxId: PASSWORD_BOX_ID, type: 'password', placeholder: 'Password' })}
       <div class="list__pwerr" id="${PASSWORD_ERROR_ID}"></div>
       <div class="list__dialog-btns">
         ${closeButtonTemplate({
           buttonId: PASSWORD_CANCEL_BUTTON_ID,
-          onClose: () => closePasswordOverlay(),
+          onClose: () => closeArchiveOverlay(),
           buttonClass: 'list__dlg-btn'
         })}
         ${gridButtonTemplate({
@@ -621,41 +354,69 @@ function archivePasswordTemplate() {
         })}
       </div>
     </div>
+    <div class="svropt__arch-progress" id="${PROGRESS_DIALOG_ID}">
+      ${windowTitleTemplate({ icon: 'fad fa-th', text: 'Archive' })}
+      ${loadGaugeTemplate(PROGRESS_GAUGE_ID)}
+      <div class="list__dialog-btns">
+        ${closeButtonTemplate({
+          buttonId: PROGRESS_CLOSE_BUTTON_ID,
+          onClose: () => closeArchiveOverlay(),
+          buttonClass: 'list__dlg-btn'
+        })}
+      </div>
+    </div>
   </div>`;
 }
 registerListeners({
   'svropt__btn-pwd-unlock': () => submitPassword()
 });
 
-// Archive > Attach: asks for the password over the options window; not while
-// another command runs. getPassword(ARCHIVE_PASSWORD_FILE)
-function getPassword(passwordFile) {
+// True while an attach or detach has not finished.
+function archiveRunning() {
+  return archiveRun !== null && !archiveRun.finished;
+}
+
+// Shows one of the overlay's dialogs: showArchiveDialog(PASSWORD_DIALOG_ID)
+function showArchiveDialog(dialogId) {
+  [PASSWORD_DIALOG_ID, PROGRESS_DIALOG_ID].forEach(eachId => {
+    let display = 'none';
+    if (eachId === dialogId) {
+      display = 'block';
+    }
+    setDisplayById(eachId, display);
+  });
+  setDisplayById(ARCHIVE_OVERLAY_ID, 'flex');
+}
+
+// Archive > Attach: asks for the password over the options window, or, while an attach
+// or detach runs, shows its progress.
+function askArchivePassword() {
   removeDropdowns();
-  if (commandStillRunning()) {
+  if (archiveRunning()) {
+    showArchiveDialog(PROGRESS_DIALOG_ID);
     return;
   }
   const passwordBox = document.getElementById(PASSWORD_BOX_ID);
-  pendingPasswordFile = passwordFile;
   passwordBox.value = '';
-  // set, not added, so showing the overlay again leaves one handler
+  // set, not added, so showing the dialog again leaves one handler
   passwordBox.onkeyup = (keyEvent) => {
     if (keyEvent.key === 'Enter') {
       submitPassword();
     } else if (keyEvent.key === 'Escape') {
-      closePasswordOverlay();
+      closeArchiveOverlay();
     }
   };
   showPasswordError('');
-  setDisplayById(PASSWORD_OVERLAY_ID, 'flex');
+  showArchiveDialog(PASSWORD_DIALOG_ID);
   passwordBox.focus();
 }
 
-// Unlock: saves the password to the file the host reads, which then runs the command that
-// uses it; an empty box says so instead.
-function submitPassword() {
+// Unlock: the password dialog gives way to the gauge, which shows the password being
+// saved to the file the host reads, then follows the attach; an empty box says so instead.
+async function submitPassword() {
   const passwordBox = document.getElementById(PASSWORD_BOX_ID);
   const password = passwordBox.value;
-  if (pendingPasswordFile === null) {
+  if (archiveRunning()) {
     return;
   }
   if (password === '') {
@@ -663,12 +424,160 @@ function submitPassword() {
     passwordBox.focus();
     return;
   }
-  const passwordFile = pendingPasswordFile;
-  closePasswordOverlay();
-  savePOST(passwordFile, password, afterPOSTActions);
+  passwordBox.value = '';
+  const run = beginArchiveRun(ATTACH_COMMAND);
+  run.gauge.step('sending', 0);
+  const sent = await writeFile(ARCHIVE_PASSWORD_FILE, password);
+  if (run !== archiveRun) {
+    return;
+  }
+  if (sent !== true) {
+    reportFileFailure('saving the Archive password');
+    endArchiveRun(run, 'offline', { detail: 'The password did not reach the server' });
+    return;
+  }
+  followArchiveCommand(run);
 }
 
-// writes the overlay's error line, or clears it with ''
+// Archive > Detach: the gauge follows the detach at once, or, while an attach or detach
+// runs, shows its progress.
+function detachArchive() {
+  removeDropdowns();
+  if (archiveRunning()) {
+    showArchiveDialog(PROGRESS_DIALOG_ID);
+    return;
+  }
+  const run = beginArchiveRun(DETACH_COMMAND);
+  followArchiveCommand(run);
+}
+
+// A new run in the progress dialog, a finished one's gauge replaced:
+// beginArchiveRun(DETACH_COMMAND) -> { command, what, gauge, ... }
+function beginArchiveRun(command) {
+  dropArchiveRun();
+  const title = ARCHIVE_TITLES[command];
+  const run = {
+    command: command,
+    what: `running ${title}`,
+    gauge: null,
+    abortController: new AbortController(),
+    finished: false
+  };
+  archiveRun = run;
+  showArchiveDialog(PROGRESS_DIALOG_ID);
+  const progressDialog = document.getElementById(PROGRESS_DIALOG_ID);
+  setWindowTitle(progressDialog.querySelector(':scope > .win-title'), title);
+  run.gauge = new LoadGauge({
+    win: progressDialog,
+    gaugeId: PROGRESS_GAUGE_ID,
+    parts: [],
+    states: ARCHIVE_STATES,
+    expectedMs: GAUGE_EXPECTED_MS,
+    slowMs: GAUGE_SLOW_MS
+  });
+  return run;
+}
+
+// Starts the command on the host and draws each step as its event arrives (one JSON
+// event per line, see shared/nodeapi/svrcmd.js), shown or hidden, until it ends or fails.
+async function followArchiveCommand(run) {
+  run.gauge.start();
+  const streamURL = apiURL(SVRCMD_ROUTE, { cmd: run.command, out: ARCHIVE_OUTPUT_FILE });
+  try {
+    const ended = await readEventStream(streamURL, run.abortController.signal,
+      (outputEvent) => readArchiveEvent(run, outputEvent));
+    if (!ended) {
+      reportNotConnected(run.what, STREAM_CUT_SHORT);
+      endArchiveRun(run, 'offline', { detail: STREAM_CUT_SHORT });
+    }
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      return;
+    }
+    reportError(run.what, error);
+    endArchiveRun(run, 'failed', { detail: error.message });
+  }
+}
+
+// A command's title: 'unmnt_arch_region' -> 'Archive Detach'; one not listed goes by
+// its name.
+function archiveTitle(command) {
+  const title = ARCHIVE_TITLES[command];
+  if (title) {
+    return title;
+  }
+  return command;
+}
+
+// Acts on one event of the stream; true once it is the last ('done' or 'error').
+function readArchiveEvent(run, outputEvent) {
+  switch (outputEvent.type) {
+    case 'waiting':
+      // the other Archive command holds the output file, on this page or another's
+      run.gauge.step('waiting', 0, { command: archiveTitle(outputEvent.command) });
+      return false;
+    case 'text':
+      outputEvent.text.split('\n').forEach(line => readArchiveLine(run, line));
+      return false;
+    case 'done':
+      if (!run.finished) {
+        endArchiveRun(run, 'failed', { detail: `Ended with no result (exit code ${outputEvent.code})` });
+      }
+      return true;
+    case 'error':
+      // "unmnt_arch_region did not start"
+      reportException(run.what, outputEvent.message);
+      endArchiveRun(run, 'failed', { detail: outputEvent.message });
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Draws one line of the host's output when it is a step or the result; the rest (the
+// trailer) is left out. readArchiveLine(run, '@STEP|checking|1|3|Checking whether ...')
+function readArchiveLine(run, line) {
+  const fields = line.split('|');
+  const eventName = fields[0];
+  const state = fields[1];
+  if (eventName === '@STEP' && STEP_STATES.includes(state)) {
+    const stepNumber = Number(fields[2]);
+    const stepCount = Number(fields[3]);
+    // a step is drawn begun, the bar full only once the result lands
+    const stepShare = stepNumber / (stepCount + 1);
+    const percent = Math.round(100 * stepShare);
+    run.gauge.step(state, percent, { detail: fields.slice(4).join('|') });
+    return;
+  }
+  if (eventName === '@RESULT') {
+    let resultState = state;
+    if (!RESULT_STATES.includes(resultState)) {
+      resultState = 'failed';
+    }
+    endArchiveRun(run, resultState, { detail: fields.slice(2).join('|') });
+  }
+}
+
+// The run has ended: its result stays on the gauge at a full bar.
+function endArchiveRun(run, state, fill) {
+  if (run !== archiveRun || run.finished) {
+    return;
+  }
+  run.finished = true;
+  run.gauge.show(state, fill);
+}
+
+// Forgets a finished run, its gauge stopped; one still running is kept.
+function dropArchiveRun() {
+  if (archiveRun === null || !archiveRun.finished) {
+    return;
+  }
+  archiveRun.abortController.abort();
+  archiveRun.gauge.destroy();
+  archiveRun = null;
+}
+
+// writes the password dialog's error line, or clears it with ''
 function showPasswordError(text) {
   const errorLine = document.getElementById(PASSWORD_ERROR_ID);
   if (errorLine) {
@@ -676,13 +585,14 @@ function showPasswordError(text) {
   }
 }
 
-// Hides the overlay, leaving no password in its box.
-function closePasswordOverlay() {
-  pendingPasswordFile = null;
+// Hides the overlay, leaving no password in its box; a finished run is forgotten, one
+// still running is followed on and shown again by Attach or Detach.
+function closeArchiveOverlay() {
   const passwordBox = document.getElementById(PASSWORD_BOX_ID);
   if (passwordBox) {
     passwordBox.value = '';
   }
   showPasswordError('');
-  setDisplayById(PASSWORD_OVERLAY_ID, 'none');
+  setDisplayById(ARCHIVE_OVERLAY_ID, 'none');
+  dropArchiveRun();
 }

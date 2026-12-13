@@ -3,11 +3,13 @@
 ###########################################################
 ### runs as root ###
 ## The website's VMs window: writes the state of the Proxmox guests it exposes, and
-## starts, shuts down, reboots and stops them. Only the guests listed in exposedGuests
-## (below) are seen by the website: any other is never listed, checked or touched, and a
-## command naming one is refused. Their names, types and state come from Proxmox
-## (templates are never listed); one also listed in rebootOnlyGuests can only be
-## rebooted. A running guest counts as up once its SSH server answers on port 22 of
+## starts, shuts down, reboots and stops them. Only the guests listed in one of
+## onOffGuests, rebootOnlyGuests and viewOnlyGuests (below) are seen by the website: any
+## other is never listed, checked or touched, and a command naming one is refused. The
+## list a guest is in says what the website may do with it: start and shut it down,
+## only reboot it, or only show it. A guest in more than one list stops the script
+## (CHECK_GUEST_LISTS). Their names, types and state come from Proxmox (templates are
+## never listed). A running guest counts as up once its SSH server answers on port 22 of
 ## <name>.<lanDomain>, its Proxmox name (an LXC's hostname) in the LAN's DNS domain, or,
 ## for one listed in pingTestOnlyGuests, once it answers a ping there.
 ##
@@ -32,7 +34,8 @@
 ##           <job phase ms>|<job running>
 ##       UPDATED is when the guests were read, before any of them is: the state is at
 ##       least that new. type qemu or lxc; status Proxmox's (running, stopped, paused);
-##       policy full, or reboot when listed in rebootOnlyGuests; check ssh, or ping when
+##       policy full (onOffGuests), reboot (rebootOnlyGuests) or view (viewOnlyGuests);
+##       check ssh, or ping when
 ##       listed in pingTestOnlyGuests; answered 1, 0 not, - not running; pve lock
 ##       Proxmox's own lock on the guest (backup, migrate...), empty without one; the job
 ##       fields are its vmjob file's, empty without one, job running 1 while its unit
@@ -52,13 +55,16 @@ ramDisk="${2}"
 
 ## the LAN's DNS domain, after a guest's name for its SSH or ping check
 lanDomain="home"
-## The guests the website sees and controls, by Proxmox id, split by commas: any guest
-## not listed here is left out of the status and every command naming it is refused.
-## Empty, the website sees none.
-exposedGuests="100,103,104,105,107,108"
-## The exposed guests that can only be rebooted, never started, shut down or stopped,
-## by Proxmox id, split by commas; every other exposed guest is fully controlled.
+## The guests the website sees, by Proxmox id, split by commas, in three lists: a guest
+## listed in one of them is exposed to the website and controlled as that list says,
+## and a guest in none is left out of the status, every command naming it refused. A
+## guest may be in one list only: one in two stops every command (CHECK_GUEST_LISTS).
+## Guests the website starts and shuts down (its switch), and may also reboot or stop
+onOffGuests="103,104,105,107"
+## Guests the website can only reboot, never start, shut down or stop
 rebootOnlyGuests="100,108"
+## Guests the website only shows: every job naming one is refused
+viewOnlyGuests="101,102,106"
 ## The exposed guests checked with a ping instead of SSH (up once a ping answers), by
 ## Proxmox id, split by commas: for a guest with no SSH server. Every other is checked
 ## with SSH.
@@ -151,19 +157,67 @@ function ID_LISTED() {
   [[ "$idList" == *",$askedId,"* ]]
 }
 
-## True when a guest is exposed to the website (exposedGuests).
+## Ends the script when a guest list (onOffGuests, rebootOnlyGuests, viewOnlyGuests)
+## holds something other than ids, or one guest is in more than one list, printing
+## each problem: the website would not know what it may do with that guest. Empty
+## entries (a trailing comma) are skipped.
+## e.g. rebootOnlyGuests="100,108" viewOnlyGuests="108" ->
+##   "guest 108 is listed in both rebootOnlyGuests and viewOnlyGuests."
+function CHECK_GUEST_LISTS() {
+  local listName
+  local listText
+  local listEntry
+  local listEntries
+  local listsFine="yes"
+  ## each id seen, by the first list it was in
+  local -A firstListOf
+  for listName in onOffGuests rebootOnlyGuests viewOnlyGuests; do
+    listText="${!listName}"
+    listText="${listText//[[:space:]]/}"
+    IFS=',' read -r -a listEntries <<< "$listText"
+    for listEntry in "${listEntries[@]}"; do
+      if [ -z "$listEntry" ]; then
+        continue
+      fi
+      if [[ ! "$listEntry" =~ ^[0-9]+$ ]]; then
+        echo "$listName holds '$listEntry', which is not a guest id."
+        listsFine="no"
+        continue
+      fi
+      if [ -n "${firstListOf[$listEntry]}" ]; then
+        if [ "${firstListOf[$listEntry]}" != "$listName" ]; then
+          echo "guest $listEntry is listed in both ${firstListOf[$listEntry]} and $listName."
+          listsFine="no"
+        fi
+        continue
+      fi
+      firstListOf[$listEntry]="$listName"
+    done
+  done
+  if [ "$listsFine" != "yes" ]; then
+    echo "$(date '+%F %T') vm-control.sh $cmd: refused, fix the guest lists at the top of $scriptPath."
+    exit 1
+  fi
+}
+
+## True when a guest is exposed to the website: listed in onOffGuests,
+## rebootOnlyGuests or viewOnlyGuests.
 ## Usage: GUEST_EXPOSED <id>   e.g. GUEST_EXPOSED 105 || exit 1
 function GUEST_EXPOSED() {
+  local exposedGuests="$onOffGuests,$rebootOnlyGuests,$viewOnlyGuests"
   ID_LISTED "$1" "$exposedGuests"
 }
 
-## Prints a guest's policy: reboot when listed in rebootOnlyGuests, else full.
+## Prints a guest's policy, from the list it is in: full (onOffGuests), reboot
+## (rebootOnlyGuests) or view (viewOnlyGuests); empty when it is in none.
 ## Usage: GUEST_POLICY <id>   e.g. GUEST_POLICY 100 -> reboot
 function GUEST_POLICY() {
-  if ID_LISTED "$1" "$rebootOnlyGuests"; then
-    echo "reboot"
-  else
+  if ID_LISTED "$1" "$onOffGuests"; then
     echo "full"
+  elif ID_LISTED "$1" "$rebootOnlyGuests"; then
+    echo "reboot"
+  elif ID_LISTED "$1" "$viewOnlyGuests"; then
+    echo "view"
   fi
 }
 
@@ -487,8 +541,9 @@ function RUN_JOB() {
 }
 
 ## Hands a guest's job to its own unit (see the top), unless the guest is refused: not
-## exposed (exposedGuests), not a Proxmox guest, reboot only and asked for anything but
-## a reboot, or its job unit runs.
+## exposed (in none of the guest lists), not a Proxmox guest, view only
+## (viewOnlyGuests), reboot only and asked for anything but a reboot, or its job unit
+## runs.
 ## Usage: QUEUE_JOB <action> <id>   e.g. QUEUE_JOB start 105
 function QUEUE_JOB() {
   local queueAction="$1"
@@ -500,6 +555,10 @@ function QUEUE_JOB() {
   fi
   if ! LOAD_GUEST "$queueId"; then
     echo "$(date '+%F %T') guest $queueId $queueAction: refused, Proxmox has no guest $queueId."
+    return 1
+  fi
+  if [ "$guestPolicy" == "view" ]; then
+    LOG_LINE "refused, the guest is view only (viewOnlyGuests)"
     return 1
   fi
   if [ "$guestPolicy" == "reboot" ] && [ "$queueAction" != "reboot" ]; then
@@ -527,6 +586,7 @@ function QUEUE_JOB() {
 }
 
 REQUIRE_RAMDISK
+CHECK_GUEST_LISTS
 
 ## Status: every guest's state, printing nothing (it runs every few seconds while the
 ## VMs window is open)

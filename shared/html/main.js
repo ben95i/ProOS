@@ -955,7 +955,7 @@ async function openCamWindow() {
   App.cameraView.open();
 }
 
-// closes the camera window and the Server windows (options, command output), so the
+// closes the camera window and the Server options window, so the
 // one opened shows alone
 function closePopup() {
   cameraOpenCount += 1;

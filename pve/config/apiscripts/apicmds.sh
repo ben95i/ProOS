@@ -31,39 +31,126 @@ function PATHMOUNTED() {
   findmnt --mountpoint "$1" >/dev/null 2>&1
 }
 
-function UMNT_FUSEFS () {
-  VOLNME="$1"
-  FUSEPTH="$FUSE_MNTS/$VOLNME"
-  if PATHMOUNTED "$FUSEPTH"
-  then
-    UNCAPSTR="${VOLNME,,}"
-    echo "detaching $UNCAPSTR..."
-    fusermount -u "$FUSEPTH"
-  else 
-    echo "FUSE volume not attached."
+## The Archive's attach and detach print event lines, which the website's Server
+## window draws in its loading gauge (shared/html/server.js), each field split by |:
+##   @STEP|<state>|<n>|<count>|<detail>   step n of count begins
+##   @RESULT|<state>|<detail>             the last event: how it ended
+## Step states: checking, detaching, unlocking, shredding, verifying.
+## Result states: attached, detached, notattached, wrongpass, busy, failed.
+## e.g. @STEP|unlocking|3|5|Unlocking the Archive with gocryptfs
+##      @RESULT|attached|2,481 items in /mnt/fusemnts/Archive
+archiveName="Archive"
+archivePath="$FUSE_MNTS/$archiveName"
+archiveSource="$TANK_ROOT/.regions/$archiveName"
+attachStepCount=5
+detachStepCount=3
+
+## Prints one step event.   Usage: ARCHIVE_STEP <state> <n> <count> <detail>
+function ARCHIVE_STEP() {
+  echo "@STEP|$1|$2|$3|$4"
+}
+
+## Prints the result event.   Usage: ARCHIVE_RESULT <state> <detail>
+function ARCHIVE_RESULT() {
+  echo "@RESULT|$1|$2"
+}
+
+## A command's message as one line for an event: its lines joined by spaces,
+## with no | in it.   Usage: EVENT_TEXT <text>   e.g. EVENT_TEXT "$output"
+function EVENT_TEXT() {
+  local eventText="$1"
+  eventText="${eventText//$'\n'/ }"
+  eventText="${eventText//|//}"
+  echo "$eventText"
+}
+
+## Shreds the Archive's password file, if it is there.
+function SHRED_ARCHIVE_PASSWORD() {
+  local passwordFile="$RAMDISK/fusearch.save.txt"
+  if [ -e "$passwordFile" ]; then
+    shred -n 2 -z -u "$passwordFile" 2>/dev/null || rm -f "$passwordFile"
   fi
 }
 
-function MNT_FUSEFS () {
-  VOLNME="$1"
-  FUSEPWD="$RAMDISK/fusearch.save.txt"
-  UMNT_FUSEFS "$VOLNME"
-  UNCAPSTR="${VOLNME,,}"
-  echo "attaching $UNCAPSTR..."
-  if [ ! -e "$FUSEPWD" ]; then
-    echo "password file not found!"
+## Unmounts the Archive; prints fusermount's message when it cannot (in use).
+function UNMOUNT_ARCHIVE() {
+  fusermount -u "$archivePath" 2>&1
+}
+
+## Archive > Attach: checks the encrypted folder and the password, detaches an
+## earlier mount, unlocks with gocryptfs, shreds the password whatever happened,
+## then checks the mount and counts what it holds.
+function ATTACH_ARCHIVE() {
+  local passwordFile="$RAMDISK/fusearch.save.txt"
+  local errorFile="$RAMDISK/archive-attach.tmp"
+  local unmountText
+  local mountCode
+  local mountText
+  local itemCount
+  ARCHIVE_STEP checking 1 "$attachStepCount" "Checking the encrypted folder and password"
+  if [ ! -e "$passwordFile" ]; then
+    ARCHIVE_RESULT failed "The password did not reach the server"
     return 1
   fi
-  FUSEPTH="$FUSE_MNTS/$VOLNME"
-  mkdir -p "$FUSEPTH"
-  gocryptfs -quiet -allow_other "$TANK_ROOT/.regions/$VOLNME" "$FUSEPTH" -passfile "$FUSEPWD"
-  local _FUSERC=$?
-  shred -n 2 -z -u "$FUSEPWD" 2>/dev/null || rm -f "$FUSEPWD"
-  if [ $_FUSERC -ne 0 ]; then
-    echo "failed to attach $UNCAPSTR (gocryptfs exit $_FUSERC)."
-    return $_FUSERC
+  if [ ! -e "$archiveSource/gocryptfs.conf" ]; then
+    SHRED_ARCHIVE_PASSWORD
+    ARCHIVE_RESULT failed "No encrypted folder at $archiveSource"
+    return 1
   fi
-  echo "attached $UNCAPSTR."
+  ARCHIVE_STEP detaching 2 "$attachStepCount" "Detaching an earlier mount"
+  if PATHMOUNTED "$archivePath"; then
+    if ! unmountText=$(UNMOUNT_ARCHIVE); then
+      SHRED_ARCHIVE_PASSWORD
+      ARCHIVE_RESULT busy "Attached and in use: $(EVENT_TEXT "$unmountText")"
+      return 1
+    fi
+  fi
+  ARCHIVE_STEP unlocking 3 "$attachStepCount" "Unlocking the Archive with gocryptfs"
+  mkdir -p "$archivePath"
+  ## into a file, not a pipe: the mount stays behind holding its output
+  gocryptfs -quiet -allow_other "$archiveSource" "$archivePath" -passfile "$passwordFile" > "$errorFile" 2>&1
+  mountCode=$?
+  mountText=$(head -n 3 "$errorFile")
+  rm -f "$errorFile"
+  ARCHIVE_STEP shredding 4 "$attachStepCount" "Shredding the password"
+  SHRED_ARCHIVE_PASSWORD
+  ## gocryptfs exits 12 for a wrong password
+  if [ "$mountCode" -eq 12 ]; then
+    ARCHIVE_RESULT wrongpass "The password is wrong"
+    return "$mountCode"
+  fi
+  if [ "$mountCode" -ne 0 ]; then
+    ARCHIVE_RESULT failed "gocryptfs exit $mountCode: $(EVENT_TEXT "$mountText")"
+    return "$mountCode"
+  fi
+  ARCHIVE_STEP verifying 5 "$attachStepCount" "Checking the mount"
+  if ! PATHMOUNTED "$archivePath"; then
+    ARCHIVE_RESULT failed "gocryptfs answered, but $archivePath is not mounted"
+    return 1
+  fi
+  itemCount=$(find "$archivePath" -mindepth 1 -maxdepth 1 | wc -l)
+  ARCHIVE_RESULT attached "$itemCount items in $archivePath, shared as Archive"
+}
+
+## Archive > Detach: checks it is attached, unmounts it, then checks it is gone.
+function DETACH_ARCHIVE() {
+  local unmountText
+  ARCHIVE_STEP checking 1 "$detachStepCount" "Checking whether the Archive is attached"
+  if ! PATHMOUNTED "$archivePath"; then
+    ARCHIVE_RESULT notattached "The Archive was not attached"
+    return 0
+  fi
+  ARCHIVE_STEP detaching 2 "$detachStepCount" "Unmounting $archivePath"
+  if ! unmountText=$(UNMOUNT_ARCHIVE); then
+    ARCHIVE_RESULT busy "In use, still attached: $(EVENT_TEXT "$unmountText")"
+    return 1
+  fi
+  ARCHIVE_STEP verifying 3 "$detachStepCount" "Checking the mount is gone"
+  if PATHMOUNTED "$archivePath"; then
+    ARCHIVE_RESULT failed "$archivePath is still mounted"
+    return 1
+  fi
+  ARCHIVE_RESULT detached "The Archive is locked and detached"
 }
 
 ## Hands the command over to one of the host's own scripts, which prints its
@@ -111,11 +198,12 @@ esac
 ## Archive (gocryptfs, shared by the files LXC as Archive)
 if [ "$CMD" == "mnt_arch_region" ]; then
   REQUIRE_RAMDISK
-  MNT_FUSEFS "Archive"
+  ATTACH_ARCHIVE
   END_ROUTINE
 fi
 if [ "$CMD" == "unmnt_arch_region" ]; then
-  UMNT_FUSEFS "Archive"
+  REQUIRE_RAMDISK
+  DETACH_ARCHIVE
   END_ROUTINE
 fi
 ### end ###

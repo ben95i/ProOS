@@ -1,13 +1,14 @@
 // Automate - VMs window (Server > Options > VMs), titled Virtual Machines: one tile per
 // Proxmox guest, three to a row, so the window is as tall as the guests the host exposes
-// (exposedGuests in vm-control.sh). A tile shows the guest's icon (VM or LXC), its
+// (onOffGuests, rebootOnlyGuests and viewOnlyGuests in vm-control.sh). A tile shows the guest's icon (VM or LXC), its
 // state's indicator (the LAN Scanner's: blue SSH once SSH answers on port 22, green once
 // a ping answers for a guest the host checks by ping (pingTestOnlyGuests in
 // vm-control.sh), a yellow ring turning while a job runs, a yellow ! while it runs and
 // does not answer, a grey ring while stopped), its name, a line of state and a switch
 // across its foot (on starts it, off shuts it down). A reboot-only guest
 // (rebootOnlyGuests in the host's vm-control.sh) has a Reboot button there instead, which
-// asks first (Yes / No) over the window. Until the first read lands, the server windows'
+// asks first (Yes / No) over the window, and a view-only guest (viewOnlyGuests) only a
+// Read/Only label, its tile only showing its state. Until the first read lands, the server windows'
 // loading gauge (loadgauge.js) stands alone in the window, its title hidden.
 // Everything comes from Proxmox through the API's /api/vms routes (nodeapi/vms.js), which
 // ask the host's vm-control.sh for a new status on each read: when the window opens,
@@ -257,20 +258,32 @@ function settlePending(vmsWin, guest) {
 
 //// markup ////
 
-// a guest's tile, its parts filled in by drawTile()
+// a view-only guest's foot: a struck-out lightbulb and Read/Only on the tile's own
+// background, not a button, its icon and text placed as a Reboot button's are
+// (gridButtonTemplate())
+function readOnlyLabelTemplate() {
+  return `
+    <span class="vms__readonly">
+      <span class="button__text"><i class="fas fa-lightbulb-slash"></i> Read/Only</span>
+    </span>`;
+}
+
+// a guest's tile, its parts filled in by drawTile(): a full guest's switch, a
+// reboot-only guest's Reboot, or a view-only guest's Read/Only label
 function tileTemplate(guest) {
   const guestType = GUEST_TYPES[guest.type] || { icon: 'fad fa-server', name: guest.type };
   let controls = `<span class="vms__switch" id="vms__switch-${guest.id}"></span>`;
-  if (guest.rebootOnly) {
+  let lockIcon = '';
+  if (guest.viewOnly) {
+    controls = readOnlyLabelTemplate();
+    lockIcon = ' <i class="fas fa-lock vms__tile-lock" title="View only"></i>';
+  } else if (guest.rebootOnly) {
     controls = gridButtonTemplate({
       buttonId: `vms__reboot-${guest.id}`,
       icon: 'fad fa-redo',
       label: 'Reboot',
       buttonClass: 'vms__reboot'
     });
-  }
-  let lockIcon = '';
-  if (guest.rebootOnly) {
     lockIcon = ' <i class="fas fa-lock vms__tile-lock" title="Reboot only"></i>';
   }
   return `
@@ -481,7 +494,7 @@ function drawWindow(vmsWin) {
     return;
   }
   const guestsKey = status.guests.map(guest =>
-    [guest.id, guest.type, guest.name, guest.rebootOnly].join('|')).join(' ');
+    [guest.id, guest.type, guest.name, guest.rebootOnly, guest.viewOnly].join('|')).join(' ');
   if (guestsKey !== vmsWin.drawnGuests) {
     dropSwitches(vmsWin);
     vmsWin.tiles.innerHTML = status.guests.map(guest => tileTemplate(guest)).join('');

@@ -392,11 +392,31 @@ function LAST_BACKUP_DATE() {
   echo "$sortableDate"
 }
 
+## Prints an attached pool's space in bytes as "<free>|<size>", what ZFS has left for
+## its datasets and that plus what they use, or "|" when ZFS gives no reading.
+## Usage: POOL_SPACE hdd4tb-03   -> 1319413953331|3985729650688
+function POOL_SPACE() {
+  local poolName="$1"
+  local spaceLine
+  local usedBytes
+  local freeBytes
+  local sizeBytes
+  spaceLine=$(zfs list -Hp -o used,available "$poolName" 2>/dev/null)
+  read -r usedBytes freeBytes <<< "$spaceLine"
+  if [[ ! "$usedBytes" =~ ^[0-9]+$ ]] || [[ ! "$freeBytes" =~ ^[0-9]+$ ]]; then
+    echo "|"
+    return
+  fi
+  sizeBytes=$((usedBytes + freeBytes))
+  echo "$freeBytes|$sizeBytes"
+}
+
 ## Rewrites the RAM disk's bkpstatus.save.txt, one row a line, for the API:
 ##   STATE|idle                                (or the job holding the lock)
 ##   UPDATED|2026-11-27 14:03:22.123456789
-##   POOL|hdd4tb-03|attached|2026-11-20 15:12|Data Regions Media
-##        (a POOL_STATE, LAST_BACKUP_DATE and POOL_SHARES)
+##   POOL|hdd4tb-03|attached|2026-11-20 15:12|Data Regions Media|1319413953331|3985729650688
+##        (a POOL_STATE, LAST_BACKUP_DATE, POOL_SHARES and, for an attached pool, its
+##        POOL_SPACE: free and size in bytes, both empty for a pool not attached)
 ## Written to a temp file and moved into place, so a reader never sees half of it.
 function WRITE_STATUS() {
   local tempPath="$ramDisk/bkpstatus.$$.tmp"
@@ -405,6 +425,7 @@ function WRITE_STATUS() {
   local poolState
   local lastBackup
   local poolShares
+  local poolSpace
   driveState=$(LOCKED_JOB)
   if [ -z "$driveState" ]; then
     driveState="idle"
@@ -418,7 +439,11 @@ function WRITE_STATUS() {
       poolState=$(POOL_STATE "$poolName")
       lastBackup=$(LAST_BACKUP_DATE "$poolName")
       poolShares=$(POOL_SHARES "$poolName")
-      echo "POOL|$poolName|$poolState|$lastBackup|$poolShares"
+      poolSpace="|"
+      if [ "$poolState" == "attached" ]; then
+        poolSpace=$(POOL_SPACE "$poolName")
+      fi
+      echo "POOL|$poolName|$poolState|$lastBackup|$poolShares|$poolSpace"
     done
   } > "$tempPath"
   chmod 0644 "$tempPath"

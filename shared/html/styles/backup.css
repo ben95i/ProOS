@@ -246,6 +246,71 @@
   margin-top: 10px;
 }
 
+/* the unlock stage's unlocked drives, each its name and free space over a bar of the
+   space in use */
+.bkp__drives:not(:empty) {
+  margin-top: 6px;
+}
+
+.bkp__drive {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 4px;
+  padding: 3px 0;
+}
+
+.bkp__drive i {
+  font-size: 14px;
+  text-align: center;
+  color: #c1c1c1;
+}
+
+.bkp__drive-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.bkp__drive-free {
+  white-space: nowrap;
+  color: #c1c1c1;
+}
+
+.bkp__drive-bar {
+  grid-column: 2 / -1;
+  height: 5px;
+  border-radius: 3px;
+  overflow: hidden;
+  background-color: rgba(255, 255, 255, 0.15);
+}
+
+.bkp__drive-used {
+  width: 0;
+  height: 100%;
+  border-radius: 3px;
+  background-color: var(--green-ind);
+}
+
+.bkp__drive.is-low .bkp__drive-used {
+  background-color: var(--yellow-ind);
+}
+
+.bkp__drive.is-low .bkp__drive-free {
+  color: var(--yellow-ind);
+}
+
+/* a drive whose space the host has not read yet: its line pulses over the empty bar */
+.bkp__drive.is-calculating .bkp__drive-free {
+  animation: bkp-calculating 1.4s ease-in-out infinite;
+}
+
+@keyframes bkp-calculating {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
 /* the attach stage's prompt and check button, and the passphrase row */
 .bkp__row {
   display: flex;

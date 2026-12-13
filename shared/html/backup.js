@@ -14,7 +14,7 @@
 // and a window opened later picks it up from its log.
 
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate, textBoxTemplate,
-  makeElement, showSpinner, apiURL, windowTitleTemplate } from './utils.js';
+  makeElement, showSpinner, apiURL, windowTitleTemplate, sizeText } from './utils.js';
 import { removeDropdowns, spinnerIds } from './dropdowns.js';
 import { HttpError, reportError, reportException, showPopup } from './error.js';
 import ToggleSwitch from './switch.js';
@@ -149,6 +149,10 @@ const JOB_FIRST_STAGES = {
 };
 // a step's results (@STEP_END) that count it whole on the bar
 const STEP_GOOD_RESULTS = ['ok', 'warn'];
+// an unlocked drive with less than this share of its space free has its bar in yellow
+const LOW_SPACE_FRACTION = 0.1;
+// an unlocked drive's line until the host has read its space
+const CALCULATING_SPACE_TEXT = 'Calculating free space...';
 const NODE_ICONS = {
   done: 'fas fa-check',
   failed: 'fas fa-times',
@@ -690,7 +694,7 @@ class BackupFlow {
   // The drives as they stand: the host's status, with the job's outcomes for each drive
   // (POOL_OUTCOME_STATES) applied while that status is from before the job ended, so an
   // unlock or eject shows its result at once rather than when the host next writes.
-  // pools -> [{ name, state, lastBackup, shares }]
+  // pools -> [{ name, state, lastBackup, shares, free, size }]
   get pools() {
     if (this.status === null) {
       return [];
@@ -897,6 +901,7 @@ export function openBackupWizard(actions = {}) {
       <div class="bkp__content">
         <div class="bkp__head"><i class="${icon}"></i><span class="bkp__stage-title">${title}</span></div>
         <div class="bkp__sub bkp__small" id="bkp__sub-${key}"></div>
+        <div class="bkp__drives" id="bkp__drives-${key}"></div>
         <div class="bkp__body" id="bkp__body-${key}"></div>
       </div>
     </div>`).join('');
@@ -1550,6 +1555,7 @@ function drawWizard(wizard) {
     row.querySelector('.bkp__node-icon').className = `bkp__node-icon ${nodeIcon}`;
     document.getElementById(`bkp__sub-${key}`).textContent = stageState.text || '';
   });
+  drawDriveSpace(wizard, states);
   drawStageBodies(wizard, states);
   STAGES.forEach(([key]) => {
     if (showsJobSteps(states, key)) {
@@ -1644,7 +1650,9 @@ function drawAttach(drivesConnected) {
     </div>`;
 }
 
-// the unlock stage's passphrase box and button; Enter sends it too
+// The unlock stage's passphrase box and button; Enter sends it too. The box takes the
+// keyboard as it is drawn (the wizard opened on it, the drives found locked, a wrong
+// passphrase), so the passphrase can be typed at once.
 function drawUnlock(wizard) {
   const body = document.getElementById('bkp__body-unlock');
   body.innerHTML = `
@@ -1652,11 +1660,13 @@ function drawUnlock(wizard) {
       ${textBoxTemplate({ boxId: 'bkp__pass', type: 'password', placeholder: 'Passphrase', boxClass: 'bkp__pass' })}
       ${gridButtonTemplate({ buttonId: 'bkp__unlock', icon: 'fad fa-lock-open', buttonClass: 'bkp__go bkp__go--icon' })}
     </div>`;
-  document.getElementById('bkp__pass').addEventListener('keyup', keyEvent => {
+  const passBox = document.getElementById('bkp__pass');
+  passBox.addEventListener('keyup', keyEvent => {
     if (keyEvent.key === 'Enter') {
       unlockDrives(wizard);
     }
   });
+  passBox.focus();
 }
 
 // the Start button of the drive backup and the VM backup
@@ -1731,6 +1741,66 @@ function resultClass(result) {
     return 'bkp__warn';
   }
   return 'bkp__bad';
+}
+
+// One unlocked drive's space: its name, "1.2 TB free of 3.6 TB" and a bar of the space
+// in use under them, yellow while less than LOW_SPACE_FRACTION of it is free. A drive
+// whose space the host has not read yet (free null) shows CALCULATING_SPACE_TEXT over an
+// empty bar.
+// driveSpaceRow({ name: 'hdd4tb-03', free: 1319413953331, size: 3985729650688 })
+function driveSpaceRow(pool) {
+  const row = makeElement('div', 'bkp__drive bkp__small',
+    `<i class="fad fa-hdd"></i><span class="bkp__drive-name"></span>
+     <span class="bkp__drive-free bkp__tiny"></span>
+     <div class="bkp__drive-bar"><div class="bkp__drive-used"></div></div>`);
+  row.querySelector('.bkp__drive-name').textContent = pool.name;
+  const freeCell = row.querySelector('.bkp__drive-free');
+  if (pool.free === null) {
+    freeCell.textContent = CALCULATING_SPACE_TEXT;
+    row.classList.add('is-calculating');
+    return row;
+  }
+  const usedBytes = pool.size - pool.free;
+  const usedFraction = usedBytes / pool.size;
+  const usedPercent = usedFraction * 100;
+  const freeFraction = pool.free / pool.size;
+  freeCell.textContent = `${sizeText(pool.free)} free of ${sizeText(pool.size)}`;
+  row.querySelector('.bkp__drive-used').style.width = `${usedPercent.toFixed(1)}%`;
+  row.classList.toggle('is-low', freeFraction < LOW_SPACE_FRACTION);
+  return row;
+}
+
+// true when a pool's free space and size are known: { free: 1319413953331, size: 3985729650688 }
+function hasSpaceReading(pool) {
+  return typeof pool.free === 'number' && typeof pool.size === 'number' && pool.size > 0;
+}
+
+// Lists each unlocked drive's free space under the unlock stage's line while the stage is
+// done. A drive the host has not read the space of yet, as an unlock shows its result
+// before the host writes the drives' state, says it is calculating while the host is busy
+// writing it (hostBusy(), given up on after SETTLE_WAIT_MS), and is left out after that.
+function drawDriveSpace(wizard, states) {
+  const flow = wizard.flow;
+  const driveList = document.getElementById('bkp__drives-unlock');
+  let rows = [];
+  if (states.unlock.state === 'done') {
+    const spaceComing = flow.hostBusy();
+    flow.poolsIn('attached').forEach(pool => {
+      if (hasSpaceReading(pool)) {
+        rows.push({ name: pool.name, free: pool.free, size: pool.size });
+      } else if (spaceComing) {
+        rows.push({ name: pool.name, free: null, size: null });
+      }
+    });
+  }
+  // built again only when what the rows show changed, as the wizard is drawn every second
+  // while a job runs
+  const spaceKey = JSON.stringify(rows.map(row => [row.name, row.free, row.size]));
+  if (driveList.drawnKey === spaceKey) {
+    return;
+  }
+  driveList.replaceChildren(...rows.map(row => driveSpaceRow(row)));
+  driveList.drawnKey = spaceKey;
 }
 
 // One step's row: a spinner or its result's icon, its name, and its percent while it

@@ -1,8 +1,9 @@
 //// Automate REST API - VMs window ////
 //
 // The VMs window's routes. Everything about the guests comes from Proxmox, through the
-// host's pve/config/apiscripts/vm-control.sh, which lists only the guests its exposedGuests names
-// and refuses any other, so a guest not in the status cannot be reached from here. The
+// host's pve/config/apiscripts/vm-control.sh, which lists only the guests named in one of
+// its guest lists (onOffGuests, rebootOnlyGuests, viewOnlyGuests) and refuses any
+// other, so a guest not in the status cannot be reached from here. The
 // script is started as every server command is: an empty trigger file ram/<command>.txt
 // that the host's file-monitor claims and runs. The host writes back into the same RAM
 // disk:
@@ -19,11 +20,13 @@
 // GET  /api/vms/status
 //   Asks the host for a new status (vm_status) and answers it once written, so every
 //   answer is Proxmox's state now; requests made while one is awaited share it.
-//   -> { updated, guests: [{ id, type, name, status, rebootOnly, check, answered, uptime,
-//        cpus, pveLock, job }] }
+//   -> { updated, guests: [{ id, type, name, status, rebootOnly, viewOnly, check, answered,
+//        uptime, cpus, pveLock, job }] }
 //      updated: the host's epoch ms, when it began reading the guests; type qemu or lxc;
-//      status running, stopped, paused; check how the host tells the guest is up, ssh
-//      (its SSH server on port 22) or ping (pingTestOnlyGuests in vm-control.sh);
+//      status running, stopped, paused; rebootOnly and viewOnly its policy
+//      (rebootOnlyGuests and viewOnlyGuests in vm-control.sh); check how the host
+//      tells the guest is up, ssh (its SSH server on port 22) or ping
+//      (pingTestOnlyGuests in vm-control.sh);
 //      answered true, false, or null while not running; uptime in s; pveLock Proxmox's
 //      own lock (backup...) or null; job the guest's last job or null: { action, phase,
 //      outcome, started, phaseSince, running } (see vm-control.sh), outcome null while
@@ -57,7 +60,8 @@ const STATUS_CHECK_MS = 150;
 const QUEUED_WAIT_MS = 20000;
 
 // Each action: the state the guest must be in, and whether a reboot-only guest
-// (rebootOnlyGuests in vm-control.sh, its status policy reboot) refuses it.
+// (rebootOnlyGuests in vm-control.sh, its status policy reboot) refuses it. A view-only
+// guest (viewOnlyGuests, policy view) refuses every action.
 const VM_ACTIONS = {
     start:    { needs: 'stopped', fullOnly: true },
     shutdown: { needs: 'running', fullOnly: true },
@@ -95,8 +99,8 @@ function parseJob(jobFields) {
 // vmstatus.save.txt text -> { updated, guests } (the rows are listed in vm-control.sh)
 // "UPDATED|1765200000000\nGUEST|100|qemu|router|running|reboot|ping|1|3600|2||||||0"
 // -> { updated: 1765200000000, guests: [{ id: 100, type: 'qemu', name: 'router',
-//      status: 'running', rebootOnly: true, check: 'ping', answered: true, uptime: 3600,
-//      cpus: 2, pveLock: null, job: null }] }
+//      status: 'running', rebootOnly: true, viewOnly: false, check: 'ping', answered: true,
+//      uptime: 3600, cpus: 2, pveLock: null, job: null }] }
 function parseStatus(statusText) {
     const status = { updated: null, guests: [] };
     statusText.split('\n').forEach(row => {
@@ -118,6 +122,7 @@ function parseStatus(statusText) {
                 name: fields[3],
                 status: fields[4],
                 rebootOnly: fields[5] === 'reboot',
+                viewOnly: fields[5] === 'view',
                 check: fields[6],
                 answered: answered,
                 uptime: numberOrNull(fields[8]),
@@ -196,6 +201,9 @@ function queuedJob(guestId) {
 // -> 'router can only be rebooted.'
 function refusalReason(guest, action) {
     const actionSpec = VM_ACTIONS[action];
+    if (guest.viewOnly) {
+        return `${guest.name} is view only.`;
+    }
     if (actionSpec.fullOnly && guest.rebootOnly) {
         return `${guest.name} can only be rebooted.`;
     }

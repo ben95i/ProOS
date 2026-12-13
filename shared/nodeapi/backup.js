@@ -18,10 +18,11 @@
 //   registerBackupRoutes(app);
 //
 // GET  /api/backup/status
-//   -> { running, state, updated, pools: [{ name, state, lastBackup, shares }] }
+//   -> { running, state, updated, pools: [{ name, state, lastBackup, shares, free, size }] }
 //      running: the job holding the lock ("standard") or null; state and pools
 //      as the host last wrote them, a pool's state attached, unmounted,
-//      connected or absent. With no status file yet (the host rebooted) a scan
+//      connected or absent, and an attached pool's free space and size in bytes
+//      (null for a pool not attached, or one ZFS gave no reading of). With no status file yet (the host rebooted) a scan
 //      is asked for, and updated is null until it lands.
 // GET  /api/backup/log?id=<log id>&offset=<bytes read>
 //   -> { id, offset, size, reset, text }
@@ -40,7 +41,7 @@ const fsPromises = require('fs/promises');
 const path = require('path');
 const express = require('express');
 const { param, query, validationResult } = require('express-validator');
-const { RAM_DIR, readTextOrNull, triggerCommand } = require('./ramdisk');
+const { RAM_DIR, readTextOrNull, triggerCommand, numberOrNull } = require('./ramdisk');
 
 //// settings ////
 
@@ -89,9 +90,10 @@ async function runningJob() {
 }
 
 // bkpstatus.save.txt text -> { state, updated, pools }
-// "STATE|idle\nUPDATED|2026-11-27 14:03:22.1\nPOOL|hdd4tb-03|attached|2026-11-20 15:12|Data Regions Media"
+// "STATE|idle\nUPDATED|2026-11-27 14:03:22.1\nPOOL|hdd4tb-03|attached|2026-11-20 15:12|Data Regions Media|1319413953331|3985729650688"
 // -> { state: 'idle', updated: '2026-11-27 14:03:22.1', pools: [{ name: 'hdd4tb-03',
-//      state: 'attached', lastBackup: '2026-11-20 15:12', shares: ['Data', 'Regions', 'Media'] }] }
+//      state: 'attached', lastBackup: '2026-11-20 15:12', shares: ['Data', 'Regions', 'Media'],
+//      free: 1319413953331, size: 3985729650688 }] }
 function parseStatus(statusText) {
     const status = { state: null, updated: null, pools: [] };
     statusText.split('\n').forEach(row => {
@@ -111,7 +113,9 @@ function parseStatus(statusText) {
                 name: fields[1],
                 state: fields[2],
                 lastBackup: fields[3],
-                shares: shares
+                shares: shares,
+                free: numberOrNull(fields[5]),
+                size: numberOrNull(fields[6])
             });
         }
     });
