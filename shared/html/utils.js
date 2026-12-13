@@ -392,6 +392,33 @@ export function uptimeText(uptimeSeconds) {
   return `${minutes} m`;
 }
 
+// Words a CPU or board name carries that the row has no room for, taken out in order:
+// 'Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz' -> 'i7-8700',
+// 'AMD Ryzen 7 5800X 8-Core Processor' -> 'Ryzen 7 5800X',
+// 'Raspberry Pi 4 Model B Rev 1.4' -> 'Pi 4 Model B'
+const CPU_NAME_TRIMS = [
+  /\((R|TM|tm)\)|®|™/g,
+  /\s@.*$/,
+  /\bRev\s+\S+$/,
+  /\b\d+-Core\b/gi,
+  /\b(CPU|Processor)\b/g,
+  /^\s*(Intel\s+Core|Intel|AMD|Raspberry)\s+/
+];
+
+// A CPU or board name cut to what tells it apart (see CPU_NAME_TRIMS), for the About
+// and Status windows: cpuShortName('Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz') -> 'i7-8700'
+export function cpuShortName(model) {
+  let shortName = model;
+  CPU_NAME_TRIMS.forEach(trim => {
+    shortName = shortName.replace(trim, ' ');
+  });
+  shortName = shortName.replace(/\s+/g, ' ').trim();
+  if (shortName === '') {
+    return model;
+  }
+  return shortName;
+}
+
 // A size in bytes in its largest unit, one decimal past bytes: 1536 -> '1.5 KB',
 // 3985729650688 -> '3.6 TB'
 export function sizeText(bytes) {

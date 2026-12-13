@@ -4,7 +4,7 @@
 // trade files in, the trigger file that starts a host command, and the wait for a status
 // file the host rewrites. The host's file-monitor claims each ram/<command>.txt and runs
 // the command (pve/config/file-monitor.sh, apicmds.sh), which writes its files back into
-// the same RAM disk. Used by backup.js, vms.js, disks.js and ups.js:
+// the same RAM disk. Used by backup.js, vms.js, disks.js, ups.js and pvestatus.js:
 //   const { RAM_DIR, readTextOrNull, triggerCommand } = require('./ramdisk');
 
 const fsPromises = require('fs/promises');

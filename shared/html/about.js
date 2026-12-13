@@ -7,7 +7,7 @@
 
 import { apiURL, fetchAnswer, promptWindow, gridButtonTemplate, closeButtonTemplate,
   windowTitleTemplate, registerListeners, showSpinner, singleFlight, uptimeText, sizeText,
-  EVEN_WINDOW_CLASS, TRIMMED_TEXT_CLASS } from './utils.js';
+  cpuShortName, EVEN_WINDOW_CLASS, TRIMMED_TEXT_CLASS } from './utils.js';
 import { spinnerIds } from './dropdowns.js';
 import { reportError } from './error.js';
 
@@ -38,19 +38,6 @@ const ABOUT_ROWS = [
   { key: 'load', icon: 'fad fa-tachometer-alt', label: 'Load' },
   { key: 'memory', icon: 'fad fa-memory', label: 'Memory' },
   { key: 'uptime', icon: 'fad fa-clock', label: 'Uptime' }
-];
-
-// Words a CPU or board name carries that the row has no room for, taken out in order:
-// 'Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz' -> 'i7-8700',
-// 'AMD Ryzen 7 5800X 8-Core Processor' -> 'Ryzen 7 5800X',
-// 'Raspberry Pi 4 Model B Rev 1.4' -> 'Pi 4 Model B'
-const CPU_NAME_TRIMS = [
-  /\((R|TM|tm)\)|®|™/g,
-  /\s@.*$/,
-  /\bRev\s+\S+$/,
-  /\b\d+-Core\b/gi,
-  /\b(CPU|Processor)\b/g,
-  /^\s*(Intel\s+Core|Intel|AMD|Raspberry)\s+/
 ];
 
 // the open window's parts, or null; a read that lands after its window closed is dropped
@@ -191,19 +178,6 @@ function fillRows(win, systemInfo) {
     valueElement.textContent = shown.text || EMPTY_VALUE;
     valueElement.title = shown.full || '';
   });
-}
-
-// A CPU or board name cut to what tells it apart: see CPU_NAME_TRIMS.
-function cpuShortName(model) {
-  let shortName = model;
-  CPU_NAME_TRIMS.forEach(trim => {
-    shortName = shortName.replace(trim, ' ');
-  });
-  shortName = shortName.replace(/\s+/g, ' ').trim();
-  if (shortName === '') {
-    return model;
-  }
-  return shortName;
 }
 
 // '2 cores', '1 core'

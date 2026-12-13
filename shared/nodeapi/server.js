@@ -24,6 +24,7 @@ const { registerBackupRoutes } = require('./backup');
 const { registerVmRoutes } = require('./vms');
 const { registerDiskRoutes } = require('./disks');
 const { registerUpsRoutes } = require('./ups');
+const { registerPveStatusRoutes } = require('./pvestatus');
 const { registerSvrCmdRoutes } = require('./svrcmd');
 const { registerSysinfoRoutes } = require('./sysinfo');
 
@@ -132,6 +133,7 @@ registerBackupRoutes(app);
 registerVmRoutes(app);
 registerDiskRoutes(app);
 registerUpsRoutes(app);
+registerPveStatusRoutes(app);
 registerSvrCmdRoutes(app);
 registerSysinfoRoutes(app);
 

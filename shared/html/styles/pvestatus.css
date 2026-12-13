@@ -1,0 +1,403 @@
+/* Automate: Status window (pvestatus.js), titled Status with the Proxmox mark: a hero
+   with the mark and the host's facts over six tiles three to a row, then the Close /
+   Back / Refresh row. The UPS window's width and parts (ups.css: its tiles, bars,
+   indicator, loading gauge and buttons), so its variables are set here too. A pressed
+   tile's detail fills the tiles' area, which keeps its size. */
+
+#pvestatus__prompt {
+  --ups-gap: 10px;
+  --ups-sub-color: #a6a9ad;
+  --ups-track-color: #2a2a30;
+  --pvestatus-tile-height: 124px;
+  --pvestatus-line-color: #4a4a52;
+  --pvestatus-detail-color: #1d1d22;
+  display: flex;
+  flex-direction: column;
+  width: 420px;
+  max-width: 96vw;
+  height: auto;
+  padding: var(--window-title-top) var(--ups-gap) var(--ups-gap) var(--ups-gap);
+  box-sizing: border-box;
+  color: #fff;
+}
+
+#pvestatus__prompt > .win-title,
+.pvestatus__actions {
+  flex-shrink: 0;
+}
+
+.pvestatus__warn {
+  color: var(--yellow-ind);
+}
+
+.pvestatus__fail {
+  color: var(--alert-red);
+}
+
+.pvestatus__dim {
+  color: var(--ups-sub-color);
+}
+
+/* the hero: the mark and PROXMOX VE on the left, the host's facts on the right */
+.pvestatus__hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 4px 0 var(--ups-gap) 0;
+  padding: 0 4px;
+  text-align: left;
+}
+
+.pvestatus__brand {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 132px;
+}
+
+.pvestatus__mark {
+  display: block;
+  width: 100px;
+  height: 84px;
+}
+
+.pvestatus__product {
+  font-size: 21px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+
+.pvestatus__facts {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pvestatus__version {
+  font-size: 15px;
+  color: var(--ups-sub-color);
+}
+
+.pvestatus__state {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pvestatus__state > span:last-child {
+  font-size: 16px;
+  line-height: 20px;
+}
+
+.pvestatus__state.is-warn > span:last-child {
+  color: var(--yellow-ind);
+}
+
+.pvestatus__state .ups__ind {
+  width: 20px;
+  height: 20px;
+}
+
+.pvestatus__state .ups__ind i {
+  font-size: 11px;
+}
+
+.pvestatus__fact {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 5px;
+  border-top: 1px solid var(--pvestatus-line-color);
+}
+
+.pvestatus__fact span {
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pvestatus__fact span:first-child {
+  flex: none;
+  color: var(--ups-sub-color);
+}
+
+/* the tiles' area: two rows of three, which the open tile's detail fills */
+.pvestatus__tiles {
+  position: relative;
+  margin: 0 0 var(--ups-gap) 0;
+  text-align: left;
+}
+
+.pvestatus__tile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, var(--pvestatus-tile-height));
+  gap: var(--ups-gap);
+}
+
+/* a tile is a button drawn as the UPS window's tile */
+.ups__tile.pvestatus__tile {
+  min-height: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pvestatus__tile .ups__tile-sub * {
+  font-size: 13px;
+}
+
+/* a hovered tile keeps its face: only its large value glows, in the theme colour
+   lightened; the value gets room for the glow, which its overflow would cut off */
+.pvestatus__tile .ups__tile-value {
+  margin: -8px;
+  padding: 8px;
+  transition: text-shadow .15s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pvestatus__tile:hover .ups__tile-value {
+    text-shadow: 0 0 6px var(--main-40-white), 0 0 14px var(--main-40-white);
+  }
+}
+
+/* a tile value's unit, smaller after the figure */
+.ups__tile-value .pvestatus__unit {
+  margin-left: 5px;
+  font-size: 15px;
+  font-weight: normal;
+  color: var(--ups-sub-color);
+}
+
+/* the expand mark in a tile's corner */
+.pvestatus__expand {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ups-sub-color);
+}
+
+/* the tiles stay under the open detail only while it grows and shrinks */
+.pvestatus__tiles.is-expanded .pvestatus__tile {
+  visibility: hidden;
+}
+
+/* the open tile: the tiles' whole area, a tile's edge */
+.pvestatus__detail {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background-color: var(--pvestatus-detail-color);
+}
+
+.pvestatus__detail[hidden] {
+  display: none;
+}
+
+.pvestatus__detail.is-warn {
+  border-color: var(--yellow-ind);
+}
+
+.pvestatus__detail-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--pvestatus-line-color);
+}
+
+.pvestatus__detail-name {
+  font-size: 17px;
+  font-weight: bold;
+}
+
+.pvestatus__detail-summary {
+  margin-left: auto;
+  font-size: 15px;
+  color: var(--ups-sub-color);
+}
+
+.pvestatus__collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--main-75-white);
+  cursor: pointer;
+}
+
+.pvestatus__collapse i {
+  font-size: 15px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pvestatus__collapse:hover {
+    background-color: var(--main-20-black);
+  }
+}
+
+.pvestatus__detail-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+/* a detail's line: its name left, its value right, a line between two */
+.pvestatus__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--pvestatus-line-color);
+}
+
+.pvestatus__row:last-child {
+  border-bottom: none;
+}
+
+.pvestatus__row,
+.pvestatus__row * {
+  font-size: 14px;
+}
+
+.pvestatus__row-name {
+  flex: none;
+  color: #c1c1c1;
+  white-space: nowrap;
+}
+
+.pvestatus__row-value {
+  margin-left: auto;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.pvestatus__row--bar .ups__minibar {
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.pvestatus__row--bar .pvestatus__row-value {
+  flex: none;
+  min-width: 62px;
+  margin-left: 0;
+}
+
+.pvestatus__head {
+  margin-top: 8px;
+  padding-bottom: 2px;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--main-40-white);
+}
+
+/* the cores and the links as chips, two or three to a line */
+.pvestatus__chips {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.pvestatus__chips:empty {
+  display: none;
+}
+
+.pvestatus__chips--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.pvestatus__chips--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.pvestatus__chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 7px;
+  border: 1px solid var(--pvestatus-line-color);
+  border-radius: 6px;
+}
+
+.pvestatus__chip.is-warn {
+  border-color: var(--yellow-ind);
+  color: var(--yellow-ind);
+}
+
+.pvestatus__chip.is-fail {
+  border-color: var(--alert-red);
+  color: var(--alert-red);
+}
+
+.pvestatus__chip-name,
+.pvestatus__chip-value {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.pvestatus__chip-name {
+  color: #c1c1c1;
+}
+
+.pvestatus__chip-value {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ups__ind.pvestatus__chip-ind {
+  width: 14px;
+  height: 14px;
+}
+
+.pvestatus__chip-ind i {
+  font-size: 9px;
+}
+
+/* the bonded links on the Network tile: one dot each, green up, red down */
+.pvestatus__links {
+  display: flex;
+  gap: 6px;
+}
+
+.pvestatus__link {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.pvestatus__link.is-up {
+  background-color: var(--green-ind);
+}
+
+.pvestatus__link.is-down {
+  background-color: var(--alert-red);
+}
+
+/* Close, Back and Refresh: the UPS window's row, three faces across */
+.pvestatus__actions .button.ups__action {
+  flex: 1;
+}

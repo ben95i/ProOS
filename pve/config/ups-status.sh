@@ -2,8 +2,8 @@
 ###########################################################
 ###########################################################
 ### runs as root ###
-## The website's UPS window: writes what apcupsd reports about the APC UPS (the
-## readings sys-check used to print under UPS Battery) into one status file. Read only: it runs
+## The website's UPS window: writes what apcupsd reports about the APC UPS into one
+## status file. Read only: it runs
 ## apcaccess, which asks the running apcupsd over its network information server, and
 ## writes only into the RAM disk, which must be a tmpfs.
 ##

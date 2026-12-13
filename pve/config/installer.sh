@@ -130,10 +130,8 @@ cp -f $TMPDIR/bkpdrives.txt /opt/
 chmod 644 /opt/bkpdrives.txt
 chown root:root /opt/bkpdrives.txt
 
-## System Check Script
-cp -f $TMPDIR/sys-check.sh /usr/bin/sys-check
-chmod +x /usr/bin/sys-check
-chown root:root /usr/bin/sys-check
+## System Check Script: replaced by the Status window's pve-status.sh
+rm -f /usr/bin/sys-check
 
 ## Kernel Cleanup Script
 cp -f $TMPDIR/kernelclean.sh /usr/bin/kernelclean
@@ -176,6 +174,9 @@ chown root:root /usr/bin/disk-status.sh
 cp -f $TMPDIR/ups-status.sh /usr/bin/
 chmod +x /usr/bin/ups-status.sh
 chown root:root /usr/bin/ups-status.sh
+cp -f $TMPDIR/pve-status.sh /usr/bin/
+chmod +x /usr/bin/pve-status.sh
+chown root:root /usr/bin/pve-status.sh
 cp -f $TMPDIR/file-monitor.sh /usr/bin/
 chmod +x /usr/bin/file-monitor.sh
 chown root:root /usr/bin/file-monitor.sh
@@ -335,9 +336,9 @@ systemctl restart rclone-gsync.service
 ## Restart the file monitor on its new script (its ignore list keeps data files such as
 ## bkplog.save.txt from being run as commands), unless a backup job holds its lock: a
 ## restart stops every running job, a backup included. Only the backup jobs' locks are
-## checked, which exist only while a job runs; the VMs, Disks and UPS windows' status
-## locks (vmstatus.lock, diskstatus.lock, upsstatus.lock) are flock files that stay on
-## the RAM disk after use
+## checked, which exist only while a job runs; the VMs, Disks, UPS and Status windows'
+## status locks (vmstatus.lock, diskstatus.lock, upsstatus.lock, pvestatus.lock) are
+## flock files that stay on the RAM disk after use
 backupLockHeld="no"
 for backupLockPath in /mnt/ramdisk/bkpjob.lock /mnt/ramdisk/pvebackup.lock; do
   if [ -e "$backupLockPath" ]; then

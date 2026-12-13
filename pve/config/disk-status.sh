@@ -4,8 +4,7 @@
 ### runs as root ###
 ## The website's Disks window: writes the host's pools, their disks, the datasets, the
 ## ext4 file systems, each drive's SMART data and the datastore's ZFS snapshots into one
-## status file, which sys-check used to print under ZFS Pools, Drive Usage and Drive
-## Status. The drives are the ones listed in drivesList, read with smartctl's JSON
+## status file. The drives are the ones listed in drivesList, read with smartctl's JSON
 ## output, every drive at once; a drive in standby is left asleep (-n standby).
 ##
 ## Read only: it changes nothing on any drive or pool. smartctl is given only its read

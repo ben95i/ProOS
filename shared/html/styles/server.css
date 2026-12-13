@@ -160,3 +160,26 @@
   padding-top: 10px;
   padding-bottom: 10px;
 }
+
+/*
+ *  Proxmox mark
+ */
+
+/* The Proxmox mark as an icon, as a Font Awesome glyph is drawn: an em tall, in the
+   text's colour (img/logos/proxmox.svg as a mask). The Status button and the Status
+   window's title (pvestatus.js) show it: <i class="pve-logo"></i> */
+.pve-logo {
+  display: inline-block;
+  width: 1.19em;
+  height: 1em;
+  vertical-align: -0.125em;
+  background-color: currentColor;
+  -webkit-mask-image: url(../img/logos/proxmox.svg);
+  mask-image: url(../img/logos/proxmox.svg);
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}

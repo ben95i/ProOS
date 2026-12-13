@@ -78,7 +78,7 @@ function sleep(ms) {
 
 // Starts a command as the page's Server window would, and answers what the
 // controller does: "OK" from the server's trigger, the Pi's own answer, or a
-// failure's text. startServerCommand('syslog', '') -> "OK"
+// failure's text. startServerCommand('mnt_arch_region', '') -> "OK"
 function startServerCommand(command, commandArg) {
     if (command === WIFI_JOIN_COMMAND) {
         return executeMain(BASE_WWW, WIFI_JOIN_COMMAND, commandArg);
@@ -96,8 +96,8 @@ const TAIL_CHECK_BYTES = 64;
  * (or replaced) before each run: a file whose inode changed, that shrank, that
  * went away, or whose bytes before the offset are no longer the ones read there,
  * is read again from its start, and the read says it restarted.
- * const tail = new OutputTail('/var/www/html/ram/syslog.out.save.txt');
- * await tail.readLines() -> { lines: ['@START|syslog|1700000000500', 'ok'], restarted: false }
+ * const tail = new OutputTail('/var/www/html/ram/regions.out.save.txt');
+ * await tail.readLines() -> { lines: ['@START|mnt_arch_region|1700000000500', 'ok'], restarted: false }
  */
 class OutputTail {
     constructor(outputPath) {
@@ -187,7 +187,7 @@ class OutputTail {
 }
 
 // is this line a run marker (START_MARK or END_MARK) for the command
-// isMark(['@END', 'syslog', '0', '1700000001000'], END_MARK, 'syslog') -> true
+// isMark(['@END', 'mnt_arch_region', '0', '1700000001000'], END_MARK, 'mnt_arch_region') -> true
 function isMark(fields, mark, command) {
     return fields[0] === mark && fields[1] === command;
 }

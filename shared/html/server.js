@@ -3,8 +3,9 @@
 // (/api/svrcmd), which goes back to the panel it came from once closed; the Archive's
 // attach asks for its password first, over the options window. Also the panels the
 // main panel opens: the LAN Scanner and upload panels. The main panel's
-// Backup button opens the backup wizard, its VMs button the VMs window, its Disks
-// button the Disks window and its UPS button the UPS window.
+// Status button opens the Status window (the Proxmox host's state), its Backup button
+// the backup wizard, its VMs button the VMs window, its Disks button the Disks window
+// and its UPS button the UPS window.
 
 import { classDisplay, savePOST, promptWindow, onButtons,
   setDisplayById, registerListeners, gridButtonTemplate, closeButtonTemplate,
@@ -30,7 +31,6 @@ const OPTION_BUTTON_CLASS = 'svropt_button';
 // the file regions.out.save.txt)
 const ARCHIVE_OUTPUT_FILE = 'regions';
 const SERVER_COMMANDS = {
-  syslog:            { title: 'System Status' },
   mnt_arch_region:   { title: 'Archive Attach', outputFile: ARCHIVE_OUTPUT_FILE },
   unmnt_arch_region: { title: 'Archive Detach', outputFile: ARCHIVE_OUTPUT_FILE }
 };
@@ -65,13 +65,14 @@ const RUNNING_BAR_STATES = {
 };
 
 // the LAN Scanner (Scanner), the backup wizard (Backup), the VMs window (VMs), the
-// Disks window (Disks) and the UPS window (UPS), each loaded by its first use; main.js
-// preloads them
+// Disks window (Disks), the UPS window (UPS) and the Status window (Status), each
+// loaded by its first use; main.js preloads them
 export const loadLanScanner = onDemandModule(() => import('./lanscan.js'), 'the LAN scanner');
 export const loadBackupWizard = onDemandModule(() => import('./backup.js'), 'the backup wizard');
 export const loadVmsWindow = onDemandModule(() => import('./vms.js'), 'the VMs window');
 export const loadDisksWindow = onDemandModule(() => import('./disks.js'), 'the Disks window');
 export const loadUpsWindow = onDemandModule(() => import('./ups.js'), 'the UPS window');
+export const loadPveStatusWindow = onDemandModule(() => import('./pvestatus.js'), 'the Status window');
 
 // The options window's title over a panel, per panel template: the icon of the button
 // that opens it and its name, shown in capitals; a panel not listed (the LAN Scanner,
@@ -156,7 +157,7 @@ function svrOptMainTemplate() {
   ${optionMenu('archive', 'fad fa-th', 'Archive', `
       <a id="btn-pwd-fusearch"><i class="fad fa-link"></i> Attach</a>
       <a id="btn-svr-unmnt_arch_region"><i class="fad fa-eject"></i> Detach</a>`)}
-  ${optionButton('btn-svr-syslog', 'fad fa-tachometer', 'Status')}
+  ${optionButton('btn-open-status', 'pve-logo', 'Status')}
   ${optionButton('btn-open-disks', 'fad fa-hdd', 'Disks')}
   ${optionButton('btn-open-backup', 'fad fa-sync', 'Backup')}
   ${optionButton('btn-svr-netscan', 'fad fa-chart-network', 'Scanner')}
@@ -173,13 +174,14 @@ function svrOptMainTemplate() {
 registerListeners({
   'btn-upload':           () => showUpload(),
   ...menuOpeners(['archive']),
-  ...commandButtons(['unmnt_arch_region', 'syslog']),
+  ...commandButtons(['unmnt_arch_region']),
   'btn-pwd-fusearch':     () => getPassword(ARCHIVE_PASSWORD_FILE),
   'btn-svr-netscan':      () => openLanScanner(),
   'btn-open-backup':      () => openBackupWizard(),
   'btn-open-vms':         () => openVmsWindow(),
   'btn-open-disks':       () => openDisksWindow(),
-  'btn-open-ups':         () => openUpsWindow()
+  'btn-open-ups':         () => openUpsWindow(),
+  'btn-open-status':      () => openPveStatusWindow()
 });
 
 // the command output window: the command's name over a Pico read-out's box (as the
@@ -315,6 +317,16 @@ async function openUpsWindow() {
   }
 }
 
+// Main panel, Status: closes the options window and opens the Status window
+// (pvestatus.js), whose Back comes back to the main panel.
+async function openPveStatusWindow() {
+  closeServerOptions();
+  const statusModule = await loadPveStatusWindow();
+  if (statusModule) {
+    statusModule.openPveStatusWindow({ onBack: () => openServerPanel(svrOptMainTemplate) });
+  }
+}
+
 // What the LAN Scanner and upload panels' Close and Back do: close the options window, or
 // go back to the main panel.
 const PANEL_ACTIONS = {
@@ -367,7 +379,7 @@ function commandStillRunning() {
 
 // Runs a panel's command: closes the options window and opens the output window, which
 // shows the command's output as it runs. Refused while another command runs; a finished
-// one's window is replaced. runServerCommand('syslog')
+// one's window is replaced. runServerCommand('mnt_arch_region')
 function runServerCommand(command) {
   if (commandStillRunning()) {
     return;
@@ -418,7 +430,7 @@ function outputFileName(command) {
   return `${fileName}.out.save`;
 }
 
-// the stream's address: /api/svrcmd?cmd=syslog&out=syslog.out.save
+// the stream's address: /api/svrcmd?cmd=unmnt_arch_region&out=regions.out.save
 function outputStreamURL(command, outputFile) {
   return apiURL(OUTPUT_PATH, { cmd: command, out: outputFile });
 }
@@ -469,7 +481,7 @@ function readOutputEvent(run, outputEvent) {
       }
       return true;
     case 'error':
-      // "syslog did not start"
+      // "unmnt_arch_region did not start"
       run.outcome = RUN_FAILED;
       reportException(run.what, outputEvent.message);
       appendOutput(run, `${outputEvent.message}\n`);

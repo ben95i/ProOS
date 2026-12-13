@@ -88,6 +88,8 @@ function RUN_SCRIPT() {
 ## snapshots' status. file-monitor appends their output to disklog.save.txt.
 ## UPS window (ups-status.sh): every ups_* command, the APC UPS's readings.
 ## file-monitor appends their output to upslog.save.txt.
+## Status window (pve-status.sh): every pve_* command, the host's state.
+## file-monitor appends their output to pvelog.save.txt.
 case "$CMD" in
   bkp_*)
     RUN_SCRIPT /usr/bin/tank-backup.sh "$CMD" "$RAMDISK"
@@ -101,6 +103,9 @@ case "$CMD" in
   ups_*)
     RUN_SCRIPT /usr/bin/ups-status.sh "$CMD" "$RAMDISK"
     ;;
+  pve_*)
+    RUN_SCRIPT /usr/bin/pve-status.sh "$CMD" "$RAMDISK"
+    ;;
 esac
 
 ## Archive (gocryptfs, shared by the files LXC as Archive)
@@ -111,12 +116,6 @@ if [ "$CMD" == "mnt_arch_region" ]; then
 fi
 if [ "$CMD" == "unmnt_arch_region" ]; then
   UMNT_FUSEFS "Archive"
-  END_ROUTINE
-fi
-
-### System Status (sys-check) ########################   
-if [ "$CMD" == "syslog" ]; then
-  /usr/bin/sys-check
   END_ROUTINE
 fi
 ### end ###
