@@ -572,7 +572,7 @@ class BackupFlow {
       this.scanLines.forEach(scanLine => addJobLine(this.job, scanLine));
       this.scanLines = [];
     }
-    while (true) {
+    for (;;) {
       this.job.logId = chunk.id;
       this.job.offset = chunk.offset;
       chunk.text.split('\n').forEach(line => {

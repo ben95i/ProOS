@@ -83,7 +83,7 @@ export async function readEventStream(url, signal, onEvent) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = '';
-  while (true) {
+  for (;;) {
     const { value, done } = await reader.read();
     if (done) {
       return false;
@@ -228,7 +228,7 @@ let lastFileFailure = null;
 // is read in the same try, so a connection dropped mid-answer counts as lost.
 async function fileRequest(url, options) {
   let attempt = 0;
-  while (true) {
+  for (;;) {
     let answer = null;
     try {
       const response = await fetch(url, options);

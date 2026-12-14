@@ -28,6 +28,10 @@ import { FileCrypt, cryptoReady, isCryptBlob, cryptContext,
   encryptText } from './encrypt.js';
 
 const FILE_NAME = 'lists';
+// The name each encrypted list's blob is bound to (cryptContext), fixed: it is part of
+// every sealed blob, so it stays the file's old name, lists.save, and must never follow
+// FILE_NAME, or the lists already encrypted would no longer open.
+const CRYPT_FILE_LABEL = 'lists.save';
 // its edit lock, locks/lists.txt on the device
 const LOCK_FILE = 'lists';
 const PWD_FILE = 'lists-pwd';
@@ -445,7 +449,7 @@ class ListStore {
       if (entry.open === true) {
         continue;
       }
-      const text = await this.crypt.decrypt(entry.blob, cryptContext(FILE_NAME, entry.id));
+      const text = await this.crypt.decrypt(entry.blob, cryptContext(CRYPT_FILE_LABEL, entry.id));
       if (text === null || !this.readSealed(entry, text)) {
         failed += 1;
         continue;
@@ -468,7 +472,7 @@ class ListStore {
         continue;
       }
       const blob = await this.crypt.encrypt(
-        this.sealText(entry), cryptContext(FILE_NAME, entry.id));
+        this.sealText(entry), cryptContext(CRYPT_FILE_LABEL, entry.id));
       if (blob === null) {
         done = false; // the key went meanwhile
         continue;
@@ -2211,7 +2215,7 @@ export default class Lists {
     }
     const swapped = [];
     for (const entry of this.store.sealed()) {
-      const context = cryptContext(FILE_NAME, entry.id);
+      const context = cryptContext(CRYPT_FILE_LABEL, entry.id);
       const text = await this.store.crypt.decrypt(entry.blob, context);
       if (text === null) {
         return false; // one will not open, so nothing is changed

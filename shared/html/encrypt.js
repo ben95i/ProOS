@@ -118,7 +118,9 @@ export function isCryptBlob(value) {
 }
 
 // A label passed to AES-GCM as additional data, so a blob moved to another list or file
-// fails to open.
+// fails to open. It is part of every blob, so a caller passes a fixed name, never one
+// that follows where the file is stored: cryptContext('lists.save', 'L12') ->
+// 'automate:lists.save:L12'.
 export function cryptContext(file, id) {
   return `automate:${file}:${id}`;
 }
