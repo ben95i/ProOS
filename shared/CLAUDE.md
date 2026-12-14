@@ -167,7 +167,7 @@ It reads `GET /api/vms/status` on opening, after each action, on Refresh, and 5 
 
 `disks.js` (`openDisksWindow({ onBack })`, `styles/disks.css`) shows the host's pools, vdevs, datasets, ext4 file systems, drives with SMART data, and the `tank/datastore` snapshots, as one tree, from `GET /api/disks/status` (`disk-status.sh`, see `../README.md`, *Disks window status*).
 
-- The pools come first (with their vdevs, disks, datasets and, in the pool holding `tank/datastore`, the snapshots grouped by zfs-auto-snapshot label with each label's keep count), then the ext4 file systems, then "Other drives" (a drive the host read that is in neither, kept as a fallback). The host finds the drives itself (`DRIVE_PATHS` in `disk-status.sh`), with no list to keep.
+- The pools come first (with their vdevs, disks and datasets, and under the `tank/datastore` dataset its snapshots, grouped by zfs-auto-snapshot label with each label's keep count), then the ext4 file systems, then "Other drives" (a drive the host read that is in neither, kept as a fallback). The host finds the drives itself (`DRIVE_PATHS` in `disk-status.sh`), with no list to keep.
 - Pressing a drive shows its serial number and firmware over its SMART summary (the row itself shows no serial), and "All attributes" shows its table.
 - `diskHealth()` decides health. A drive fails on SMART FAILED, a pending or uncorrectable sector, an attribute failing now, or a ZFS state not ONLINE. It warns on reallocated sectors, logged errors, CRC errors, heat (50 °C disk / 65 °C SSD), a failed self-test, wear past 90%, or ZFS errors.
 - `hasReading()` hides readings a drive does not give, and zeros, except error counts, where 0 is a real reading. Temperatures are shown in °F (`fahrenheitText()`).

@@ -2,7 +2,7 @@
 // tree in the LAN Scanner's list. Each pool opens to its vdevs, their disks and its
 // datasets, each ext4 file system to its disk, and a disk opens in place to its SMART
 // data, with every attribute a press further. The datastore's ZFS snapshots are a node
-// of its pool, closed to begin with: one node per label (hourly, daily ...), each
+// of its dataset, closed to begin with: one node per label (hourly, daily ...), each
 // snapshot a row in it, newest first, with when it was taken, when it rolls off and the
 // space it holds. Close, Back and Refresh under the list.
 // Everything comes from the host's disk-status.sh through GET /api/disks/status
@@ -463,8 +463,9 @@ function diskByName(status, diskName) {
   return disk || null;
 }
 
-// A pool's node: its devices as zpool status nests them, then its datasets, then the
-// snapshots when they are of one of its datasets.
+// A pool's node: its devices as zpool status nests them, then its datasets, the
+// snapshots under the dataset they are of when it is one of the pool's (directly under
+// the pool when the pool lists no datasets of its own).
 function poolNode(status, pool, placedDisks) {
   const deviceNodes = [];
   // the last node drawn at each depth, so a deeper device goes under it
@@ -482,15 +483,15 @@ function poolNode(status, pool, placedDisks) {
     nodesByDepth[depth] = node;
   });
   deviceNodes.forEach(node => finishVdevNode(node));
-  const datasets = datasetsNode(status, pool);
+  let snapshots = null;
+  if (snapshotsInPool(status, pool)) {
+    snapshots = snapshotsNode(status);
+  }
+  const datasets = datasetsNode(status, pool, snapshots);
   if (datasets !== null) {
     deviceNodes.push(datasets);
-  }
-  if (snapshotsInPool(status, pool)) {
-    const snapshots = snapshotsNode(status);
-    if (snapshots !== null) {
-      deviceNodes.push(snapshots);
-    }
+  } else if (snapshots !== null) {
+    deviceNodes.push(snapshots);
   }
   const usedShare = pool.cap === null ? 0 : pool.cap;
   return {
@@ -622,9 +623,11 @@ function zfsCountsText(device) {
   return joinParts(parts);
 }
 
-// A pool's datasets under one node, closed to begin with, nested by name; null for a
-// pool with none but its own.
-function datasetsNode(status, pool) {
+// A pool's datasets under one node, closed to begin with, nested by name, with the
+// snapshots node (or null) under the dataset it is of, or under this node when it is of
+// the pool's own dataset: tank -> 1 dataset -> datastore -> 68 snapshots. Null for a
+// pool with no dataset but its own.
+function datasetsNode(status, pool, snapshots) {
   const poolDatasets = status.datasets.filter(dataset => dataset.name.startsWith(`${pool.name}/`));
   if (poolDatasets.length === 0) {
     return null;
@@ -643,6 +646,14 @@ function datasetsNode(status, pool) {
       topNodes.push(node);
     }
   });
+  if (snapshots !== null) {
+    const snapshotOwner = nodesByName.get(status.snapshots.dataset);
+    if (snapshotOwner) {
+      snapshotOwner.children.push(snapshots);
+    } else {
+      topNodes.push(snapshots);
+    }
+  }
   let ratioText = '';
   if (rootDataset && hasReading(rootDataset.compressRatio)) {
     ratioText = `compressed ${rootDataset.compressRatio.toFixed(2)}x`;
@@ -1377,8 +1388,8 @@ function labelTimeText(label, when) {
   return dayText(when);
 }
 
-// The dataset's snapshots under one node in its pool, closed to begin with, one node
-// per label under it; null when it has none.
+// The dataset's snapshots under one node, which datasetsNode() places under that
+// dataset, closed to begin with, one node per label under it; null when it has none.
 function snapshotsNode(status) {
   const snapshots = status.snapshots;
   if (snapshots.list.length === 0) {

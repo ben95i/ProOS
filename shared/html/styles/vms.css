@@ -130,7 +130,7 @@
   color: var(--yellow-ind);
 }
 
-/* the switch, a reboot-only guest's Reboot or a view-only guest's Read/Only label */
+/* the switch, a reboot-only guest's Reboot or a view-only guest's View only label */
 .vms__tile-controls {
   display: flex;
   align-items: center;
@@ -259,24 +259,18 @@ html.theme-light .button.vms__reboot {
   pointer-events: none;
 }
 
-/* a view-only guest's Read/Only label: no face, outline or pill, straight on the tile's
-   background, its icon and text centred where a Reboot button's are, in the state line's
-   grey so it reads as a note rather than a control */
+/* a view-only guest's View only label: no face, outline or pill, straight on the tile's
+   background, centred where a Reboot button's text is, at the VM / LXC line's size and in
+   the state line's grey so it reads as a note rather than a control */
 .vms__readonly {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
   justify-content: center;
   height: var(--vms-control-height);
-  font-size: 18px;
+  font-size: var(--vms-text-size);
   color: var(--vms-sub-color);
   text-shadow: 0 2px 2px rgba(0, 0, 0, 0.5);
-}
-
-/* the text and icon at 18px, as Reboot's, not the 22px every element takes (main.css) */
-.vms__readonly .button__text,
-.vms__readonly i {
-  font-size: 18px;
 }
 
 /* Close, Back and Refresh, the backup wizard's row */

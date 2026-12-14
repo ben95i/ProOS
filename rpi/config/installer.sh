@@ -239,13 +239,6 @@ if [ ! -e "/etc/systemd/system/proinit.service" ]; then
 fi
 
 ## System-D Services
-# The LED programs pixelserver replaced
-for retiredUnit in rpi-fcproxy rpi-opcserver rpi-mp4toleds; do
-  if [ -e "/etc/systemd/system/$retiredUnit.service" ]; then
-    systemctl stop "$retiredUnit"
-    rm -f "/etc/systemd/system/$retiredUnit.service"
-  fi
-done
 chmod -fR 644 $TMPDIR/systemd/*.timer
 chown -fR root:root $TMPDIR/systemd/*.timer
 chmod -fR 644 $TMPDIR/systemd/*.service

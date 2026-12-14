@@ -122,15 +122,6 @@ build "LED Pixel Server" "$LED_EF/pixelserver.cpp" "$LED_EF/pixelserver" \
 archive_deps $SHARED_DEPS
 SHARED_DEPS=""
 
-# The programs pixelserver replaced, and their archived sources
-for retiredProgram in opcserver fcproxy mp4toleds writecolor textscroll maze oscope spectro \
-                      noise orbits miami stripes chase; do
-  rm -f "$LED_EF/$retiredProgram" "$SRC_BKP/$retiredProgram.cpp"
-done
-for retiredSource in opcclient.cpp opcclient.h opcspeed.h httpapiserver.cpp httpapiserver.h; do
-  rm -f "$SRC_BKP/$retiredSource"
-done
-
 ## GPIO / Serial Tools ################################
 #    description                    name        flags        libs
 tool "GPO Pin Control Program"      gposerver   ""           "-lgpiodcxx"

@@ -12,19 +12,25 @@
 # number, so the file IDs Samba reports change, and with the default serverino
 # the client then fails with "Stale file handle" (ESTALE) until it remounts.
 # noserverino makes the client number the inodes itself (hard links then show
-# as separate files). nohandlecache on Archive also stops it caching the share
-# root's handle, whose contents change completely on attach.
+# as separate files).
+#
+# nohandlecache, on every share: the client otherwise keeps a directory's
+# handle and its listing cached under a directory lease, and Samba does not
+# always break that lease when another client or a program on the server adds
+# a file, so new files stayed hidden here for minutes, even after a refresh.
+# Without it each listing is read from the server (on Archive it also stops the
+# share root's handle being cached, whose contents change completely on attach).
 #
 # <key>     <options>  <location>
 #
-Data      -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700   ://files.home/Data
-Media     -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700   ://files.home/Media
-Scratch   -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700   ://files.home/Scratch
-Cameras   -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700   ://files.home/Cameras
-Games     -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700   ://files.home/Games
-MP3s      -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700   ://files.home/MP3s
-External  -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,noserverino   ://files.home/External
-GSync     -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,noserverino   ://files.home/GSync
-RAM       -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700   ://files.home/RAM
+Data      -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,nohandlecache   ://files.home/Data
+Media     -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,nohandlecache   ://files.home/Media
+Scratch   -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,nohandlecache   ://files.home/Scratch
+Cameras   -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,nohandlecache   ://files.home/Cameras
+Games     -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,nohandlecache   ://files.home/Games
+MP3s      -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,nohandlecache   ://files.home/MP3s
+External  -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,noserverino,nohandlecache   ://files.home/External
+GSync     -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,noserverino,nohandlecache   ://files.home/GSync
+RAM       -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,nohandlecache   ://files.home/RAM
 Archive   -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,noserverino,nohandlecache   ://files.home/Archive
-Snapshots -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,noserverino   ://files.home/Snapshots
+Snapshots -fstype=cifs,rw,credentials=/root/smb.credentials,iocharset=utf8,vers=3.1.1,soft,echo_interval=5,handletimeout=5000,uid=1000,gid=1000,dir_mode=0700,noserverino,nohandlecache   ://files.home/Snapshots
