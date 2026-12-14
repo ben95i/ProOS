@@ -594,27 +594,64 @@ export function markSwatches(swatchStates) {
   });
 }
 
-// the track of an icon slider with a resting value, marked on it (dropdowns.css)
-const ICON_SLIDER_REST_CLASS = 'icon-slider__track--rest';
+// the icon riding on a slider's thumb (dropdowns.css)
+const THUMB_ICON_CLASS = 'slider-thumb-icon';
+// the part of the slider's range from which its thumb shows the high icon: halfway
+const THUMB_ICON_HIGH_FRACTION = 0.5;
+// the input's own value property, which addThumbIcon() wraps on each slider it is given
+const INPUT_VALUE_PROPERTY = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
 
-// A wide slider (.slider-wide) between two icons, the low end's on its left and the high
-// end's on its right, built as nodes for a menu row or a window. With `rest` given, a
-// line marks that value on the track, and a drag that comes within `snap` steps of it
-// lands on it, so the value is easy to find again. `trackClass`, if given, is added to the
-// slider's track (.slider-wide_container) to size it. Answers { container, slider }; the
-// caller adds its own listeners, which see the value after any snap.
-// makeIconSlider({ low: { icon: 'fad fa-turtle', title: 'Slower' },
-//   high: { icon: 'fad fa-rabbit-fast', title: 'Faster' },
-//   min: 0, max: 255, step: 1, value: 128, rest: 128, snap: 6, trackClass: 'pixels__slider' })
+// Puts an icon on a wide slider's thumb, centred on it wherever it is dragged: the low
+// icon on the bottom half of the range, the high icon from halfway up. `container` is the
+// slider's .slider-wide_container, which the icon is placed in. The icon follows the
+// slider while it is dragged and when code sets its value.
+// addThumbIcon(row, slider, { low: 'fad fa-lightbulb', high: 'fad fa-lightbulb-on' })
+export function addThumbIcon(container, slider, icons) {
+  const thumbIcon = makeElement('span', THUMB_ICON_CLASS);
+  const iconElement = makeElement('i', icons.low);
+  thumbIcon.appendChild(iconElement);
+  container.appendChild(thumbIcon);
+  const followSlider = () => {
+    const sliderMin = Number(slider.min);
+    const sliderRange = Number(slider.max) - sliderMin;
+    const valueFromMin = Number(slider.value) - sliderMin;
+    let valueFraction = 0;
+    if (sliderRange > 0) {
+      valueFraction = valueFromMin / sliderRange;
+    }
+    container.style.setProperty('--thumb-fraction', String(valueFraction));
+    let iconClass = icons.low;
+    if (valueFraction >= THUMB_ICON_HIGH_FRACTION) {
+      iconClass = icons.high;
+    }
+    if (iconElement.className !== iconClass) {
+      iconElement.className = iconClass;
+    }
+  };
+  // a value set by code fires no event, so the slider's own value property is wrapped
+  Object.defineProperty(slider, 'value', {
+    configurable: true,
+    get() {
+      return INPUT_VALUE_PROPERTY.get.call(slider);
+    },
+    set(newValue) {
+      INPUT_VALUE_PROPERTY.set.call(slider, newValue);
+      followSlider();
+    }
+  });
+  slider.addEventListener('input', followSlider);
+  followSlider();
+}
+
+// A wide slider (.slider-wide) in its track (.slider-wide_container), with `icons` on its
+// thumb (addThumbIcon()), built as nodes for a window. `trackClass`, if given, is added to
+// the track to size it. Answers { container, slider }; the caller adds its own listeners.
+// makeIconSlider({ icons: { low: 'fad fa-turtle', high: 'fad fa-rabbit-fast' },
+//   min: 0, max: 255, step: 1, value: 255, trackClass: 'pixels__slider' })
 export function makeIconSlider(config) {
-  const container = makeElement('div', 'icon-slider');
-  const lowIcon = makeElement('i', `icon-slider__icon ${config.low.icon}`);
-  lowIcon.title = config.low.title;
-  const highIcon = makeElement('i', `icon-slider__icon ${config.high.icon}`);
-  highIcon.title = config.high.title;
-  const track = makeElement('div', 'slider-wide_container icon-slider__track');
+  const container = makeElement('div', 'slider-wide_container');
   if (config.trackClass) {
-    track.classList.add(config.trackClass);
+    container.classList.add(config.trackClass);
   }
   const slider = makeElement('input', 'slider-wide');
   slider.type = 'range';
@@ -622,23 +659,8 @@ export function makeIconSlider(config) {
   slider.max = config.max;
   slider.step = config.step;
   slider.value = config.value;
-  track.appendChild(slider);
-  const hasRest = Number.isFinite(config.rest);
-  if (hasRest) {
-    const sliderRange = config.max - config.min;
-    const restFromMin = config.rest - config.min;
-    const restFraction = restFromMin / sliderRange;
-    track.classList.add(ICON_SLIDER_REST_CLASS);
-    track.style.setProperty('--icon-slider-rest', String(restFraction));
-    // registered before the caller's listeners, so they see the snapped value
-    slider.addEventListener('input', () => {
-      const distanceFromRest = Math.abs(Number(slider.value) - config.rest);
-      if (distanceFromRest <= config.snap) {
-        slider.value = config.rest;
-      }
-    });
-  }
-  container.append(lowIcon, track, highIcon);
+  container.appendChild(slider);
+  addThumbIcon(container, slider, config.icons);
   return { container, slider };
 }
 

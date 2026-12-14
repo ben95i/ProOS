@@ -12,9 +12,9 @@ systemctl restart rpi-gposerver
 
 ## LED Controller
 LEDTYPE=`cat /opt/rpi/ledtype.txt`
+systemctl set-environment rpi_ledoutput=fadecandy ## through fcserver
 systemctl set-environment rpi_ledtype=$LEDTYPE
 systemctl restart rpi-fcserver
-systemctl restart rpi-fcproxy
-systemctl restart rpi-mp4toleds
+systemctl restart rpi-pixelserver
 
 exit

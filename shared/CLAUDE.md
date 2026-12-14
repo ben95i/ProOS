@@ -65,7 +65,7 @@ All menu code is in `dropdowns.js` (`styles/dropdowns.css`). Menus are filled fr
 | --- | --- |
 | `grnind` · `ylwind` · `blkind` · `redind` · `noind` | A label with a status indicator (or none); sends the row's command for `cmd~` rows |
 | `toggle` | `ToggleSwitch` from the device's 1 / 0; sends `<command>on` / `<command>off` |
-| `slider` · `slidercust` | 0–255 / 1–255; sends `<command>_set_<n>` while sliding, throttled to `SLIDER_MS` (120 ms), the release value always last |
+| `slider` · `slidercust` | 0–255 / 1–255, the bulbs on the thumb (dim on the bottom half, bright from halfway); sends `<command>_set_<n>` while sliding, throttled to `SLIDER_MS` (120 ms), the release value always last |
 | `on` · `off` · `pause` | Sends the row's command |
 | `chk` | A browser-side setting kept in `localStorage`; sends nothing |
 | `room` | Switches room and restarts the room status |
@@ -73,7 +73,7 @@ All menu code is in `dropdowns.js` (`styles/dropdowns.css`). Menus are filled fr
 | `link` | Opens a URL |
 | `ledeffectmenu` · `relaxmenu` · `relaxactive` · `relaxstop` | LED effects, relax sounds |
 | `pixelsmore` | Opens the Pixels window through the `openPixels` hook (server only) |
-| `pixelsbrightness` · `pixelsspeed` | The Pixels Control menu's sliders between their icons (`PIXELS_SLIDERS`); send `fc_set_<n>` / `fc_speed_set_<n>` as a `slider` row does |
+| `pixelsbrightness` · `pixelsspeed` | The Pixels Control menu's sliders, drawn as a `slider` row with their own thumb icons (`PIXELS_SLIDERS`); send `fc_set_<n>` / `fc_speed_set_<n>` |
 
 ## Page features
 
@@ -97,7 +97,7 @@ Every top bar icon takes the `.nav-icon` class, which sets its size and spacing 
 ### Pixels
 
 - **Colors**: the colour prompt, sending `leds hex …`.
-- **Control**: Off, Pause, a brightness slider (`fc_set_<n>`) and under it a speed slider (`fc_speed_set_<n>`), read together from `fc_leds` (`<brightness>~<speed>`), and on the server More..., which opens the Pixels window (`pixels.js`). Each slider sits between two icons, dim and bright bulbs, a turtle and a rabbit (`PIXELS_SLIDERS` in `dropdowns.js`, drawn by `makeIconSlider()` in `utils.js`), so the menu is drawn wider than its button. The speed's middle, 128 (`PIXELS_SPEED_REAL`), is real speed: a line marks it, and a drag within 6 of it lands on it; left slows the effects down, right speeds them up (`rpi/effects/opcspeed.h`, see `../README.md`, *Effect speed*). A Pi deployed before the speed answers no speed, and its slider is left off. The Pixels window lists every LED host from `fc_host_list` and asks each for `fc_host_status` at once, so one host being down holds up nothing. Each host gets its own labelled Brightness and Speed sliders with the same icons (`fc_host_set_<n>`, `fc_host_speed_set_<n>`, throttled); a host that gives no speed shows its Speed greyed at real speed. Refresh re-reads the list and statuses and updates the boxes in place while the host list is unchanged.
+- **Control**: Off, Pause, a brightness slider (`fc_set_<n>`) and under it a speed slider (`fc_speed_set_<n>`), read together from `fc_leds` (`<brightness>~<speed>`), and on the server More..., which opens the Pixels window (`pixels.js`). Both sliders span the menu, which is its button's width as the Floor lamp's is, and each thumb carries its icon, centred on it: a dim bulb, bright from halfway up, and a turtle, a rabbit from halfway up (`PIXELS_SLIDERS` in `dropdowns.js`, `addThumbIcon()` in `utils.js`). The speed runs from the slowest at the left end up to real speed at the right end, 255 (`PIXELS_SPEED_REAL`), where it starts; nothing runs faster than real speed (`rpi/effects/effectspeed.h`, see `../README.md`, *Effect speed*). A Pi deployed before the speed answers no speed, and its slider is left off. The Pixels window lists every LED host from `fc_host_list` and asks each for `fc_host_status` at once, so one host being down holds up nothing. Each host gets its own Brightness and Speed sliders, told apart by the same thumb icons with no label text (`makeIconSlider()`) (`fc_host_set_<n>`, `fc_host_speed_set_<n>`, throttled); a host that gives no speed shows its Speed greyed at real speed. Refresh re-reads the list and statuses and updates the boxes in place while the host list is unchanged.
 - **Animated**: the effects in `LED_EFFECTS` (`showLedEffectMenu()`); TextScroll opens the LED text scroller. The server picks Shuffle from `ledShuffle`, so every host plays the same effect.
 
 Effects, Off, Pause and the scroller go through `sendLeds()` in `dropdowns.js`, which names any LED host that did not answer.
@@ -211,7 +211,7 @@ Everything is read through `/api/svrcmd`, each command into its own `ram/<comman
 
 - **Humidity / Temperature**: thermometers for a source room picked from the rooms whose config has a `climate` (`climateRoomConfigs()`), kept in `localStorage` `thermo-source` (default: the first such room). Missing readings or `NA` show `--`.
 - **Thermostat**: the setpoint, the mode menu (Heat, Cool, Off) and the fan menu (Auto, On). Each menu opens only after a fresh status read. A setpoint press shows at once and is sent through `requestThrottle` at most every 600 ms, the last value always; a press still pending is sent when the window closes. With no status, Up / Down are off.
-- **Settings**: the display's text colour (8 of the thermostat's 15, `lr-thermo1_color_set_<n>`), its resting backlight (0–255 slider, at most every 250 ms, `lr-thermo1_backlight_set_<n>`), and a read-out box switching between `lr-thermo1_status` and `lr-thermo1_log`.
+- **Settings**: the display's text colour (8 of the thermostat's 15, `lr-thermo1_color_set_<n>`), its resting backlight (0–255 slider with the bulbs on its thumb, at most every 250 ms, `lr-thermo1_backlight_set_<n>`), and a read-out box switching between `lr-thermo1_status` and `lr-thermo1_log`.
 
 It reads `lr-thermo1` (plus `roomth` for a bedroom source) on opening and 5 s after each read lands (`THERMO_POLL_MS`), in both views. The polling pauses with the activity timer (`pauseThermoRefresh()` / `resumeThermoRefresh()`). All thermostat requests share one queue (`picoRequestQueue()`). Being offline is reported as Not connected, and a refusal (setpoint out of range, cool while the sensor has failed) as an exception.
 
@@ -456,7 +456,7 @@ Each feature bigger than a room button is its own module; anything two modules n
 | Pico | `picoRequestQueue(target)`, `picoReplyError(reply, xmitPrefix, offlineText)` with `PICO_REFUSED`, `PICO_NO_REPLY`, `PICO_CMD_ERROR`, `parsePicoNumber`, `readPicoLog` |
 | Files | `fileURL`, `readFile`, `writeFile` (retried after 250 and 750 ms on a dropped connection or 502–504), `savePOST`, `sendFileBeacon`, `reportFileFailure(what)` |
 | Text | `splitMenuData`, `fileRows`, `cleanString`, `boundedText`, `splitByDelimiter`, `isNumeric`, `uptimeText`, `sizeText`, `fahrenheit`, `fahrenheitText`, `cpuShortName`, `menuRow`, `indicator` |
-| DOM | `html` tag, `makeElement`, `svgElement`, `promptWindow` (with `SNAPPED_WINDOW_CLASS`, `SETTINGS_WINDOW_CLASS` or `EVEN_WINDOW_CLASS`), `TRIMMED_TEXT_CLASS`, `swatchesTemplate`, `markSwatches`, `makeIconSlider` (a wide slider between a low and a high icon, with an optional resting value it marks and snaps to), `onButtons`, `setSpinner`, `showSpinner`, `classDisplay`, `setDisplayById`, `GoToExtPage` |
+| DOM | `html` tag, `makeElement`, `svgElement`, `promptWindow` (with `SNAPPED_WINDOW_CLASS`, `SETTINGS_WINDOW_CLASS` or `EVEN_WINDOW_CLASS`), `TRIMMED_TEXT_CLASS`, `swatchesTemplate`, `markSwatches`, `makeIconSlider` and `addThumbIcon` (a wide slider whose thumb carries an icon, low or high by its level), `onButtons`, `setSpinner`, `showSpinner`, `classDisplay`, `setDisplayById`, `GoToExtPage` |
 | Buttons | `registerListeners`, `dispatchRegisteredListener`, `gridButtonTemplate`, `dropdownButtonTemplate`, `closeButtonTemplate` (keeps the newest `onClose` when redrawn), `textBoxTemplate`, `windowTitleTemplate`, `setWindowTitle` |
 | Colour | `hexToRgb`, `rgbToHex`, `hsvToRgb`, `rgbToHsv`, `mapNumber` |
 | Search and drag | `searchRowElement`, `searchTerm`, `searchMatches`, `DragSort` |

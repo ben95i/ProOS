@@ -40,7 +40,7 @@ PURGE_INSTALLED() {
   fi
 }
 
-## OpenCV: mp4toleds links only the core and videoio modules
+## OpenCV: pixelserver links only the core and videoio modules
 if IS_INSTALLED libopencv-dev; then
   echo "Replacing libopencv-dev with the core and videoio modules..."
   aptListFiles=$(ls /var/lib/apt/lists/*_Packages 2>/dev/null)

@@ -1,28 +1,18 @@
-// orbits.cpp - two counter-rotating glow orbs for an Open Pixel Control server.
+// orbits.cpp - two counter-rotating glow orbs.
 //
-// Sprites are generated procedurally at startup (no PNG assets, no stb_image).
+// Sprites are generated procedurally when the effect starts (no PNG assets).
 // Each orb slowly fades to a new palette colour, holds it, then moves on.
-//
-// build: g++ -std=c++17 -O2 orbits.cpp ledlayout.cpp opcclient.cpp -o orbits -pthread
-// usage: ./orbits 93ringinv [orbit-speed] [dot-size]
 
-#include "ledlayout.h"
-#include "opcclient.h"
+#include "effect.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <iostream>
+#include <stdexcept>
 #include <string>
-#include <thread>
 #include <vector>
 
-// --- NETWORK / TIMING ---
-constexpr const char* TARGET_NETWORK_HOST = "127.0.0.1";
-constexpr int TARGET_NETWORK_PORT = 7890;
-constexpr int REQUIRED_TARGET_FPS = 60;
+namespace {
 
 // --- MOTION ---
 constexpr float SCENE_CENTER_X = 0.5f;
@@ -165,7 +155,7 @@ inline float smoothStepCurve(float linearRatio) {
 
 // Standard HSB/HSV to 8-bit RGB, matching the convention used by the other
 // effects in this project.
-ColorValues convertHsvToRgb(float hueDegrees, float saturation, float brightness) {
+inline ColorValues convertHsvToRgb(float hueDegrees, float saturation, float brightness) {
     hueDegrees = std::fmod(hueDegrees, 360.0f);
     if (hueDegrees < 0.0f) hueDegrees += 360.0f;
 
@@ -195,7 +185,7 @@ ColorValues convertHsvToRgb(float hueDegrees, float saturation, float brightness
 //
 // Time arrives as a double: a float count of seconds loses its fine steps after
 // about a day of running, which showed as stepped fades and a stuttering orbit.
-ColorValues resolvePaletteColor(double elapsedSeconds, int paletteOffset) {
+inline ColorValues resolvePaletteColor(double elapsedSeconds, int paletteOffset) {
     constexpr double fullCycleSeconds = COLOR_HOLD_SECONDS + COLOR_FADE_SECONDS;
 
     const long long cyclesCompletedTotal = static_cast<long long>(elapsedSeconds / fullCycleSeconds);
@@ -286,66 +276,45 @@ public:
 };
 
 // ---------------------------------------------------------------------------
-int main(int argumentCount, char** argumentValues) {
-    LedLayout operationalLayout;
-    const std::string providedArgumentData = (argumentCount > 1) ? argumentValues[1] : "8x8";
-    operationalLayout.parseArgument(providedArgumentData);
+// Effect
+// ---------------------------------------------------------------------------
+class OrbitsEffect : public Effect {
+public:
+    explicit OrbitsEffect(const LedLayout& layout)
+        : layoutPixels(layout.getPixels()),
+          sceneColorBuffer(layoutPixels.size(), ColorValues{0, 0, 0}),
+          outgoingOpcPayload(layout.getFrameBytes(), 0) {
+        if (layoutPixels.empty()) {
+            throw std::invalid_argument("layout produced no pixels, nothing to render");
+        }
+        glowSprite.generateTexture(SPRITE_RESOLUTION);
 
-    const float orbitSpeed = (argumentCount > 2) ? std::strtof(argumentValues[2], nullptr)
-                                                 : KINETIC_ORBIT_SPEED;
-    const float renderedDotSize = (argumentCount > 3) ? std::strtof(argumentValues[3], nullptr)
-                                                      : RENDERED_DOT_SIZE;
-    if (renderedDotSize <= 0.0f) {
-        std::cerr << "Dot size must be greater than zero\n";
-        return 1;
+        // Precompute the byte offset for every LED so the send loop is a plain copy.
+        payloadByteOffsets.reserve(layoutPixels.size());
+        for (const LedPixel& physicalSystemPixel : layoutPixels) {
+            payloadByteOffsets.push_back(static_cast<size_t>(physicalSystemPixel.opcIndex) * 3);
+        }
     }
 
-    // Single snapshot of the layout: the geometry never changes after parsing,
-    // so there is no reason to lock the mutex and copy the vector again.
-    const std::vector<LedPixel> layoutPixels = operationalLayout.getPixels();
-    if (layoutPixels.empty()) {
-        std::cerr << "Layout produced no pixels, nothing to render\n";
-        return 1;
+    void run(EffectContext& context) override {
+        // the animation's time, run at the speed the website sets
+        EffectClock effectClock(context);
+        FrameTimer frameTimer(FRAME_PERIOD_60_FPS);
+
+        do {
+            drawFrame(effectClock.elapsedSeconds());
+            context.showFrame(outgoingOpcPayload);
+        } while (frameTimer.waitForNextFrame(context));
     }
 
-    OPCClient masterNetworkClient(TARGET_NETWORK_HOST, TARGET_NETWORK_PORT);
-    const SceneRenderer graphicalRenderer;
-
-    RadialGlowSprite glowSprite;
-    glowSprite.generateTexture(SPRITE_RESOLUTION);
-
-    std::vector<ColorValues> sceneColorBuffer(layoutPixels.size(), ColorValues{0, 0, 0});
-
-    // Precompute the byte offset for every LED so the send loop is a plain copy.
-    int maximumObservedHardwareIndex = 0;
-    for (const LedPixel& physicalSystemPixel : layoutPixels) {
-        maximumObservedHardwareIndex = std::max(maximumObservedHardwareIndex, physicalSystemPixel.opcIndex);
-    }
-    std::vector<size_t> payloadByteOffsets;
-    payloadByteOffsets.reserve(layoutPixels.size());
-    for (const LedPixel& physicalSystemPixel : layoutPixels) {
-        payloadByteOffsets.push_back(static_cast<size_t>(physicalSystemPixel.opcIndex) * 3);
-    }
-
+private:
+    // Draws both orbs at `totalElapsedApplicationSeconds` of animation into the payload.
     // Every mapped index is rewritten each frame and unmapped ones stay dark,
     // so the payload only needs zeroing once.
-    std::vector<uint8_t> outgoingOpcPayload(static_cast<size_t>(maximumObservedHardwareIndex + 1) * 3, 0);
-
-    std::cout << "Orbiting " << layoutPixels.size() << " LEDs at " << REQUIRED_TARGET_FPS
-              << "fps (speed " << orbitSpeed << ", dot " << renderedDotSize << ")\n";
-
-    using SteadyClock = std::chrono::steady_clock;
-    const auto framePeriod = std::chrono::nanoseconds(1000000000LL / REQUIRED_TARGET_FPS);
-    auto nextFrameDeadline = SteadyClock::now();
-    // the animation's time, run at the speed the website sets
-    EffectClock effectClock(masterNetworkClient);
-
-    while (true) {
-        const double totalElapsedApplicationSeconds = effectClock.elapsedSeconds();
-
+    void drawFrame(double totalElapsedApplicationSeconds) {
         std::fill(sceneColorBuffer.begin(), sceneColorBuffer.end(), ColorValues{0, 0, 0});
 
-        const double orbitAngleRadians = totalElapsedApplicationSeconds * static_cast<double>(orbitSpeed);
+        const double orbitAngleRadians = totalElapsedApplicationSeconds * static_cast<double>(KINETIC_ORBIT_SPEED);
         const float orbitCosine = static_cast<float>(std::cos(orbitAngleRadians));
         const float orbitSine = static_cast<float>(std::sin(orbitAngleRadians));
 
@@ -360,9 +329,9 @@ int main(int argumentCount, char** argumentValues) {
             resolvePaletteColor(totalElapsedApplicationSeconds, SECOND_ORB_PALETTE_OFFSET);
 
         graphicalRenderer.drawSpriteBlended(layoutPixels, sceneColorBuffer, glowSprite, firstOrbColor,
-                                            calculatedOrbPositionX1, calculatedOrbPositionY1, renderedDotSize);
+                                            calculatedOrbPositionX1, calculatedOrbPositionY1, RENDERED_DOT_SIZE);
         graphicalRenderer.drawSpriteBlended(layoutPixels, sceneColorBuffer, glowSprite, secondOrbColor,
-                                            calculatedOrbPositionX2, calculatedOrbPositionY2, renderedDotSize);
+                                            calculatedOrbPositionX2, calculatedOrbPositionY2, RENDERED_DOT_SIZE);
 
         for (size_t arrayTransferIndex = 0; arrayTransferIndex < layoutPixels.size(); ++arrayTransferIndex) {
             const size_t targetVectorBaseIndex = payloadByteOffsets[arrayTransferIndex];
@@ -371,15 +340,18 @@ int main(int argumentCount, char** argumentValues) {
             outgoingOpcPayload[targetVectorBaseIndex + 1] = sourceColor.greenIntensity;
             outgoingOpcPayload[targetVectorBaseIndex + 2] = sourceColor.blueIntensity;
         }
-
-        masterNetworkClient.sendPixelPayload(0, outgoingOpcPayload.data(), outgoingOpcPayload.size());
-
-        // Accumulated deadline keeps the true frame rate at 60, not 62.5, and
-        // resynchronises rather than spiralling if a frame runs long.
-        nextFrameDeadline += framePeriod;
-        const auto rightNow = SteadyClock::now();
-        if (nextFrameDeadline < rightNow) nextFrameDeadline = rightNow;
-        std::this_thread::sleep_until(nextFrameDeadline);
     }
-    return 0;
+
+    const std::vector<LedPixel>& layoutPixels;
+    const SceneRenderer graphicalRenderer{};
+    RadialGlowSprite glowSprite;
+    std::vector<ColorValues> sceneColorBuffer;
+    std::vector<size_t> payloadByteOffsets;
+    std::vector<uint8_t> outgoingOpcPayload;
+};
+
+}  // namespace
+
+std::unique_ptr<Effect> makeOrbitsEffect(const LedLayout& layout, const EffectArguments&) {
+    return std::make_unique<OrbitsEffect>(layout);
 }

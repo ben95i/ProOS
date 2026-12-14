@@ -18,7 +18,7 @@ const PIXELS_EFFECT_NAMES = new Map(LED_EFFECTS);
 
 // One host's commands (nodeapi/ledparser.js), with its name as the second argument:
 //   fc_host_status -> { effect: "maze", state: "active", color: null, brightness: 128,
-//                       speed: 128 }
+//                       speed: 255 }
 //   fc_host_set_120 -> "OK" (the brightness), fc_host_speed_set_64 -> "OK" (the speed)
 // Anything else means the host did not answer. speed is null from a Pi deployed before it.
 const PIXELS_STATUS_CMD = 'fc_host_status';
@@ -64,7 +64,7 @@ const PIXELS_LEVEL_STEP = 1;
 
 // Each host's sliders, in box order: the status field it shows, the command that sets it
 // (<setCommand>_<level>), and where it rests while the host gives no level. Labels and
-// icons are the Control menu's (PIXELS_SLIDERS in dropdowns.js).
+// thumb icons are the Control menu's (PIXELS_SLIDERS in dropdowns.js).
 const PIXELS_LEVELS = [
   {
     key: 'brightness',
@@ -227,7 +227,7 @@ function pixelsShowMessage(pixelsWindow, text, isError) {
   pixelsWindow.hostList.appendChild(message);
 }
 
-// One host's box: name over state line and page link, above a labelled slider per level
+// One host's box: name over state line and page link, above a slider per level
 // (brightness, speed), greyed until its status is read. Built node by node, as names and
 // URLs are file text.
 // Answers { name, url, box, stateLine, stateKey, levels, readSeq }, levels holding
@@ -271,29 +271,24 @@ function pixelsHostBox(pixelsWindow, host, hostIndex) {
   return hostControls;
 }
 
-// One level's part of a host's box: its label over its slider between the slider's two
-// icons, the slider sending while dragged and once more on release.
+// One level's part of a host's box: its slider, its thumb showing the level's icons in
+// place of a label (the label kept for screen readers), sending while dragged and once
+// more on release.
 // Answers { level, item, slider, slideFrame, dragging, saveSeq }.
 function pixelsLevelControls(pixelsWindow, hostControls, level) {
   const item = makeElement('div', 'pixels__level');
-  const levelHead = makeElement('div', 'settings-box__head pixels__level-head');
-  const levelLabel = makeElement('span', 'pixels__level-label');
-  levelLabel.textContent = level.slider.label;
-  levelHead.appendChild(levelLabel);
   const iconSlider = makeIconSlider({
-    low: level.slider.low,
-    high: level.slider.high,
+    icons: level.slider.icons,
     min: PIXELS_LEVEL_MIN,
     max: PIXELS_LEVEL_MAX,
     step: PIXELS_LEVEL_STEP,
     value: level.noLevel,
-    rest: level.slider.rest,
-    snap: level.slider.snap,
     trackClass: 'pixels__slider'
   });
   const slider = iconSlider.slider;
   slider.disabled = true;
-  item.append(levelHead, iconSlider.container);
+  slider.setAttribute('aria-label', level.slider.label);
+  item.appendChild(iconSlider.container);
   const levelControls = {
     level: level,
     item: item,

@@ -1,8 +1,8 @@
-// opcutils.h — code shared between opcserver.cpp and fcproxy.cpp
+// opcutils.h — what pixelserver's outputs and control server share
 //
-// Covers the OPC wire protocol, socket plumbing, signal handling, the
-// perceptual brightness curve, the effect speed's message and frame blending,
-// and the spatiotemporal dithering pipeline.
+// Covers the OPC header written to fcserver, socket plumbing, signal handling,
+// the perceptual brightness curve, frame blending, frame pacing and the
+// spatiotemporal dithering pipeline.
 
 #pragma once
 
@@ -12,7 +12,6 @@
 #include <cstdint>
 #include <vector>
 
-#include "opcspeed.h"
 
 namespace opcutils {
 
@@ -23,29 +22,6 @@ namespace opcutils {
 constexpr size_t OPC_HEADER_LEN = 4;
 constexpr uint8_t OPC_COMMAND_SET_PIXELS = 0;
 constexpr size_t OPC_MAX_PAYLOAD = 65535;
-
-struct OpcMessage {
-    uint8_t channel = 0;
-    uint8_t command = 0;
-    const uint8_t* payload = nullptr;  // valid until the next append()/compact()
-    size_t length = 0;
-};
-
-// Incremental framing over a TCP byte stream. A short read never desynchronises
-// the stream: bytes accumulate until a whole message is present.
-class OpcStreamParser {
-public:
-    void append(const uint8_t* data, size_t length);
-    bool next(OpcMessage& message);
-    void compact();
-    size_t buffered() const { return buffer_.size() - parseOffset_; }
-    bool overflowed() const { return buffered() > (OPC_HEADER_LEN + OPC_MAX_PAYLOAD + 65536); }
-    void reset();
-
-private:
-    std::vector<uint8_t> buffer_;
-    size_t parseOffset_ = 0;
-};
 
 // Fills a 4-byte OPC header for a set-pixels message.
 void writePixelHeader(uint8_t header[OPC_HEADER_LEN], uint8_t channel, size_t payloadLength);
@@ -60,12 +36,6 @@ bool setSocketNoDelay(int socketDescriptor);
 // Writes the whole buffer, retrying on partial writes, EINTR and EAGAIN.
 // Returns false on a real error, a closed peer or timeout expiry.
 bool sendAll(int socketDescriptor, const void* data, size_t length, int timeoutMs = 2000);
-
-// Sends the effect speed (opcspeed.h) to one connected effect. Never waits: the
-// effects read their socket every frame, so a full one means the peer is not
-// an effect that follows the speed, and the message is left out. Returns true
-// when the whole message went.
-bool sendSpeedLevel(int socketDescriptor, int speedLevel);
 
 // hostOrderAddress: INADDR_LOOPBACK or INADDR_ANY. Returns -1 on failure.
 int createListenSocket(uint32_t hostOrderAddress, uint16_t port, int backlog);
@@ -191,7 +161,7 @@ constexpr float BLEND_LIGHT_GAMMA = 2.5f;
 // what is shown at that moment over the time the change before it took, so a
 // fade ends about as the next change arrives and the steps run together. An
 // effect that changes every frame is faded over one frame, which shows as it
-// was. With smoothing off (real speed and faster) frames pass as they are.
+// was. With smoothing off (real speed) frames pass as they are.
 //
 //   FrameBlender blender;
 //   blender.takeFrame(frame, length, now, speedFactor < 1.0);      // per new frame

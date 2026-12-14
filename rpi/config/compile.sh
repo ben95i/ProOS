@@ -68,15 +68,6 @@ archive_deps() {
   return 0
 }
 
-# effect <description> <name> <flags> <libs>
-# Effect programs in $LED_EF that link ledlayout.cpp + opcclient.cpp
-effect() {
-  local desc="$1" name="$2" flags="$3" libs="$4"
-  build "$desc" "$LED_EF/$name.cpp" "$LED_EF/$name" \
-    g++ $flags "$LED_EF/$name.cpp" "$LED_EF/ledlayout.cpp" "$LED_EF/opcclient.cpp" \
-        -o "$LED_EF/$name" $libs
-}
-
 # tool <description> <name> <flags> <libs>
 # Standalone single-file programs in $SRC_BIN
 tool() {
@@ -99,56 +90,46 @@ if [ ! -e "/usr/local/include/ws2811/ws2811.h" ]; then
   )
 fi
 
-## Servers ############################################
-# opcutils holds the OPC framing, socket, brightness, blending and dither code
-# shared by opcserver and fcproxy; opcspeed.h the effect speed they share with
-# the effects.
-SHARED_DEPS="$LED_EF/opcutils.cpp $LED_EF/opcutils.h $LED_EF/opcspeed.h \
-             $LED_EF/httpapiserver.cpp $LED_EF/httpapiserver.h"
-
-build "OPC to WS2812B Program" "$LED_EF/opcserver.cpp" "$LED_EF/opcserver" \
-  g++ -std=c++17 -O3 -march=native -mtune=native \
-      "$LED_EF/opcserver.cpp" "$LED_EF/opcutils.cpp" "$LED_EF/httpapiserver.cpp" \
-      -o "$LED_EF/opcserver" -lws2811 -lpthread
-
-build "Brightness and Speed Proxy Program" "$LED_EF/fcproxy.cpp" "$LED_EF/fcproxy" \
-  g++ -std=c++17 -O3 -march=native -mtune=native \
-      "$LED_EF/fcproxy.cpp" "$LED_EF/opcutils.cpp" "$LED_EF/httpapiserver.cpp" \
-      -o "$LED_EF/fcproxy" -lpthread
-
-# opcspeed.h is archived after the effects instead: archived here, the effects
-# below would see it unchanged and keep binaries built on the old one.
-archive_deps "$LED_EF/opcutils.cpp" "$LED_EF/opcutils.h" \
-             "$LED_EF/httpapiserver.cpp" "$LED_EF/httpapiserver.h"
-SHARED_DEPS=""
-
-## LED Effects ########################################
-# Every effect links ledlayout.cpp and opcclient.cpp (which includes
-# opcspeed.h), so a change to any of them rebuilds the whole list below.
-# mp4toleds links only the OpenCV core and videoio modules, so the Pi needs
-# libopencv-core-dev and libopencv-videoio-dev rather than all of libopencv-dev
-# (whose opencv4.pc lists every module). Some of OpenCV's headers sit under the
-# multiarch path, e.g. /usr/include/arm-linux-gnueabihf/opencv4.
+## LED Pixels #########################################
+# pixelserver is one program: the effects, the videos, the output to the LEDs
+# (a Fadecandy through fcserver, or WS2812s on GPIO through the ws281x library)
+# and the control API the node API calls. Every source below is compiled into
+# it, so a change to any of them rebuilds it. The videos need only the OpenCV
+# core and videoio modules, so the Pi needs libopencv-core-dev and
+# libopencv-videoio-dev rather than all of libopencv-dev (whose opencv4.pc lists
+# every module). Some of OpenCV's headers sit under the multiarch path, e.g.
+# /usr/include/arm-linux-gnueabihf/opencv4.
 OPENCV_LIBS="-I/usr/include/opencv4 -I/usr/include/$(gcc -dumpmachine)/opencv4 \
              -lopencv_core -lopencv_videoio"
-SHARED_DEPS="$LED_EF/ledlayout.cpp $LED_EF/ledlayout.h \
-             $LED_EF/opcclient.cpp $LED_EF/opcclient.h $LED_EF/opcspeed.h"
+pixelSources=""
+for pixelModule in controlserver effectrunner effects pixeloutput fcoutput ws281xoutput \
+                   opcutils ledlayout audiocapture video \
+                   chase maze miami noise orbits oscope spectro stripes textscroll; do
+  pixelSources="$pixelSources $LED_EF/$pixelModule.cpp"
+done
+pixelHeaders=""
+for pixelHeader in controlserver effectrunner effect effectspeed pixeloutput opcutils \
+                   ledlayout audiocapture colorutils fontlibrary; do
+  pixelHeaders="$pixelHeaders $LED_EF/$pixelHeader.h"
+done
+SHARED_DEPS="$pixelSources $pixelHeaders"
 
-#      description                      name        flags                  libs
-effect "LED Text Scrolling Program"     textscroll  "-O3 -Wall"            ""
-effect "LED Maze Program"               maze        "-std=c++17 -O2"       "-pthread"
-effect "Video File to OPC Program"      mp4toleds   "-O3"                  "$OPENCV_LIBS -pthread"
-effect "O-scope LED Program"            oscope      "-O3"                  "-lasound -pthread"
-effect "Spectrogram LED Program"        spectro     "-O3"                  "-lasound -pthread"
-effect "Noise LED Program"              noise       "-O3"                  "-lm"
-effect "Orbits LED Program"             orbits      "-std=c++17 -O2"       "-lm"
-effect "Miami LED Program"              miami       "-O3"                  "-lm"
-effect "Stripes LED Program"            stripes     "-O3"                  "-lm"
-effect "Chase LED Program"              chase       "-O3"                  "-lm"
-effect "Color to OPC LED Program"       writecolor  "-O3"                  "-lm"
+build "LED Pixel Server" "$LED_EF/pixelserver.cpp" "$LED_EF/pixelserver" \
+  g++ -std=c++17 -O3 -march=native -mtune=native -Wall \
+      "$LED_EF/pixelserver.cpp" $pixelSources \
+      -o "$LED_EF/pixelserver" $OPENCV_LIBS -lws2811 -lasound -pthread
 
 archive_deps $SHARED_DEPS
 SHARED_DEPS=""
+
+# The programs pixelserver replaced, and their archived sources
+for retiredProgram in opcserver fcproxy mp4toleds writecolor textscroll maze oscope spectro \
+                      noise orbits miami stripes chase; do
+  rm -f "$LED_EF/$retiredProgram" "$SRC_BKP/$retiredProgram.cpp"
+done
+for retiredSource in opcclient.cpp opcclient.h opcspeed.h httpapiserver.cpp httpapiserver.h; do
+  rm -f "$SRC_BKP/$retiredSource"
+done
 
 ## GPIO / Serial Tools ################################
 #    description                    name        flags        libs

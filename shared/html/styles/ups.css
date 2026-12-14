@@ -1,7 +1,7 @@
 /* Automate: UPS window (ups.js), titled UPS Battery: a banner with the UPS's state over
    six reading tiles three to a row and a line of its transfers, then the Close / Back /
    Refresh row. The VMs window's width and look (vms.css): the backup wizard's
-   window, its border included, so the tiles span 398px, and as tall as its parts. Every
+   window, its border included, so the tiles span 408px, and as tall as its parts. Every
    space is --ups-gap. Until the first read lands, the server windows' loading gauge
    (loadgauge.css) stands alone in the window. */
 
@@ -9,9 +9,11 @@
   --ups-gap: 10px;
   --ups-sub-color: #a6a9ad;
   --ups-track-color: #2a2a30;
+  /* the least any text has */
+  --ups-text-size: 16px;
   display: flex;
   flex-direction: column;
-  width: 420px;
+  width: 430px;
   max-width: 96vw;
   height: auto;
   padding: var(--window-title-top) var(--ups-gap) var(--ups-gap) var(--ups-gap);
@@ -72,7 +74,7 @@
 
 .ups__banner-sub,
 .ups__banner-time {
-  font-size: 14px;
+  font-size: var(--ups-text-size);
   color: var(--ups-sub-color);
 }
 
@@ -166,7 +168,7 @@
 }
 
 .ups__tile-name {
-  font-size: 13px;
+  font-size: var(--ups-text-size);
   color: var(--ups-sub-color);
 }
 
@@ -180,7 +182,7 @@
 
 .ups__tile-sub {
   margin-top: auto;
-  font-size: 13px;
+  font-size: var(--ups-text-size);
   line-height: 1.25;
   color: var(--ups-sub-color);
 }
@@ -253,7 +255,7 @@
 
 .ups__foot-text,
 .ups__foot-text * {
-  font-size: 15px;
+  font-size: var(--ups-text-size);
 }
 
 .ups__foot-sub {

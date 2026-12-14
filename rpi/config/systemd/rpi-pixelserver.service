@@ -1,0 +1,13 @@
+[Unit]
+Description=LED Pixel Server
+Conflicts=shutdown.target
+
+[Service]
+User=root
+Type=simple
+ExecStart=/bin/bash -c "exec /opt/rpi/effects/pixelserver $rpi_ledoutput $rpi_ledtype $rpi_ledmaxbright $rpi_ledgridrotate"
+WorkingDirectory=/opt/rpi/effects
+KillSignal=SIGTERM
+TimeoutStopSec=5
+Restart=always
+RestartSec=5

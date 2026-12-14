@@ -1,21 +1,22 @@
-#include "ledlayout.h"
-#include "opcclient.h"
+// noise.cpp — drifting fractal Perlin noise in shifting colours, with dark
+// voids moving through it
 
-#include <iostream>
+#include "effect.h"
+
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
-#include <cmath>
-#include <thread>
-#include <chrono>
-#include <algorithm>
+
+namespace {
 
 // ============================================================================
 // CONSTANT DEFINITIONS
 // ============================================================================
 
-constexpr const char* OPC_SERVER_ADDRESS = "127.0.0.1";
-constexpr int OPC_SERVER_PORT = 7890;
-constexpr int TARGET_ANIMATION_FPS = 60;
+// 1000 / 60 whole milliseconds, so 62.5 frames a second, as the program before.
+// The drift moves a fixed step each frame, so this also sets its pace.
+constexpr std::chrono::milliseconds NOISE_FRAME_PERIOD(1000 / 60);
 constexpr int MILLISECONDS_PER_SECOND = 1000;
 
 constexpr float GLOBAL_NOISE_SCALE = 0.005f;
@@ -540,69 +541,48 @@ public:
 };
 
 // ============================================================================
-// MAIN APPLICATION ENTRY
+// EFFECT
 // ============================================================================
 
-int main(int argumentCount, char** argumentValues) {
-    LedLayout hardwareDisplayLayout;
-    
-    std::string layoutArgument = "8x8";
-    if (argumentCount > 1) {
-        layoutArgument = argumentValues[1];
-    }
-    hardwareDisplayLayout.parseArgument(layoutArgument);
+class NoiseEffect : public Effect {
+public:
+    explicit NoiseEffect(const LedLayout& layout)
+        : layoutPixels(layout.getPixels()),
+          layoutLogicalWidth(static_cast<float>(layout.getLogicalWidth())),
+          layoutLogicalHeight(static_cast<float>(layout.getLogicalHeight())),
+          outgoingNetworkPayloadBuffer(layout.getFrameBytes(), 0) {}
 
-    OPCClient networkPixelsClient(OPC_SERVER_ADDRESS, OPC_SERVER_PORT);
-    
-    int maximalHardwareAddressIndex = 0;
-    for (const auto& systemPixel : hardwareDisplayLayout.getPixels()) {
-        if (systemPixel.opcIndex > maximalHardwareAddressIndex) {
-            maximalHardwareAddressIndex = systemPixel.opcIndex;
-        }
-    }
-    
-    int requiredArrayCapacity = maximalHardwareAddressIndex + 1;
-    int payloadSizeInBytes = requiredArrayCapacity * 3;
-    
-    // std::vector handles dynamic memory securely, avoiding manual memory management or leaks
-    std::vector<uint8_t> outgoingNetworkPayloadBuffer(payloadSizeInBytes, 0);
+    void run(EffectContext& context) override {
+        // the animation's time, run at the speed the website sets
+        EffectClock effectClock(context);
+        FrameTimer frameTimer(NOISE_FRAME_PERIOD);
 
-    // getPixels() returns a copy of the whole list. The frame loop used to call it
-    // twice per LED and keep a reference into the temporary, which pointed at freed
-    // memory, so the layout is read once here and handed to the engine.
-    const std::vector<LedPixel> layoutPixels = hardwareDisplayLayout.getPixels();
-    float layoutLogicalWidth = static_cast<float>(hardwareDisplayLayout.getLogicalWidth());
-    float layoutLogicalHeight = static_cast<float>(hardwareDisplayLayout.getLogicalHeight());
-    
+        do {
+            double elapsedAnimationSeconds = effectClock.elapsedSeconds();
+            double elapsedMillisecondsCount = elapsedAnimationSeconds * MILLISECONDS_PER_SECOND;
+
+            visualAnimationEngine.generateFramePayload(
+                layoutPixels,
+                layoutLogicalWidth,
+                layoutLogicalHeight,
+                elapsedMillisecondsCount,
+                outgoingNetworkPayloadBuffer
+            );
+
+            context.showFrame(outgoingNetworkPayloadBuffer);
+        } while (frameTimer.waitForNextFrame(context));
+    }
+
+private:
+    const std::vector<LedPixel>& layoutPixels;
+    const float layoutLogicalWidth;
+    const float layoutLogicalHeight;
+    std::vector<uint8_t> outgoingNetworkPayloadBuffer;
     AnimationEngine visualAnimationEngine;
-    // the animation's time, run at the speed the website sets
-    EffectClock effectClock(networkPixelsClient);
-    int targetFrameDelayMilliseconds = MILLISECONDS_PER_SECOND / TARGET_ANIMATION_FPS;
-    auto frameDelayDuration = std::chrono::milliseconds(targetFrameDelayMilliseconds);
+};
 
-    // Infinite render loop
-    while (true) {
-        auto renderedFrameStartTime = std::chrono::steady_clock::now();
-        double elapsedAnimationSeconds = effectClock.elapsedSeconds();
-        double elapsedMillisecondsCount = elapsedAnimationSeconds * MILLISECONDS_PER_SECOND;
+}  // namespace
 
-        visualAnimationEngine.generateFramePayload(
-            layoutPixels,
-            layoutLogicalWidth,
-            layoutLogicalHeight,
-            elapsedMillisecondsCount, 
-            outgoingNetworkPayloadBuffer
-        );
-
-        networkPixelsClient.sendPixelPayload(
-            0, 
-            outgoingNetworkPayloadBuffer.data(), 
-            outgoingNetworkPayloadBuffer.size()
-        );
-        
-        auto nextFrameTimeTarget = renderedFrameStartTime + frameDelayDuration;
-        std::this_thread::sleep_until(nextFrameTimeTarget);
-    }
-    
-    return EXIT_SUCCESS;
+std::unique_ptr<Effect> makeNoiseEffect(const LedLayout& layout, const EffectArguments&) {
+    return std::make_unique<NoiseEffect>(layout);
 }

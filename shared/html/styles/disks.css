@@ -17,7 +17,7 @@
   --disks-muted-color: #8d8e94;
   --disks-off-color: #6f7075;
   /* every text's size: a row's name, and the least any text has */
-  --disks-text-size: 17px;
+  --disks-text-size: 16px;
   display: flex;
   flex-direction: column;
   /* 96vw of a phone's 490 px page, its border included, at least; disks.js sets the

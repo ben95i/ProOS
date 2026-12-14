@@ -1,48 +1,47 @@
-#include "ledlayout.h"
-#include "opcclient.h"
+// maze.cpp — mazes that scroll in, are solved by a glowing trail, and scroll on
+//
+// Each maze is generated for the display's own grid, drawn in a palette chosen
+// for contrast, and solved from entrance to exit, backtracking included.
 
-#include <iostream>
-#include <string>
-#include <vector>
-#include <cmath>
-#include <thread>
-#include <chrono>
+#include "effect.h"
+
 #include <algorithm>
-#include <random>
-#include <limits>
-#include <utility>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <cstdio>
+#include <limits>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
 
 // ============================================================================
 // CONSTANT DEFINITIONS
 // ============================================================================
 
-constexpr const char* OPC_SERVER_ADDRESS = "127.0.0.1";
-constexpr int OPC_SERVER_PORT = 7890;
-constexpr int MILLISECONDS_PER_SECOND = 1000;
-
 constexpr float HSB_MAXIMUM_VALUE = 100.0f;
 constexpr float RGB_MAXIMUM_VALUE = 255.0f;
 
-// Default values applied when the operator omits the matching command line flag.
-constexpr const char* DEFAULT_LED_TYPE_ARGUMENT = "8x8";
+// The settings the maze runs with: the program before took these as command line
+// options, and the website never gave any.
 constexpr int DEFAULT_COMPLEXITY_LEVEL = 7;
 constexpr float DEFAULT_SCROLL_SPEED_ROWS_PER_SECOND = 20.0f;
 constexpr float DEFAULT_HOLD_DURATION_SECONDS = 2.5f;
 constexpr float DEFAULT_SOLVE_DURATION_SECONDS = 14.0f;
-constexpr int DEFAULT_TARGET_ANIMATION_FPS = 60;
 
-// Accepted bounds for the operator supplied tuning values.
+// The complexity scale the corridor width, straightness and braiding are spread over.
 constexpr int MINIMUM_COMPLEXITY_LEVEL = 1;
 constexpr int MAXIMUM_COMPLEXITY_LEVEL = 10;
-constexpr float MINIMUM_SCROLL_SPEED_ROWS_PER_SECOND = 0.05f;
-constexpr float MAXIMUM_SCROLL_SPEED_ROWS_PER_SECOND = 400.0f;
-constexpr float MINIMUM_SOLVE_DURATION_SECONDS = 0.2f;
-constexpr float MAXIMUM_SOLVE_DURATION_SECONDS = 600.0f;
-constexpr int MINIMUM_ANIMATION_FPS = 1;
-constexpr int MAXIMUM_ANIMATION_FPS = 240;
+
+// 1000000 / 60 whole microseconds between frames, as the program before.
+constexpr std::chrono::microseconds MAZE_FRAME_PERIOD(1000000 / 60);
+
+// The longest step the animation takes in one frame, so a long stall cannot
+// teleport the trail head across the maze.
+constexpr float MAXIMUM_FRAME_STEP_SECONDS = 0.25f;
 
 // Maze geometry tuning. The corridor thickness is how many physical LEDs make up
 // one passage; thick corridors read well on large panels, one pixel corridors
@@ -1482,368 +1481,74 @@ public:
 };
 
 // ============================================================================
-// TERMINAL PREVIEW RENDERER CLASS
+// EFFECT
 // ============================================================================
 
-/**
- * @brief Draws the animation to the terminal using truecolour escape sequences.
- * Intended for tuning complexity and speed without physical hardware attached.
- * The output string is retained between frames so steady state drawing performs
- * no allocation.
- */
-class TerminalPreviewRenderer {
-private:
-    std::string reusableOutputBuffer;
-
-    static void appendIntegerValue(std::string& destinationBuffer, uint8_t inspectedValue) {
-        if (inspectedValue >= 100) {
-            destinationBuffer.push_back(static_cast<char>('0' + (inspectedValue / 100)));
-        }
-        if (inspectedValue >= 10) {
-            destinationBuffer.push_back(static_cast<char>('0' + ((inspectedValue / 10) % 10)));
-        }
-        destinationBuffer.push_back(static_cast<char>('0' + (inspectedValue % 10)));
-    }
-
+class MazeEffect : public Effect {
 public:
-    static void clearTerminalScreen() {
-        std::cout << "\x1b[2J";
-    }
+    explicit MazeEffect(const LedLayout& hardwareDisplayLayout)
+        : outgoingNetworkPayloadBuffer(hardwareDisplayLayout.getFrameBytes(), 0),
+          // Derive the discrete grid from the layout itself, so the maze sizes itself
+          // to whichever LED type was requested without any per-panel constants. Every
+          // index the render loop will use is resolved and validated right here.
+          pixelRenderTargets(buildTargets(hardwareDisplayLayout, displayGridMapper, outgoingNetworkPayloadBuffer.size())),
+          sharedRandomEngine(std::random_device{}()),
+          scrollingMazeAnimator(
+              sharedRandomEngine,
+              displayGridMapper.getGridWidth(),
+              displayGridMapper.getGridHeight(),
+              DEFAULT_COMPLEXITY_LEVEL,
+              DEFAULT_SCROLL_SPEED_ROWS_PER_SECOND,
+              DEFAULT_HOLD_DURATION_SECONDS,
+              DEFAULT_SOLVE_DURATION_SECONDS) {}
 
-    void drawPreviewFrame(const std::vector<PixelColorState>& composedGridColors,
-                          int gridWidth, int gridHeight) {
+    void run(EffectContext& context) override {
+        // the animation's time, run at the speed the website sets
+        EffectClock effectClock(context);
+        FrameTimer frameTimer(MAZE_FRAME_PERIOD);
+        double previousAnimationSeconds = effectClock.elapsedSeconds();
 
-        reusableOutputBuffer.clear();
-        reusableOutputBuffer.append("\x1b[H");
+        do {
+            const double animationSeconds = effectClock.elapsedSeconds();
+            float elapsedDeltaSeconds = static_cast<float>(animationSeconds - previousAnimationSeconds);
+            previousAnimationSeconds = animationSeconds;
+            elapsedDeltaSeconds = std::clamp(elapsedDeltaSeconds, 0.0f, MAXIMUM_FRAME_STEP_SECONDS);
 
-        for (int rowIterator = 0; rowIterator < gridHeight; ++rowIterator) {
-            const PixelColorState* rowPointer = composedGridColors.data()
-                                              + (static_cast<size_t>(rowIterator) * gridWidth);
-
-            for (int columnIterator = 0; columnIterator < gridWidth; ++columnIterator) {
-                const PixelColorState& previewColor = rowPointer[columnIterator];
-
-                reusableOutputBuffer.append("\x1b[48;2;");
-                appendIntegerValue(reusableOutputBuffer, previewColor.redIntensity);
-                reusableOutputBuffer.push_back(';');
-                appendIntegerValue(reusableOutputBuffer, previewColor.greenIntensity);
-                reusableOutputBuffer.push_back(';');
-                appendIntegerValue(reusableOutputBuffer, previewColor.blueIntensity);
-                reusableOutputBuffer.append("m  ");
-            }
-            reusableOutputBuffer.append("\x1b[0m\n");
-        }
-
-        std::cout << reusableOutputBuffer << std::flush;
-    }
-};
-
-// ============================================================================
-// COMMAND LINE OPTIONS
-// ============================================================================
-
-/**
- * @brief Every operator adjustable setting for this effect.
- */
-struct CommandLineOptions {
-    std::string ledTypeArgument = DEFAULT_LED_TYPE_ARGUMENT;
-    int complexityLevel = DEFAULT_COMPLEXITY_LEVEL;
-    float scrollSpeedRowsPerSecond = DEFAULT_SCROLL_SPEED_ROWS_PER_SECOND;
-    float holdDurationSeconds = DEFAULT_HOLD_DURATION_SECONDS;
-    float solveDurationSeconds = DEFAULT_SOLVE_DURATION_SECONDS;
-    int targetAnimationFps = DEFAULT_TARGET_ANIMATION_FPS;
-    unsigned int randomSeedValue = 0;
-    bool randomSeedWasProvided = false;
-    int gridWidthOverride = 0;
-    int gridHeightOverride = 0;
-    bool verticalAxisIsFlipped = false;
-    bool terminalPreviewEnabled = false;
-    bool helpWasRequested = false;
-};
-
-/**
- * @brief Parses argv into the options structure, mirroring the noise effect's
- * convention of taking the LED type as the first positional argument.
- */
-class CommandLineParser {
-public:
-    static void printUsageInformation(const char* executableName) {
-        std::cout
-            << "Usage: " << executableName << " [led-type] [options]\n\n"
-            << "  led-type                 LED layout passed straight to LedLayout, e.g. 8x8\n"
-            << "                           (default: " << DEFAULT_LED_TYPE_ARGUMENT << ")\n\n"
-            << "Options:\n"
-            << "  -c, --complexity N       Maze complexity, " << MINIMUM_COMPLEXITY_LEVEL
-            << " to " << MAXIMUM_COMPLEXITY_LEVEL << " (default: " << DEFAULT_COMPLEXITY_LEVEL << ").\n"
-            << "                           Low values give wide, straight, loopy corridors.\n"
-            << "                           High values give one-pixel, twisty, dead-ended mazes.\n"
-            << "  -s, --speed R            Scroll speed in LED rows per second\n"
-            << "                           (default: " << DEFAULT_SCROLL_SPEED_ROWS_PER_SECOND << ").\n"
-            << "      --solve-time S       Seconds for the trail to walk from entrance to exit,\n"
-            << "                           backtracking included (default: "
-            << DEFAULT_SOLVE_DURATION_SECONDS << ").\n"
-            << "      --hold S             Seconds a solved maze rests before the next one\n"
-            << "                           scrolls in (default: " << DEFAULT_HOLD_DURATION_SECONDS << ").\n"
-            << "      --fps N              Render loop frame rate (default: "
-            << DEFAULT_TARGET_ANIMATION_FPS << ").\n"
-            << "      --grid WxH           Force the maze resolution instead of deriving it\n"
-            << "                           from the layout, e.g. 32x32. Useful for ring or\n"
-            << "                           scattered layouts.\n"
-            << "      --seed N             Fixed random seed for reproducible mazes.\n"
-            << "      --flip-y             Invert the vertical axis if the panel is mounted\n"
-            << "                           upside down and mazes scroll the wrong way.\n"
-            << "      --preview            Draw to the terminal instead of sending OPC packets.\n"
-            << "  -h, --help               Show this message.\n";
-    }
-
-    static bool parseArguments(int argumentCount, char** argumentValues, CommandLineOptions& parsedOptions) {
-        bool positionalLedTypeWasConsumed = false;
-
-        for (int argumentIterator = 1; argumentIterator < argumentCount; ++argumentIterator) {
-            std::string currentArgument = argumentValues[argumentIterator];
-
-            auto readFollowingValue = [&](std::string& destinationValue) -> bool {
-                if ((argumentIterator + 1) >= argumentCount) {
-                    std::cerr << "Error: option " << currentArgument << " requires a value.\n";
-                    return false;
-                }
-                argumentIterator = argumentIterator + 1;
-                destinationValue = argumentValues[argumentIterator];
-                return true;
-            };
-
-            if (currentArgument == "-h" || currentArgument == "--help") {
-                parsedOptions.helpWasRequested = true;
-                return true;
-            }
-
-            if (currentArgument == "-c" || currentArgument == "--complexity") {
-                std::string rawValue;
-                if (readFollowingValue(rawValue) == false) return false;
-                parsedOptions.complexityLevel = std::atoi(rawValue.c_str());
-                continue;
-            }
-
-            if (currentArgument == "-s" || currentArgument == "--speed") {
-                std::string rawValue;
-                if (readFollowingValue(rawValue) == false) return false;
-                parsedOptions.scrollSpeedRowsPerSecond = static_cast<float>(std::atof(rawValue.c_str()));
-                continue;
-            }
-
-            if (currentArgument == "--solve-time") {
-                std::string rawValue;
-                if (readFollowingValue(rawValue) == false) return false;
-                parsedOptions.solveDurationSeconds = static_cast<float>(std::atof(rawValue.c_str()));
-                continue;
-            }
-
-            if (currentArgument == "--hold") {
-                std::string rawValue;
-                if (readFollowingValue(rawValue) == false) return false;
-                parsedOptions.holdDurationSeconds = static_cast<float>(std::atof(rawValue.c_str()));
-                continue;
-            }
-
-            if (currentArgument == "--fps") {
-                std::string rawValue;
-                if (readFollowingValue(rawValue) == false) return false;
-                parsedOptions.targetAnimationFps = std::atoi(rawValue.c_str());
-                continue;
-            }
-
-            if (currentArgument == "--grid") {
-                std::string rawValue;
-                if (readFollowingValue(rawValue) == false) return false;
-
-                int parsedGridWidth = 0;
-                int parsedGridHeight = 0;
-                if (std::sscanf(rawValue.c_str(), "%dx%d", &parsedGridWidth, &parsedGridHeight) != 2
-                    || parsedGridWidth <= 0 || parsedGridHeight <= 0) {
-                    std::cerr << "Error: --grid expects WxH with positive values, e.g. 32x32.\n";
-                    return false;
-                }
-                parsedOptions.gridWidthOverride = parsedGridWidth;
-                parsedOptions.gridHeightOverride = parsedGridHeight;
-                continue;
-            }
-
-            if (currentArgument == "--seed") {
-                std::string rawValue;
-                if (readFollowingValue(rawValue) == false) return false;
-                parsedOptions.randomSeedValue = static_cast<unsigned int>(std::strtoul(rawValue.c_str(), nullptr, 10));
-                parsedOptions.randomSeedWasProvided = true;
-                continue;
-            }
-
-            if (currentArgument == "--flip-y") {
-                parsedOptions.verticalAxisIsFlipped = true;
-                continue;
-            }
-
-            if (currentArgument == "--preview") {
-                parsedOptions.terminalPreviewEnabled = true;
-                continue;
-            }
-
-            if (currentArgument.rfind("-", 0) == 0 && currentArgument.size() > 1) {
-                std::cerr << "Error: unrecognised option " << currentArgument << ".\n";
-                return false;
-            }
-
-            if (positionalLedTypeWasConsumed == false) {
-                parsedOptions.ledTypeArgument = currentArgument;
-                positionalLedTypeWasConsumed = true;
-                continue;
-            }
-
-            std::cerr << "Error: unexpected extra argument " << currentArgument << ".\n";
-            return false;
-        }
-
-        return true;
-    }
-
-    /**
-     * @brief Forces every supplied value into a range the renderer can honour.
-     */
-    static void clampOptionsToSupportedRanges(CommandLineOptions& parsedOptions) {
-        parsedOptions.complexityLevel = std::clamp(parsedOptions.complexityLevel,
-                                                   MINIMUM_COMPLEXITY_LEVEL, MAXIMUM_COMPLEXITY_LEVEL);
-        parsedOptions.scrollSpeedRowsPerSecond = std::clamp(parsedOptions.scrollSpeedRowsPerSecond,
-                                                            MINIMUM_SCROLL_SPEED_ROWS_PER_SECOND,
-                                                            MAXIMUM_SCROLL_SPEED_ROWS_PER_SECOND);
-        parsedOptions.solveDurationSeconds = std::clamp(parsedOptions.solveDurationSeconds,
-                                                        MINIMUM_SOLVE_DURATION_SECONDS,
-                                                        MAXIMUM_SOLVE_DURATION_SECONDS);
-        parsedOptions.holdDurationSeconds = std::max(0.0f, parsedOptions.holdDurationSeconds);
-        parsedOptions.targetAnimationFps = std::clamp(parsedOptions.targetAnimationFps,
-                                                      MINIMUM_ANIMATION_FPS, MAXIMUM_ANIMATION_FPS);
-    }
-};
-
-// ============================================================================
-// MAIN APPLICATION ENTRY
-// ============================================================================
-
-int main(int argumentCount, char** argumentValues) {
-    CommandLineOptions parsedOptions;
-
-    if (CommandLineParser::parseArguments(argumentCount, argumentValues, parsedOptions) == false) {
-        return EXIT_FAILURE;
-    }
-    if (parsedOptions.helpWasRequested == true) {
-        CommandLineParser::printUsageInformation(argumentValues[0]);
-        return EXIT_SUCCESS;
-    }
-    CommandLineParser::clampOptionsToSupportedRanges(parsedOptions);
-
-    LedLayout hardwareDisplayLayout;
-    hardwareDisplayLayout.parseArgument(parsedOptions.ledTypeArgument);
-
-    // getPixels() hands back a fresh, mutex guarded copy on every call, so it is
-    // called exactly once for the entire lifetime of the program.
-    const std::vector<LedPixel> layoutPixelCollection = hardwareDisplayLayout.getPixels();
-
-    if (layoutPixelCollection.empty() == true) {
-        std::cerr << "Error: LED type '" << parsedOptions.ledTypeArgument << "' produced no pixels.\n";
-        return EXIT_FAILURE;
-    }
-
-    int maximalHardwareAddressIndex = 0;
-    for (const LedPixel& systemPixel : layoutPixelCollection) {
-        if (systemPixel.opcIndex > maximalHardwareAddressIndex) {
-            maximalHardwareAddressIndex = systemPixel.opcIndex;
-        }
-    }
-
-    size_t payloadSizeInBytes = (static_cast<size_t>(maximalHardwareAddressIndex) + 1) * 3;
-
-    // std::vector handles dynamic memory securely, avoiding manual memory management or leaks
-    std::vector<uint8_t> outgoingNetworkPayloadBuffer(payloadSizeInBytes, 0);
-
-    // Derive the discrete grid from the layout itself, so the maze sizes itself
-    // to whichever LED type was requested without any per-panel constants. Every
-    // index the render loop will use is resolved and validated right here.
-    DisplayGridMapper displayGridMapper;
-    std::vector<PixelRenderTarget> pixelRenderTargets = displayGridMapper.buildRenderTargets(
-        layoutPixelCollection, payloadSizeInBytes, parsedOptions.verticalAxisIsFlipped,
-        parsedOptions.gridWidthOverride, parsedOptions.gridHeightOverride);
-
-    int animationGridWidth = displayGridMapper.getGridWidth();
-    int animationGridHeight = displayGridMapper.getGridHeight();
-
-    unsigned int effectiveRandomSeed = parsedOptions.randomSeedValue;
-    if (parsedOptions.randomSeedWasProvided == false) {
-        std::random_device nonDeterministicSeedSource;
-        effectiveRandomSeed = nonDeterministicSeedSource();
-    }
-    std::mt19937 sharedRandomEngine(effectiveRandomSeed);
-
-    ScrollingMazeAnimator scrollingMazeAnimator(
-        sharedRandomEngine,
-        animationGridWidth,
-        animationGridHeight,
-        parsedOptions.complexityLevel,
-        parsedOptions.scrollSpeedRowsPerSecond,
-        parsedOptions.holdDurationSeconds,
-        parsedOptions.solveDurationSeconds
-    );
-
-    std::cerr << "maze: led type '" << parsedOptions.ledTypeArgument << "' -> grid "
-              << animationGridWidth << "x" << animationGridHeight
-              << " (layout reports " << hardwareDisplayLayout.getLogicalWidth()
-              << "x" << hardwareDisplayLayout.getLogicalHeight() << "), "
-              << pixelRenderTargets.size() << " of " << layoutPixelCollection.size()
-              << " leds addressable, mapping " << displayGridMapper.getMappingModeName()
-              << ", complexity " << parsedOptions.complexityLevel
-              << ", scroll " << parsedOptions.scrollSpeedRowsPerSecond << " rows/s"
-              << ", solve " << parsedOptions.solveDurationSeconds << "s"
-              << ", seed " << effectiveRandomSeed << "\n";
-
-    OPCClient networkPixelsClient(OPC_SERVER_ADDRESS, OPC_SERVER_PORT);
-    TerminalPreviewRenderer terminalPreviewRenderer;
-
-    if (parsedOptions.terminalPreviewEnabled == true) {
-        TerminalPreviewRenderer::clearTerminalScreen();
-    }
-
-    auto frameDelayDuration = std::chrono::microseconds(
-        (MILLISECONDS_PER_SECOND * 1000) / parsedOptions.targetAnimationFps);
-    // the animation's time, run at the speed the website sets
-    EffectClock effectClock(networkPixelsClient);
-    double previousAnimationSeconds = effectClock.elapsedSeconds();
-
-    // Infinite render loop
-    while (true) {
-        auto renderedFrameStartTime = std::chrono::steady_clock::now();
-
-        const double animationSeconds = effectClock.elapsedSeconds();
-        float elapsedDeltaSeconds = static_cast<float>(animationSeconds - previousAnimationSeconds);
-        previousAnimationSeconds = animationSeconds;
-
-        // A long stall (scheduler hiccup, terminal blocking) must not teleport the
-        // trail head across the maze, so clamp the step the animation can take.
-        elapsedDeltaSeconds = std::clamp(elapsedDeltaSeconds, 0.0f, 0.25f);
-
-        scrollingMazeAnimator.advanceAnimationState(elapsedDeltaSeconds);
-        scrollingMazeAnimator.composeGridColorBuffer();
-
-        if (parsedOptions.terminalPreviewEnabled == true) {
-            terminalPreviewRenderer.drawPreviewFrame(
-                scrollingMazeAnimator.getGridColorBuffer(),
-                animationGridWidth, animationGridHeight);
-        } else {
+            scrollingMazeAnimator.advanceAnimationState(elapsedDeltaSeconds);
+            scrollingMazeAnimator.composeGridColorBuffer();
             scrollingMazeAnimator.writePayloadFromComposedGrid(pixelRenderTargets, outgoingNetworkPayloadBuffer);
-            networkPixelsClient.sendPixelPayload(
-                0,
-                outgoingNetworkPayloadBuffer.data(),
-                outgoingNetworkPayloadBuffer.size()
-            );
-        }
-
-        std::this_thread::sleep_until(renderedFrameStartTime + frameDelayDuration);
+            context.showFrame(outgoingNetworkPayloadBuffer);
+        } while (frameTimer.waitForNextFrame(context));
     }
 
-    return EXIT_SUCCESS;
+private:
+    // The LEDs the maze draws, each with its grid cell and frame byte offset.
+    // Throws std::invalid_argument for a layout with no LEDs.
+    static std::vector<PixelRenderTarget> buildTargets(const LedLayout& hardwareDisplayLayout,
+                                                       DisplayGridMapper& gridMapper,
+                                                       size_t payloadSizeInBytes) {
+        const std::vector<LedPixel>& layoutPixelCollection = hardwareDisplayLayout.getPixels();
+        if (layoutPixelCollection.empty() == true) {
+            throw std::invalid_argument("layout produced no pixels");
+        }
+        const bool verticalAxisIsFlipped = false;
+        const int noGridWidthOverride = 0;
+        const int noGridHeightOverride = 0;
+        return gridMapper.buildRenderTargets(layoutPixelCollection, payloadSizeInBytes,
+                                             verticalAxisIsFlipped, noGridWidthOverride, noGridHeightOverride);
+    }
+
+    // Declared in the order they are made: the targets fill in the mapper's grid
+    // size, and the animator keeps a reference to the random engine.
+    DisplayGridMapper displayGridMapper;
+    std::vector<uint8_t> outgoingNetworkPayloadBuffer;
+    std::vector<PixelRenderTarget> pixelRenderTargets;
+    std::mt19937 sharedRandomEngine;
+    ScrollingMazeAnimator scrollingMazeAnimator;
+};
+
+}  // namespace
+
+std::unique_ptr<Effect> makeMazeEffect(const LedLayout& layout, const EffectArguments&) {
+    return std::make_unique<MazeEffect>(layout);
 }

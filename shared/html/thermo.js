@@ -11,9 +11,9 @@ import { registerListeners, gridButtonTemplate, closeButtonTemplate, dropdownBut
   promptWindow, sendCmd, cleanString, isNumeric, makeElement,
   requestThrottle, picoReplyError, picoRequestQueue, parsePicoNumber, readPicoLog,
   setDisplayById, showSpinner, swatchesTemplate, markSwatches, SNAPPED_WINDOW_CLASS,
-  windowTitleTemplate, PICO_REFUSED, PICO_NO_REPLY } from './utils.js';
+  windowTitleTemplate, addThumbIcon, PICO_REFUSED, PICO_NO_REPLY } from './utils.js';
 import { openDropdown, removeDropdowns, beginMenuRequest,
-  menuRequestCurrent, spinnerIds } from './dropdowns.js';
+  menuRequestCurrent, spinnerIds, SLIDER_ICONS } from './dropdowns.js';
 import { reportNotConnected, reportException } from './error.js';
 
 //// thermostat API ////
@@ -947,9 +947,11 @@ async function thermoOpenBrightnessMenu(thermoWindow) {
   openDropdown(THERMO_BACKLIGHT_MENU);
 }
 
-// the slider sends while dragged, throttled, and once more on release
+// the slider, its thumb showing the bulbs, sends while dragged, throttled, and once more
+// on release
 function thermoWireBacklightSlider(thermoWindow) {
   const slider = thermoWindow.backlightSlider;
+  addThumbIcon(slider.parentElement, slider, SLIDER_ICONS.brightness);
   slider.addEventListener('input', () => {
     thermoWindow.sendBacklight(slider.value);
   });

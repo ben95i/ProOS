@@ -20,6 +20,19 @@ static bool isUsableLayoutSize(int firstDimension, int secondDimension) {
     return (firstDimension * secondDimension) <= MAX_LAYOUT_LED_COUNT;
 }
 
+LedLayout::LedLayout(const std::string& layoutArgument) {
+    parseArgument(layoutArgument);
+
+    int highestOpcIndex = -1;
+    for (const LedPixel& pixel : pixels) {
+        if (pixel.opcIndex > highestOpcIndex) {
+            highestOpcIndex = pixel.opcIndex;
+        }
+    }
+    const size_t indexCount = static_cast<size_t>(highestOpcIndex + 1);
+    frameBytes = indexCount * 3;
+}
+
 void LedLayout::parseArgument(const std::string& layoutArgument) {
     std::string ringStandard = "93ring";
     std::string ringInverted = "93ringinv";
@@ -74,8 +87,6 @@ void LedLayout::parseArgument(const std::string& layoutArgument) {
 }
 
 void LedLayout::setupGrid(int totalColumns, int totalRows) {
-    std::lock_guard<std::mutex> lock(layoutMutex);
-    
     pixels.clear();
     logicalWidth = totalColumns;
     logicalHeight = totalRows;
@@ -120,8 +131,6 @@ void LedLayout::setupGrid(int totalColumns, int totalRows) {
 }
 
 void LedLayout::setupStrips(int totalStrips, int ledsPerStrip) {
-    std::lock_guard<std::mutex> lock(layoutMutex);
-    
     pixels.clear();
     logicalWidth = ledsPerStrip;
     logicalHeight = totalStrips;
@@ -166,8 +175,6 @@ void LedLayout::setupStrips(int totalStrips, int ledsPerStrip) {
 }
 
 void LedLayout::setup93Ring(bool shouldInvertX) {
-    std::lock_guard<std::mutex> lock(layoutMutex);
-    
     pixels.clear();
     
     int defaultVirtualWidth = 16;
@@ -256,26 +263,4 @@ void LedLayout::setup93Ring(bool shouldInvertX) {
     } else {
         std::cout << "Initialized a standard ring of 93 LEDs\n";
     }
-}
-
-// --- THREAD-SAFE GETTERS IMPLEMENTATION ---
-
-int LedLayout::getLogicalWidth() const {
-    std::lock_guard<std::mutex> lock(layoutMutex);
-    return logicalWidth;
-}
-
-int LedLayout::getLogicalHeight() const {
-    std::lock_guard<std::mutex> lock(layoutMutex);
-    return logicalHeight;
-}
-
-float LedLayout::getTargetAspect() const {
-    std::lock_guard<std::mutex> lock(layoutMutex);
-    return targetAspect;
-}
-
-std::vector<LedPixel> LedLayout::getPixels() const {
-    std::lock_guard<std::mutex> lock(layoutMutex);
-    return pixels;
 }

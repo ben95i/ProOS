@@ -5,7 +5,7 @@
 
 import { classDisplay, cleanString, splitMenuData, isNumeric, splitByDelimiter,
   sendCmd, loadMenu, commandURL, makeElement, setSpinner, menuRow,
-  indicator, requestThrottle, dropdownButtonTemplate, makeIconSlider } from './utils.js';
+  indicator, requestThrottle, dropdownButtonTemplate, addThumbIcon } from './utils.js';
 import { reportException, reportNotConnected, logError } from './error.js';
 import { LED_EFFECTS } from './opts.js';
 import { subwooferVolumeEnabled, subwooferVolumeMode,
@@ -227,27 +227,29 @@ const SLIDER_STEP = 1;
 // A dragged slider sends at most this often; one throttle serves every slider.
 export const SLIDER_MS = 120;
 
+// The icons a slider's thumb shows (addThumbIcon() in utils.js), the low one on the
+// bottom half of its range and the high one from halfway up. Every brightness slider
+// (the lamps, the bed, the Pixels, the thermostat's backlight) shows the bulbs.
+export const SLIDER_ICONS = {
+  brightness: { low: 'fad fa-lightbulb', high: 'fad fa-lightbulb-on' },
+  speed: { low: 'fad fa-turtle', high: 'fad fa-rabbit-fast' }
+};
+
 // The Pixels sliders, in the Control menu and in the Pixels window (pixels.js): their
-// label, the command their level is sent with (<command>_set_<0-255>), and the icon at
-// each end. The speed's middle is real speed (SPEED_LEVEL_REAL in
-// rpi/effects/opcspeed.h); the slider rests there, and snaps to it within
-// PIXELS_SPEED_SNAP steps.
-export const PIXELS_SPEED_REAL = 128;
-const PIXELS_SPEED_SNAP = 6;
+// label for screen readers, the command their level is sent with (<command>_set_<0-255>), and their thumb's
+// icons. The speed runs from the slowest at its left end up to real speed at its right
+// end, where it starts (SPEED_LEVEL_REAL in rpi/effects/effectspeed.h).
+export const PIXELS_SPEED_REAL = 255;
 export const PIXELS_SLIDERS = {
   brightness: {
     label: 'Brightness',
     command: 'fc',
-    low: { icon: 'fad fa-lightbulb', title: 'Dimmer' },
-    high: { icon: 'fad fa-lightbulb-on', title: 'Brighter' }
+    icons: SLIDER_ICONS.brightness
   },
   speed: {
     label: 'Speed',
     command: 'fc_speed',
-    low: { icon: 'fad fa-turtle', title: 'Slower' },
-    high: { icon: 'fad fa-rabbit-fast', title: 'Faster' },
-    rest: PIXELS_SPEED_REAL,
-    snap: PIXELS_SPEED_SNAP
+    icons: SLIDER_ICONS.speed
   }
 };
 // the Control menu's row type for each Pixels slider
@@ -270,8 +272,8 @@ const LED_EFFECT_MENU = 'ledeffectmenu';
 const ROW_BUILDERS = {
   [LED_EFFECT_MENU]: buildLedEffectRow,
   'pixelsmore': buildPixelsMoreRow,
-  'pixelsbrightness': buildPixelsSliderRow,
-  'pixelsspeed': buildPixelsSliderRow,
+  'pixelsbrightness': buildSliderRow,
+  'pixelsspeed': buildSliderRow,
   'room': buildRoomRow,
   'relaxmenu': buildRelaxRow,
   'relaxactive': buildRelaxRow,
@@ -405,8 +407,9 @@ function buildSettingRow(row) {
   App.activeSwitches.push(settingSwitch);
 }
 
-// Slider row, at the first field's level. Sends while dragged, throttled, and once more
-// on release so the last one lands.
+// Slider row, at the first field's level, its thumb showing the bulbs, or a Pixels
+// slider's own icons. Sends while dragged, throttled, and once more on release so the
+// last one lands.
 function buildSliderRow(row) {
   const slider = document.createElement('input');
   slider.classList.add("slider-wide");
@@ -423,6 +426,12 @@ function buildSliderRow(row) {
   row.element.appendChild(slider);
   row.element.classList.add('slider-wide_container');
   row.element.classList.add('no-hover');
+  let thumbIcons = SLIDER_ICONS.brightness;
+  const pixelsSlider = PIXELS_SLIDER_ROWS[row.type];
+  if (pixelsSlider) {
+    thumbIcons = pixelsSlider.icons;
+  }
+  addThumbIcon(row.element, slider, thumbIcons);
 }
 
 // A slider row's sends: <command>_set_<level> to its host while dragged, throttled, and
@@ -435,26 +444,6 @@ function sendSliderLevel(slider, row) {
     throttledSliderSend.cancel();
     sendCmd('main', row.host, `${row.command}_set_${event.target.value}`);
   });
-}
-
-// A Pixels slider row in the Control menu: the brightness or the speed, at the first
-// field's level, between its two icons (PIXELS_SLIDERS).
-function buildPixelsSliderRow(row) {
-  const sliderConfig = PIXELS_SLIDER_ROWS[row.type];
-  const iconSlider = makeIconSlider({
-    low: sliderConfig.low,
-    high: sliderConfig.high,
-    min: SLIDER_MIN,
-    max: SLIDER_MAX,
-    step: SLIDER_STEP,
-    value: row.value,
-    rest: sliderConfig.rest,
-    snap: sliderConfig.snap
-  });
-  sendSliderLevel(iconSlider.slider, row);
-  row.element.appendChild(iconSlider.container);
-  row.element.classList.add('icon-slider-row');
-  row.element.classList.add('no-hover');
 }
 
 // Subwoofer row: red while the volume buttons control the subwoofers; a press flips it.

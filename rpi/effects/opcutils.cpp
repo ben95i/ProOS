@@ -23,45 +23,8 @@ namespace opcutils {
 std::atomic<bool> isRunning{true};
 
 // ---------------------------------------------------------------------------
-// OPC protocol
+// OPC protocol (the output to fcserver)
 // ---------------------------------------------------------------------------
-
-void OpcStreamParser::append(const uint8_t* data, size_t length) {
-    buffer_.insert(buffer_.end(), data, data + length);
-}
-
-bool OpcStreamParser::next(OpcMessage& message) {
-    if ((buffer_.size() - parseOffset_) < OPC_HEADER_LEN) {
-        return false;
-    }
-
-    const size_t payloadLength = (static_cast<size_t>(buffer_[parseOffset_ + 2]) << 8) |
-                                 buffer_[parseOffset_ + 3];
-    if ((buffer_.size() - parseOffset_ - OPC_HEADER_LEN) < payloadLength) {
-        return false;  // message still in flight
-    }
-
-    message.channel = buffer_[parseOffset_];
-    message.command = buffer_[parseOffset_ + 1];
-    message.payload = payloadLength > 0 ? (buffer_.data() + parseOffset_ + OPC_HEADER_LEN) : nullptr;
-    message.length = payloadLength;
-
-    parseOffset_ += OPC_HEADER_LEN + payloadLength;
-    return true;
-}
-
-void OpcStreamParser::compact() {
-    if (parseOffset_ == 0) {
-        return;
-    }
-    buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<long>(parseOffset_));
-    parseOffset_ = 0;
-}
-
-void OpcStreamParser::reset() {
-    buffer_.clear();
-    parseOffset_ = 0;
-}
 
 void writePixelHeader(uint8_t header[OPC_HEADER_LEN], uint8_t channel, size_t payloadLength) {
     header[0] = channel;
@@ -114,14 +77,6 @@ bool sendAll(int socketDescriptor, const void* data, size_t length, int timeoutM
         return false;
     }
     return true;
-}
-
-bool sendSpeedLevel(int socketDescriptor, int speedLevel) {
-    uint8_t speedMessage[opcspeed::SPEED_MESSAGE_BYTES];
-    opcspeed::writeSpeedMessage(speedMessage, speedLevel);
-    const ssize_t written = send(socketDescriptor, speedMessage, sizeof(speedMessage),
-                                 MSG_NOSIGNAL | MSG_DONTWAIT);
-    return written == static_cast<ssize_t>(sizeof(speedMessage));
 }
 
 int createListenSocket(uint32_t hostOrderAddress, uint16_t port, int backlog) {
@@ -226,8 +181,10 @@ bool dropProcessPrivileges(const char* userName) {
         return false;
     }
 
-    if (setgroups(0, nullptr) != 0) {
-        std::cerr << "Warning: setgroups() failed: " << std::strerror(errno) << "\n";
+    // The user's own groups are kept (www-data is in audio, for the microphone)
+    // and every other group of root's is dropped.
+    if (initgroups(userName, processUser->pw_gid) != 0) {
+        std::cerr << "Warning: initgroups() failed: " << std::strerror(errno) << "\n";
     }
     if (setgid(processUser->pw_gid) != 0) {
         std::cerr << "Warning: setgid() failed: " << std::strerror(errno) << "\n";

@@ -239,6 +239,13 @@ if [ ! -e "/etc/systemd/system/proinit.service" ]; then
 fi
 
 ## System-D Services
+# The LED programs pixelserver replaced
+for retiredUnit in rpi-fcproxy rpi-opcserver rpi-mp4toleds; do
+  if [ -e "/etc/systemd/system/$retiredUnit.service" ]; then
+    systemctl stop "$retiredUnit"
+    rm -f "/etc/systemd/system/$retiredUnit.service"
+  fi
+done
 chmod -fR 644 $TMPDIR/systemd/*.timer
 chown -fR root:root $TMPDIR/systemd/*.timer
 chmod -fR 644 $TMPDIR/systemd/*.service
@@ -496,6 +503,9 @@ chmod 644 /lib/systemd/system/keyboard-setup.service
 chown root:root /lib/systemd/system/keyboard-setup.service
 rm -f /lib/systemd/system/shairport-sync.service
 systemctl daemon-reload
+# A running pixelserver takes its new build at once, as the effects did when
+# each one was a program of its own.
+systemctl try-restart rpi-pixelserver
 if [ ! -e "/etc/rpi-conf.done" ]; then
   ## Active on startup
   systemctl unmask NetworkManager-wait-online NetworkManager-dispatcher NetworkManager systemd-journald

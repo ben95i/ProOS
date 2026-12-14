@@ -15,11 +15,13 @@
   --vms-control-height: 45px;
   --vms-off-color: #6f7075;
   --vms-sub-color: #a6a9ad;
+  /* the least any text has, the indicator's and the switch's own letters aside */
+  --vms-text-size: 16px;
   display: flex;
   flex-direction: column;
   /* the backup wizard's window (backup.css), its border included, so the tiles span
-     398px as its boxes do */
-  width: 420px;
+     408px as its boxes do */
+  width: 430px;
   max-width: 96vw;
   height: auto;
   padding: var(--window-title-top) var(--vms-gap) var(--vms-gap) var(--vms-gap);
@@ -69,11 +71,12 @@
   color: var(--vms-off-color);
 }
 
-/* the guest's icon, its type and id, and its indicator on the right */
+/* the guest's icon, its type and id, and its indicator on the right, close enough that
+   LXC 104 fits whole at the text's size */
 .vms__tile-top {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .vms__tile-icon {
@@ -84,7 +87,7 @@
 .vms__tile-kind {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--vms-text-size);
   color: var(--vms-sub-color);
   white-space: nowrap;
   overflow: hidden;
@@ -107,20 +110,19 @@
   vertical-align: 2px;
 }
 
-/* the state's line: Up 2 d 4 h, Stopped, what a job is doing */
+/* the state's line: Up 2 d 4 h, Stopped, what a job is doing; a long one (No SSH after
+   reboot) wraps rather than ending in an ellipsis */
 .vms__tile-sub {
   display: flex;
   flex-direction: column;
-  font-size: 14px;
-  line-height: 1.3;
+  font-size: var(--vms-text-size);
+  line-height: 1.25;
   color: var(--vms-sub-color);
 }
 
 .vms__tile-line {
-  font-size: 14px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: var(--vms-text-size);
+  overflow-wrap: anywhere;
 }
 
 .vms__tile.is-busy .vms__tile-sub,

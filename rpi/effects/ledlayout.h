@@ -1,8 +1,8 @@
 #pragma once
 
-#include <vector>
+#include <cstddef>
 #include <string>
-#include <mutex>
+#include <vector>
 
 // --- CONSTANTS ---
 constexpr float DEFAULT_ASPECT_RATIO = 1.0f;
@@ -14,40 +14,43 @@ constexpr float INVERT_MAX_VALUE = 1.0f;
 // Represents a single LED pixel's routing and physical coordinate data
 struct LedPixel {
     int opcIndex;
-    float normX; 
-    float normY; 
+    float normX;
+    float normY;
 };
 
-// Layout configuration for the OpenPixelControl client
+// The LEDs of one display: where each one sits and where its colour goes in a
+// frame. pixelserver parses it once at start from the LED type (ledtype.txt) and
+// every effect draws on that one copy, which never changes afterwards, so it is
+// read from any thread without a lock.
+//
+//   LedLayout layout("16x16grid");
+//   std::vector<uint8_t> frame(layout.getFrameBytes(), 0);
+//   for (const LedPixel& pixel : layout.getPixels()) frame[pixel.opcIndex * 3] = 255;
 class LedLayout {
 public:
-    LedLayout() = default;
-    ~LedLayout() = default;
-
-    // Prevent copying to avoid mutex duplication and memory management issues
-    LedLayout(const LedLayout&) = delete;
-    LedLayout& operator=(const LedLayout&) = delete;
-
     /**
-     * Parses a string argument to configure the LED layout geometry.
-     * * @param layoutArgument The configuration string (e.g., "93ringinv", "8x8grid")
+     * Parses a LED type into the layout's geometry. An unknown or unusable type
+     * falls back to the default grid (or strips) and says so.
+     * @param layoutArgument The LED type (e.g., "93ringinv", "8x8grid", "3x60strips")
      */
-    void parseArgument(const std::string& layoutArgument);
+    explicit LedLayout(const std::string& layoutArgument);
 
-    // --- THREAD-SAFE GETTERS ---
-    int getLogicalWidth() const;
-    int getLogicalHeight() const;
-    float getTargetAspect() const;
-    std::vector<LedPixel> getPixels() const;
+    int getLogicalWidth() const { return logicalWidth; }
+    int getLogicalHeight() const { return logicalHeight; }
+    float getTargetAspect() const { return targetAspect; }
+    const std::vector<LedPixel>& getPixels() const { return pixels; }
+
+    // Bytes in one frame: three for every index up to the highest LED's.
+    size_t getFrameBytes() const { return frameBytes; }
 
 private:
     int logicalWidth = 0;
     int logicalHeight = 0;
     float targetAspect = DEFAULT_ASPECT_RATIO;
     std::vector<LedPixel> pixels;
+    size_t frameBytes = 0;
 
-    // Mutex to prevent race conditions during layout re-initialization
-    mutable std::mutex layoutMutex;
+    void parseArgument(const std::string& layoutArgument);
 
     /**
      * Initializes a standard 2D grid layout.

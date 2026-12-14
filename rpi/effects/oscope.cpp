@@ -1,23 +1,32 @@
-#include "ledlayout.h"
-#include "opcclient.h"
+// oscope.cpp — an oscilloscope trace of the microphone, in a cycling rainbow
+//
+// The trace follows the music at any speed; the website's speed slows only the
+// colour cycle.
 
-#include <iostream>
-#include <vector>
-#include <string>
-#include <cmath>
-#include <thread>
-#include <chrono>
+#include "audiocapture.h"
+#include "effect.h"
+
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstdlib>
-#include <alsa/asoundlib.h>
+#include <string>
+#include <vector>
 
-constexpr int TARGET_FRAMES_PER_SECOND = 60;
-constexpr const char* DEFAULT_OPC_HOST = "127.0.0.1"; 
-constexpr int DEFAULT_OPC_PORT = 7890;
+namespace {
 
-constexpr unsigned int AUDIO_SAMPLE_RATE = 44100;
-constexpr unsigned int AUDIO_BUFFER_SIZE = 1024; 
+constexpr unsigned int AUDIO_BUFFER_SIZE = 1024;
 constexpr unsigned int MAX_ALSA_LATENCY_US = 20000;
+
+// How the trace is drawn, as the website always ran it: twice the amplitude,
+// a third of the samples across, a smooth line, and a quiet noise gate.
+constexpr float AMPLITUDE_DIVISION = 2.0f;
+constexpr int FREQUENCY_DIVISION = 3;
+constexpr float SMOOTHING_FACTOR = 0.6f;
+constexpr float NOISE_GATE_THRESHOLD = 10.0f;
+
+// Layouts with no logical size (none today) get this internal grid to sample from.
+constexpr int FALLBACK_GRID_DIMENSION = 64;
 
 constexpr int MAX_COLOR_VALUE = 255;
 // how far the colour cycle moves each frame at real speed, of MAX_COLOR_VALUE + 1
@@ -30,7 +39,7 @@ constexpr int MAX_GRID_DIMENSION = 1024;
 
 struct PixelColor { uint8_t redIntensity, greenIntensity, blueIntensity; };
 
-PixelColor convertHsvToRgb(int hueValue, int saturationValue, int brightnessValue) {
+inline PixelColor convertHsvToRgb(int hueValue, int saturationValue, int brightnessValue) {
     if (saturationValue == 0) return { static_cast<uint8_t>(brightnessValue), static_cast<uint8_t>(brightnessValue), static_cast<uint8_t>(brightnessValue) };
     
     uint8_t colorRegion = static_cast<uint8_t>(hueValue / HSV_SECTOR_SIZE);
@@ -83,88 +92,50 @@ public:
     }
 };
 
-int main(int argumentCount, char** argumentValues) {
-    LedLayout mappedLayout;
-    std::string configurationArgument = (argumentCount > 1) ? argumentValues[1] : "8x8";
-    mappedLayout.parseArgument(configurationArgument);
+// Clamps a layout's logical size into a grid size, with the fallback for none:
+// gridDimensionFor(16) -> 16, gridDimensionFor(0) -> 64
+int gridDimensionFor(int logicalDimension) {
+    int requestedDimension = FALLBACK_GRID_DIMENSION;
+    if (logicalDimension > 0) {
+        requestedDimension = logicalDimension;
+    }
+    return std::clamp(requestedDimension, 1, MAX_GRID_DIMENSION);
+}
 
-    // Increase the fallback dimension for non-logical mapped sets (like rings) to provide 
-    // enough internal resolution for the aspect-aware projection logic to sample from.
-    int fallbackDimension = 64;
-    int configuredGridWidth = std::clamp(mappedLayout.getLogicalWidth() > 0 ? mappedLayout.getLogicalWidth() : fallbackDimension, 1, MAX_GRID_DIMENSION);
-    int configuredGridHeight = std::clamp(mappedLayout.getLogicalHeight() > 0 ? mappedLayout.getLogicalHeight() : fallbackDimension, 1, MAX_GRID_DIMENSION);
+class OscopeEffect : public Effect {
+public:
+    explicit OscopeEffect(const LedLayout& mappedLayout)
+        : layoutPixels(mappedLayout.getPixels()),
+          targetAspect(mappedLayout.getTargetAspect()),
+          configuredGridWidth(gridDimensionFor(mappedLayout.getLogicalWidth())),
+          configuredGridHeight(gridDimensionFor(mappedLayout.getLogicalHeight())),
+          activeDisplayBuffer(configuredGridWidth, configuredGridHeight),
+          outgoingNetworkPayload(mappedLayout.getFrameBytes(), 0),
+          capturedAudioRawBuffer(AUDIO_BUFFER_SIZE, 0),
+          smoothedWaveform(AUDIO_BUFFER_SIZE, 0.0f) {}
 
-    float amplitudeDivision = 1.0f;
-    if (argumentCount > 2) {
-        amplitudeDivision = static_cast<float>(std::atof(argumentValues[2]));
-        amplitudeDivision = std::clamp(amplitudeDivision, 0.1f, 100.0f); 
+    // Each frame reads one block of audio, which takes about 23 ms, so the
+    // frames follow the audio rather than the timer while there is sound.
+    void run(EffectContext& context) override {
+        BlockingAudioReader audioReader(MAX_ALSA_LATENCY_US);
+        FrameTimer frameTimer(FRAME_PERIOD_60_FPS);
+
+        do {
+            activeDisplayBuffer.clearBufferData();
+            audioReader.readBlock(capturedAudioRawBuffer);
+            drawTrace();
+            context.showFrame(outgoingNetworkPayload);
+            advanceHue(context.speedFactor());
+        } while (frameTimer.waitForNextFrame(context));
     }
 
-    int frequencyDivision = 1;
-    if (argumentCount > 3) {
-        frequencyDivision = std::atoi(argumentValues[3]);
-        frequencyDivision = std::clamp(frequencyDivision, 1, 32); 
-    }
-
-    float smoothingFactor = 0.5f; 
-    if (argumentCount > 4) {
-        smoothingFactor = static_cast<float>(std::atof(argumentValues[4]));
-        smoothingFactor = std::clamp(smoothingFactor, 0.01f, 1.0f);
-    }
-
-    float noiseGateThreshold = 75.0f; 
-    if (argumentCount > 5) {
-        noiseGateThreshold = static_cast<float>(std::atof(argumentValues[5]));
-        noiseGateThreshold = std::clamp(noiseGateThreshold, 0.0f, 32767.0f);
-    }
-
-    std::cout << "--- LED Oscilloscope ---\n"
-              << "Virtual Grid:   " << configuredGridWidth << "x" << configuredGridHeight << "\n"
-              << "Amp Division:   " << amplitudeDivision << "x (Vertical Scale 0.1-100)\n"
-              << "Freq Division:  " << frequencyDivision << " (Horizontal Zoom 1-32)\n"
-              << "Line Smoothing: " << smoothingFactor << " (1.0=Twitchy 0.1=Slow)\n"
-              << "Noise Gate:     " << noiseGateThreshold << " (Silence Threshold 0-500)\n";
-
-    DisplayBuffer activeDisplayBuffer(configuredGridWidth, configuredGridHeight);
-    OPCClient networkDisplayClient(DEFAULT_OPC_HOST, DEFAULT_OPC_PORT);
-
-    snd_pcm_t* activeAudioDeviceHandle;
-    if (snd_pcm_open(&activeAudioDeviceHandle, "default", SND_PCM_STREAM_CAPTURE, 0) < 0) {
-        std::cerr << "Audio device unavailable. Oscilloscope will run silently (flatline).\n";
-        activeAudioDeviceHandle = nullptr;
-    } else {
-        snd_pcm_set_params(activeAudioDeviceHandle, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 1, AUDIO_SAMPLE_RATE, 1, MAX_ALSA_LATENCY_US);
-    }
-
-    std::vector<int16_t> capturedAudioRawBuffer(AUDIO_BUFFER_SIZE, 0);
-    std::vector<float> smoothedWaveform(AUDIO_BUFFER_SIZE, 0.0f);
-    
-    int activeGlobalHueState = 0;
-    // The colour cycle's position, moved HUE_STEP_PER_FRAME a frame at real
-    // speed and in proportion at any other, as the website's speed sets. The
-    // trace itself follows the music at any speed.
-    double globalHuePosition = 0.0;
-    float smoothedPeakAmplitude = 200.0f;
-
-    auto scheduledNextFrameTime = std::chrono::steady_clock::now();
-    
-    int maximumOpcPixelIndex = 0;
-    for (const auto& physicalPixel : mappedLayout.getPixels()) {
-        if (physicalPixel.opcIndex > maximumOpcPixelIndex) {
-            maximumOpcPixelIndex = physicalPixel.opcIndex;
-        }
-    }
-    std::vector<uint8_t> outgoingNetworkPayload((maximumOpcPixelIndex + 1) * COLOR_CHANNELS, 0);
-
-    while (true) {
-        activeDisplayBuffer.clearBufferData();
-
-        if (activeAudioDeviceHandle) {
-            int capturedAudioFrames = snd_pcm_readi(activeAudioDeviceHandle, capturedAudioRawBuffer.data(), AUDIO_BUFFER_SIZE);
-            if (capturedAudioFrames < 0) snd_pcm_recover(activeAudioDeviceHandle, capturedAudioFrames, 0);
-        } else {
-            std::fill(capturedAudioRawBuffer.begin(), capturedAudioRawBuffer.end(), 0);
-        }
+private:
+    // Draws the trace of the samples in capturedAudioRawBuffer into the payload.
+    void drawTrace() {
+        const float amplitudeDivision = AMPLITUDE_DIVISION;
+        const int frequencyDivision = FREQUENCY_DIVISION;
+        const float smoothingFactor = SMOOTHING_FACTOR;
+        const float noiseGateThreshold = NOISE_GATE_THRESHOLD;
 
         // --- 1. Find Peak for Auto-Gain ---
         float currentFramePeak = 0.0f;
@@ -187,7 +158,7 @@ int main(int argumentCount, char** argumentValues) {
 
         // --- 2. Oscilloscope Trigger ---
         int triggerIndex = 0;
-        
+    
         if (!isSilent) {
             float triggerThreshold = smoothedPeakAmplitude * 0.15f; 
             for (size_t i = 1; i < AUDIO_BUFFER_SIZE / 2; ++i) {
@@ -210,7 +181,7 @@ int main(int argumentCount, char** argumentValues) {
 
             if (!isSilent) {
                 int sampleIndex = triggerIndex + i;
-                if (sampleIndex >= AUDIO_BUFFER_SIZE) sampleIndex = AUDIO_BUFFER_SIZE - 1;
+                if (sampleIndex >= static_cast<int>(AUDIO_BUFFER_SIZE)) sampleIndex = AUDIO_BUFFER_SIZE - 1;
 
                 float rawSample = static_cast<float>(capturedAudioRawBuffer[sampleIndex]);
                 targetAmplitude = (rawSample / smoothedPeakAmplitude) * amplitudeDivision;
@@ -218,12 +189,12 @@ int main(int argumentCount, char** argumentValues) {
             }
 
             smoothedWaveform[i] += (targetAmplitude - smoothedWaveform[i]) * smoothingFactor;
-            
+        
             float finalAmplitude = smoothedWaveform[i];
             finalAmplitude = std::clamp(finalAmplitude, -1.0f, 1.0f);
 
             int currentXCoord = static_cast<int>((static_cast<float>(i) / (displaySamples - 1)) * (configuredGridWidth - 1));
-            
+        
             int currentYCoord = static_cast<int>((-finalAmplitude + 1.0f) / 2.0f * (configuredGridHeight - 1));
             currentYCoord = std::clamp(currentYCoord, 0, configuredGridHeight - 1);
 
@@ -236,12 +207,12 @@ int main(int argumentCount, char** argumentValues) {
             } else {
                 activeDisplayBuffer.drawLine(previousXCoord, previousYCoord, currentXCoord, currentYCoord, activeDrawColor);
             }
-            
+        
             previousXCoord = currentXCoord;
             previousYCoord = currentYCoord;
         }
 
-        // --- 4. Map internal 2D buffer array to physical OPC vector using mp4toleds.cpp aspect-aware centering ---
+        // --- 4. Map internal 2D buffer array to physical OPC vector using the video effect's aspect-aware centering ---
         std::fill(outgoingNetworkPayload.begin(), outgoingNetworkPayload.end(), 0);
 
         float bufferAspectRatio = static_cast<float>(activeDisplayBuffer.gridWidth) / static_cast<float>(activeDisplayBuffer.gridHeight);
@@ -250,41 +221,54 @@ int main(int argumentCount, char** argumentValues) {
         int renderOffsetX = 0;
         int renderOffsetY = 0;
 
-        if (bufferAspectRatio > mappedLayout.getTargetAspect()) {
-            croppedRenderWidth = static_cast<int>(activeDisplayBuffer.gridHeight * mappedLayout.getTargetAspect());
+        if (bufferAspectRatio > targetAspect) {
+            croppedRenderWidth = static_cast<int>(activeDisplayBuffer.gridHeight * targetAspect);
             renderOffsetX = (activeDisplayBuffer.gridWidth - croppedRenderWidth) / 2;
         } else {
-            croppedRenderHeight = static_cast<int>(activeDisplayBuffer.gridWidth / mappedLayout.getTargetAspect());
+            croppedRenderHeight = static_cast<int>(activeDisplayBuffer.gridWidth / targetAspect);
             renderOffsetY = (activeDisplayBuffer.gridHeight - croppedRenderHeight) / 2;
         }
 
-        for (const auto& physicalPixelTarget : mappedLayout.getPixels()) {
+        for (const auto& physicalPixelTarget : layoutPixels) {
             int mappedPixelXCoord = renderOffsetX + static_cast<int>(physicalPixelTarget.normX * (croppedRenderWidth - 1));
             int mappedPixelYCoord = renderOffsetY + static_cast<int>(physicalPixelTarget.normY * (croppedRenderHeight - 1));
-            
+        
             mappedPixelXCoord = std::clamp(mappedPixelXCoord, 0, activeDisplayBuffer.gridWidth - 1);
             mappedPixelYCoord = std::clamp(mappedPixelYCoord, 0, activeDisplayBuffer.gridHeight - 1);
-            
+        
             PixelColor selectedPixelColor = activeDisplayBuffer.pixelDataBuffer[mappedPixelYCoord * activeDisplayBuffer.gridWidth + mappedPixelXCoord];
-            
+        
             int baseVectorIndex = physicalPixelTarget.opcIndex * COLOR_CHANNELS;
             outgoingNetworkPayload[baseVectorIndex]     = selectedPixelColor.redIntensity;
             outgoingNetworkPayload[baseVectorIndex + 1] = selectedPixelColor.greenIntensity;
             outgoingNetworkPayload[baseVectorIndex + 2] = selectedPixelColor.blueIntensity;
         }
+    }
 
-        networkDisplayClient.sendPixelPayload(0, outgoingNetworkPayload.data(), outgoingNetworkPayload.size());
-        
+    // Moves the colour cycle HUE_STEP_PER_FRAME at real speed, and in proportion
+    // at any other.
+    void advanceHue(double speedFactor) {
         const double hueCycleLength = static_cast<double>(MAX_COLOR_VALUE + 1);
-        const double hueStepThisFrame = HUE_STEP_PER_FRAME * networkDisplayClient.getSpeedFactor();
+        const double hueStepThisFrame = HUE_STEP_PER_FRAME * speedFactor;
         globalHuePosition = std::fmod(globalHuePosition + hueStepThisFrame, hueCycleLength);
         activeGlobalHueState = static_cast<int>(globalHuePosition);
-        
-        scheduledNextFrameTime += std::chrono::nanoseconds(1000000000 / TARGET_FRAMES_PER_SECOND);
-        std::this_thread::sleep_until(scheduledNextFrameTime);
     }
-    
-    if (activeAudioDeviceHandle) snd_pcm_close(activeAudioDeviceHandle);
-    return 0;
-}
 
+    const std::vector<LedPixel>& layoutPixels;
+    const float targetAspect;
+    const int configuredGridWidth;
+    const int configuredGridHeight;
+    DisplayBuffer activeDisplayBuffer;
+    std::vector<uint8_t> outgoingNetworkPayload;
+    std::vector<int16_t> capturedAudioRawBuffer;
+    std::vector<float> smoothedWaveform;
+    int activeGlobalHueState = 0;
+    double globalHuePosition = 0.0;
+    float smoothedPeakAmplitude = 200.0f;
+};
+
+}  // namespace
+
+std::unique_ptr<Effect> makeOscopeEffect(const LedLayout& layout, const EffectArguments&) {
+    return std::make_unique<OscopeEffect>(layout);
+}

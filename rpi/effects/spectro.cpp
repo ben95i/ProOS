@@ -1,40 +1,35 @@
-// spectro.cpp - microphone spectrum analyser over a scrolling starfield,
-// rendered to an Open Pixel Control server.
+// spectro.cpp - microphone spectrum analyser over a scrolling starfield.
 //
-// The starfield is generated in-program: no image asset, no stb_image.
+// The starfield is generated in-program: no image asset. The bars, their decay
+// and the auto gain run on real time, so they keep up with the music at any
+// speed; the website's speed slows the stars' scroll and the colour cycle.
 //
-// build: g++ -std=c++17 -O2 spectro.cpp ledlayout.cpp opcclient.cpp -o spectro -pthread -lasound
-// usage: ./spectro [layout] [zoom] [bands] [minHz] [maxHz] [agcFloor] [scrollRowsPerSec]
+// SPECTRO_DEBUG=1 in pixelserver's environment prints a signal-chain readout
+// once a second, so a silent display can be traced to a stage rather than
+// guessed at.
 
-#include "ledlayout.h"
-#include "opcclient.h"
-
-#include <alsa/asoundlib.h>
+#include "audiocapture.h"
+#include "effect.h"
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
-#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
-#include <mutex>
 #include <random>
+#include <stdexcept>
 #include <string>
-#include <thread>
 #include <vector>
 
+namespace {
+
 // --- OUTPUT ---
-constexpr int TARGET_FRAMES_PER_SECOND = 60;
-constexpr const char* DEFAULT_OPC_HOST = "127.0.0.1";
-constexpr int DEFAULT_OPC_PORT = 7890;
 constexpr int COLOR_CHANNELS = 3;
 constexpr int MAX_COLOR_VALUE = 255;
 constexpr int MAX_GRID_DIMENSION = 1024;
 
 // --- AUDIO ---
-constexpr unsigned int AUDIO_SAMPLE_RATE = 44100;
 constexpr int AUDIO_BLOCK_SIZE = 1024;             // must be a power of two: this is the FFT length
 constexpr unsigned int ALSA_LATENCY_MICROSECONDS = 100000;  // ~4 blocks of slack in the ring buffer
 constexpr float PCM_NORMALIZATION_FACTOR = 32768.0f;
@@ -58,6 +53,20 @@ constexpr float DEFAULT_DYNAMIC_RANGE_DB = 45.0f;  // 0 restores the old linear 
 // pink noise). 0 disables it.
 constexpr float SPECTRUM_TILT_DB_PER_OCTAVE = 3.0f;
 constexpr float DECIBELS_PER_OCTAVE = 6.0205999f;
+
+// --- AS THE WEBSITE RUNS IT ---
+// Twice the height, 8 bars over 800-3500 Hz, a 0.03 gain floor, the stars
+// scrolling a row a second, and a 30 dB window.
+constexpr float VERTICAL_ZOOM = 2.0f;
+constexpr int REQUESTED_BAND_COUNT = 8;
+constexpr float MINIMUM_FREQUENCY_HZ = 800.0f;
+constexpr float MAXIMUM_FREQUENCY_HZ = 3500.0f;
+constexpr float MINIMUM_AGC_THRESHOLD = 0.03f;
+constexpr float SCROLL_ROWS_PER_SECOND = 1.0f;
+constexpr float DYNAMIC_RANGE_DECIBELS = 30.0f;
+
+// Layouts with no logical size (none today) get this internal grid.
+constexpr int FALLBACK_GRID_DIMENSION = 16;
 
 // --- STARFIELD ---
 constexpr float STAR_DENSITY_PER_CELL = 0.17f;
@@ -83,18 +92,9 @@ constexpr PixelColor STAR_COLOR_WHITE = {255, 255, 255};
 constexpr PixelColor STAR_COLOR_BLUE_WHITE = {200, 220, 255};
 
 // ---------------------------------------------------------------------------
-// Shutdown
-// ---------------------------------------------------------------------------
-// The original ran an infinite loop with no way out, so Ctrl-C left the panel
-// stuck on whatever frame it died in and never closed the ALSA handle.
-std::atomic<bool> globalKeepRunningFlag{true};
-
-void handleTerminationSignal(int) { globalKeepRunningFlag.store(false); }
-
-// ---------------------------------------------------------------------------
 // Colour
 // ---------------------------------------------------------------------------
-PixelColor convertHsvToRgb(int hueValue, int saturationValue, int brightnessValue) {
+inline PixelColor convertHsvToRgb(int hueValue, int saturationValue, int brightnessValue) {
     if (saturationValue == 0) {
         const uint8_t greyLevel = static_cast<uint8_t>(brightnessValue);
         return {greyLevel, greyLevel, greyLevel};
@@ -474,407 +474,230 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// Audio capture
+// Effect
 // ---------------------------------------------------------------------------
-// snd_pcm_readi for 1024 frames at 44.1 kHz blocks for 23 ms, but a 60 fps frame
-// budget is 16.7 ms. Calling it inline meant the render loop could never hit its
-// target, the frame deadline fell permanently into the past, and any time the
-// FFT and draw overran, the capture ring overflowed and produced an XRUN. It now
-// runs on its own thread and the renderer takes whatever the newest block is.
-class AudioCapture {
+
+// Clamps a layout's logical size into a grid size, with the fallback for none:
+// gridDimensionFor(16) -> 16, gridDimensionFor(0) -> 16
+int gridDimensionFor(int logicalDimension) {
+    int requestedDimension = FALLBACK_GRID_DIMENSION;
+    if (logicalDimension > 0) {
+        requestedDimension = logicalDimension;
+    }
+    return std::clamp(requestedDimension, 1, MAX_GRID_DIMENSION);
+}
+
+// The settings as the program before clamped them: the band count can be no
+// more than the grid's width, the top frequency no more than half the rate.
+struct SpectroSettings {
+    float verticalZoom;
+    int requestedBandCount;
+    float minimumFrequencyThreshold;
+    float maximumFrequencyThreshold;
+    float minimumAgcThreshold;
+    float scrollRowsPerSecond;
+    float dynamicRangeDecibels;
+};
+
+SpectroSettings spectroSettingsFor(int configuredGridWidth) {
+    SpectroSettings settings;
+    settings.verticalZoom = std::max(0.01f, VERTICAL_ZOOM);
+    settings.minimumFrequencyThreshold = std::max(1.0f, MINIMUM_FREQUENCY_HZ);
+    settings.maximumFrequencyThreshold = std::clamp(MAXIMUM_FREQUENCY_HZ, settings.minimumFrequencyThreshold + 1.0f,
+                                                    static_cast<float>(AUDIO_SAMPLE_RATE / 2));
+    settings.requestedBandCount = std::clamp(REQUESTED_BAND_COUNT, 1, configuredGridWidth);
+    settings.minimumAgcThreshold = std::max(0.0001f, MINIMUM_AGC_THRESHOLD);
+    settings.scrollRowsPerSecond = SCROLL_ROWS_PER_SECOND;
+    settings.dynamicRangeDecibels = std::max(0.0f, DYNAMIC_RANGE_DECIBELS);
+    return settings;
+}
+
+// Where one LED reads the grid and writes the frame.
+struct LedRoute {
+    size_t payloadByteOffset;
+    int gridColumn, gridRow;
+};
+
+class SpectroEffect : public Effect {
 public:
-    ~AudioCapture() { stopCapture(); }
-
-    AudioCapture(const AudioCapture&) = delete;
-    AudioCapture& operator=(const AudioCapture&) = delete;
-    AudioCapture() = default;
-
-    bool startCapture(const char* deviceName, int blockSize) {
-        blockSizeFrames = blockSize;
-        latestAudioBlock.assign(blockSizeFrames, 0);
-
-        int openResult = snd_pcm_open(&audioDeviceHandle, deviceName, SND_PCM_STREAM_CAPTURE, 0);
-        if (openResult < 0) {
-            std::cerr << "Audio device unavailable (" << snd_strerror(openResult)
-                      << "). Running silently; the starfield will still scroll.\n";
-            audioDeviceHandle = nullptr;
-            return false;
+    explicit SpectroEffect(const LedLayout& mappedLayout)
+        : configuredGridWidth(gridDimensionFor(mappedLayout.getLogicalWidth())),
+          configuredGridHeight(gridDimensionFor(mappedLayout.getLogicalHeight())),
+          settings(spectroSettingsFor(configuredGridWidth)),
+          spectrumAnalyzer(AUDIO_BLOCK_SIZE, settings.requestedBandCount, settings.minimumFrequencyThreshold,
+                           settings.maximumFrequencyThreshold, AUDIO_SAMPLE_RATE),
+          octaveBands(spectrumAnalyzer.getUsableBandCount()),
+          activeDisplayBuffer(configuredGridWidth, configuredGridHeight),
+          outgoingNetworkPayload(mappedLayout.getFrameBytes(), 0) {
+        if (octaveBands <= 0) {
+            throw std::invalid_argument("the frequency range contains no usable FFT bins");
+        }
+        const std::vector<LedPixel>& layoutPixels = mappedLayout.getPixels();
+        if (layoutPixels.empty()) {
+            throw std::invalid_argument("layout produced no pixels, nothing to render");
         }
 
-        // The return value was previously ignored, so a failed configuration left
-        // every subsequent read failing with no explanation.
-        const int parameterResult =
-            snd_pcm_set_params(audioDeviceHandle, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 1,
-                               AUDIO_SAMPLE_RATE, 1, ALSA_LATENCY_MICROSECONDS);
-        if (parameterResult < 0) {
-            std::cerr << "Could not configure capture device (" << snd_strerror(parameterResult)
-                      << "). Running silently.\n";
-            snd_pcm_close(audioDeviceHandle);
-            audioDeviceHandle = nullptr;
-            return false;
-        }
+        starField.generateStars(configuredGridWidth, configuredGridHeight);
 
-        // Reads stay blocking. A non-blocking capture stream can sit in PREPARED
-        // returning EAGAIN forever without ever starting, which produces silence
-        // with no error at all. Blocking readi returns within about one block
-        // period, so the join in stopCapture is still bounded, and running it on
-        // its own thread is what keeps the 23 ms read off the 60 fps loop.
-        const int prepareResult = snd_pcm_prepare(audioDeviceHandle);
-        if (prepareResult < 0) {
-            std::cerr << "Could not prepare capture device (" << snd_strerror(prepareResult)
-                      << "). Running silently.\n";
-            snd_pcm_close(audioDeviceHandle);
-            audioDeviceHandle = nullptr;
-            return false;
-        }
-
-        // Start explicitly rather than relying on the first read to do it.
-        const int startResult = snd_pcm_start(audioDeviceHandle);
-        if (startResult < 0) {
-            std::cerr << "Could not start capture stream (" << snd_strerror(startResult)
-                      << "). Running silently.\n";
-            snd_pcm_close(audioDeviceHandle);
-            audioDeviceHandle = nullptr;
-            return false;
-        }
-
-        snd_pcm_uframes_t negotiatedBufferSize = 0, negotiatedPeriodSize = 0;
-        snd_pcm_get_params(audioDeviceHandle, &negotiatedBufferSize, &negotiatedPeriodSize);
-        std::cout << "  Capture:        " << deviceName << ", " << AUDIO_SAMPLE_RATE
-                  << " Hz mono, period " << negotiatedPeriodSize << " frames, buffer "
-                  << negotiatedBufferSize << " frames\n";
-
-        captureThreadRunning.store(true);
-        captureThread = std::thread(&AudioCapture::captureLoop, this);
-        return true;
-    }
-
-    void stopCapture() {
-        captureThreadRunning.store(false);
-        if (captureThread.joinable()) captureThread.join();
-        if (audioDeviceHandle) {
-            snd_pcm_close(audioDeviceHandle);
-            audioDeviceHandle = nullptr;
+        // The grid cell each LED reads from never changes, so resolve it up front and
+        // leave the per-frame send loop as a straight copy.
+        ledRoutes.reserve(layoutPixels.size());
+        for (const LedPixel& physicalPixel : layoutPixels) {
+            LedRoute route;
+            route.payloadByteOffset = static_cast<size_t>(physicalPixel.opcIndex) * COLOR_CHANNELS;
+            route.gridColumn =
+                std::clamp(static_cast<int>(physicalPixel.normX * configuredGridWidth), 0, configuredGridWidth - 1);
+            route.gridRow =
+                std::clamp(static_cast<int>(physicalPixel.normY * configuredGridHeight), 0, configuredGridHeight - 1);
+            ledRoutes.push_back(route);
         }
     }
 
-    bool isCapturing() const { return audioDeviceHandle != nullptr; }
+    void run(EffectContext& context) override {
+        AudioCapture audioCapture;
+        audioCapture.startCapture("default", AUDIO_BLOCK_SIZE, ALSA_LATENCY_MICROSECONDS);
 
-    // Diagnostics. blocksCaptured stuck at zero means the device is open but
-    // delivering nothing; a nonzero peak level with flat bars would instead point
-    // at the analysis or scaling.
-    unsigned long getBlocksCaptured() const { return blocksCaptured.load(); }
-    unsigned long getRecoveryCount() const { return recoveryCount.load(); }
-    int getLastPeakSampleLevel() const { return lastPeakSampleLevel.load(); }
+        std::vector<int16_t> capturedAudioBlock(AUDIO_BLOCK_SIZE, 0);
+        std::vector<float> rawBandAmplitudes(octaveBands, 0.0f);
+        std::vector<float> audioColumnPeakValues(octaveBands, 0.0f);
+        float autoGainMaxPeak = settings.minimumAgcThreshold;
 
-    // Copies out the most recent complete block. Returns false when nothing new
-    // has arrived since the last call, so the caller can skip a redundant FFT.
-    bool fetchFreshBlock(std::vector<int16_t>& destinationBuffer) {
-        std::lock_guard<std::mutex> lock(latestBlockMutex);
-        if (!latestBlockIsFresh) return false;
-        destinationBuffer = latestAudioBlock;
-        latestBlockIsFresh = false;
-        return true;
+        FrameTimer frameTimer(FRAME_PERIOD_60_FPS);
+        const auto initialApplicationStartTime = SteadyClock::now();
+        auto previousFrameTimestamp = initialApplicationStartTime;
+        // The stars' scroll and the colour cycle run on the animation's time, at
+        // the speed the website sets. The bars, their decay and the auto gain stay
+        // on real time, so they keep up with the music at any speed.
+        EffectClock effectClock(context);
+
+        const float columnsPerBand = static_cast<float>(configuredGridWidth) / octaveBands;
+
+        const bool debugOutputEnabled = (std::getenv("SPECTRO_DEBUG") != nullptr);
+        auto nextDebugReportTime = initialApplicationStartTime;
+        int tallestBarThisSecond = 0;
+
+        const float verticalZoom = settings.verticalZoom;
+        const float minimumAgcThreshold = settings.minimumAgcThreshold;
+        const float scrollRowsPerSecond = settings.scrollRowsPerSecond;
+        const float dynamicRangeDecibels = settings.dynamicRangeDecibels;
+
+        do {
+            const auto currentRenderingTimestamp = SteadyClock::now();
+            const double elapsedExecutionSeconds = effectClock.elapsedSeconds();
+            const float deltaSeconds = std::min(
+                std::chrono::duration<float>(currentRenderingTimestamp - previousFrameTimestamp).count(), 0.25f);
+            previousFrameTimestamp = currentRenderingTimestamp;
+
+            // Only transform when the capture thread has actually produced something
+            // new; blocks arrive at about 43 Hz against a 60 Hz render loop.
+            if (audioCapture.fetchFreshBlock(capturedAudioBlock)) {
+                spectrumAnalyzer.analyzeBlock(capturedAudioBlock, rawBandAmplitudes);
+            }
+
+            float currentFrameMaximum = 0.0f;
+            for (float bandAmplitude : rawBandAmplitudes) {
+                currentFrameMaximum = std::max(currentFrameMaximum, bandAmplitude);
+            }
+
+            // Instant attack as before, but the release is now per second rather than
+            // per frame, so the recovery speed no longer depends on the frame rate.
+            if (currentFrameMaximum > autoGainMaxPeak) {
+                autoGainMaxPeak = currentFrameMaximum;
+            } else {
+                autoGainMaxPeak *= std::pow(AGC_FRACTION_RETAINED_PER_SECOND, deltaSeconds);
+            }
+            autoGainMaxPeak = std::max(autoGainMaxPeak, minimumAgcThreshold);
+
+            starField.renderInto(activeDisplayBuffer, elapsedExecutionSeconds, scrollRowsPerSecond);
+
+            // Time based rather than one hue step per frame, so the colour cycle runs
+            // at the same speed whatever the loop is doing.
+            const int activeGlobalHueState = static_cast<int>(
+                std::fmod(elapsedExecutionSeconds * HUE_UNITS_PER_SECOND, static_cast<double>(MAX_COLOR_VALUE + 1)));
+            const PixelColor activeBarDrawColor =
+                convertHsvToRgb(activeGlobalHueState, MAX_COLOR_VALUE, MAX_COLOR_VALUE);
+
+            const float peakDecayFactor = std::pow(PEAK_FRACTION_RETAINED_PER_SECOND, deltaSeconds);
+
+            for (int bandIndex = 0; bandIndex < octaveBands; ++bandIndex) {
+                const float amplitudeRatio = rawBandAmplitudes[bandIndex] / autoGainMaxPeak;
+
+                float normalizedAmplitude;
+                if (dynamicRangeDecibels > 0.0f) {
+                    // Map [-range dB, 0 dB] onto [0, 1] of the panel height.
+                    const float decibelsBelowPeak = 20.0f * std::log10(std::max(amplitudeRatio, 1e-7f));
+                    normalizedAmplitude = std::clamp(1.0f + decibelsBelowPeak / dynamicRangeDecibels, 0.0f, 1.0f);
+                } else {
+                    normalizedAmplitude = amplitudeRatio;
+                }
+
+                float targetBarHeight = normalizedAmplitude * configuredGridHeight * verticalZoom;
+                targetBarHeight = std::min(targetBarHeight, static_cast<float>(configuredGridHeight));
+
+                if (targetBarHeight > audioColumnPeakValues[bandIndex]) {
+                    audioColumnPeakValues[bandIndex] = targetBarHeight;
+                } else {
+                    audioColumnPeakValues[bandIndex] *= peakDecayFactor;
+                }
+
+                const int drawnHeight =
+                    std::clamp(static_cast<int>(audioColumnPeakValues[bandIndex]), 0, configuredGridHeight);
+                tallestBarThisSecond = std::max(tallestBarThisSecond, drawnHeight);
+                if (drawnHeight <= 0) continue;
+
+                const int startColumn = static_cast<int>(bandIndex * columnsPerBand);
+                // The last band now runs to the edge; previously a band count that did
+                // not divide the width left a dead column on the right.
+                const int endColumn = (bandIndex == octaveBands - 1)
+                                          ? configuredGridWidth
+                                          : static_cast<int>((bandIndex + 1) * columnsPerBand);
+
+                for (int currentColumn = startColumn; currentColumn < endColumn; ++currentColumn) {
+                    activeDisplayBuffer.drawVerticalFrequencyBar(currentColumn, drawnHeight, activeBarDrawColor);
+                }
+            }
+
+            if (debugOutputEnabled && currentRenderingTimestamp >= nextDebugReportTime) {
+                nextDebugReportTime = currentRenderingTimestamp + std::chrono::seconds(1);
+                float loudestBand = 0.0f;
+                for (float bandAmplitude : rawBandAmplitudes) loudestBand = std::max(loudestBand, bandAmplitude);
+                std::cerr << "[debug] blocks=" << audioCapture.getBlocksCaptured()
+                          << " recoveries=" << audioCapture.getRecoveryCount()
+                          << " peakSample=" << audioCapture.getLastPeakSampleLevel() << "/32767"
+                          << " loudestBand=" << loudestBand
+                          << " agc=" << autoGainMaxPeak
+                          << " tallestBar=" << tallestBarThisSecond << "/" << configuredGridHeight << "\n";
+                tallestBarThisSecond = 0;
+            }
+
+            for (const LedRoute& route : ledRoutes) {
+                const PixelColor& selectedPixelColor =
+                    activeDisplayBuffer.readPixel(route.gridColumn, route.gridRow);
+                outgoingNetworkPayload[route.payloadByteOffset] = selectedPixelColor.redIntensity;
+                outgoingNetworkPayload[route.payloadByteOffset + 1] = selectedPixelColor.greenIntensity;
+                outgoingNetworkPayload[route.payloadByteOffset + 2] = selectedPixelColor.blueIntensity;
+            }
+
+            context.showFrame(outgoingNetworkPayload);
+        } while (frameTimer.waitForNextFrame(context));
+
+        audioCapture.stopCapture();
     }
 
 private:
-    void captureLoop() {
-        std::vector<int16_t> workingBuffer(blockSizeFrames, 0);
-
-        while (captureThreadRunning.load()) {
-            int framesFilled = 0;
-            bool blockIsComplete = true;
-
-            while (framesFilled < blockSizeFrames && captureThreadRunning.load()) {
-                const snd_pcm_sframes_t framesRead =
-                    snd_pcm_readi(audioDeviceHandle, workingBuffer.data() + framesFilled,
-                                  blockSizeFrames - framesFilled);
-
-                if (framesRead < 0) {
-                    // The original recovered but then analysed the buffer anyway,
-                    // so an XRUN fed stale samples straight into the FFT.
-                    ++recoveryCount;
-                    if (snd_pcm_recover(audioDeviceHandle, static_cast<int>(framesRead), 1) < 0) {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                    } else {
-                        // recover() leaves the stream prepared, not running.
-                        snd_pcm_start(audioDeviceHandle);
-                    }
-                    blockIsComplete = false;
-                    break;
-                }
-                framesFilled += static_cast<int>(framesRead);
-            }
-
-            if (blockIsComplete && framesFilled == blockSizeFrames) {
-                int peakSampleLevel = 0;
-                for (int sampleIndex = 0; sampleIndex < blockSizeFrames; ++sampleIndex) {
-                    peakSampleLevel = std::max(peakSampleLevel, std::abs(static_cast<int>(workingBuffer[sampleIndex])));
-                }
-                lastPeakSampleLevel.store(peakSampleLevel);
-                ++blocksCaptured;
-
-                std::lock_guard<std::mutex> lock(latestBlockMutex);
-                latestAudioBlock.swap(workingBuffer);
-                latestBlockIsFresh = true;
-            }
-        }
-    }
-
-    snd_pcm_t* audioDeviceHandle = nullptr;
-    std::thread captureThread;
-    std::atomic<bool> captureThreadRunning{false};
-    std::atomic<unsigned long> blocksCaptured{0};
-    std::atomic<unsigned long> recoveryCount{0};
-    std::atomic<int> lastPeakSampleLevel{0};
-    int blockSizeFrames = 0;
-
-    std::mutex latestBlockMutex;
-    std::vector<int16_t> latestAudioBlock;
-    bool latestBlockIsFresh = false;
+    const int configuredGridWidth;
+    const int configuredGridHeight;
+    const SpectroSettings settings;
+    SpectrumAnalyzer spectrumAnalyzer;
+    const int octaveBands;
+    StarField starField;
+    DisplayBuffer activeDisplayBuffer;
+    std::vector<LedRoute> ledRoutes;
+    std::vector<uint8_t> outgoingNetworkPayload;
 };
 
-// ---------------------------------------------------------------------------
-int main(int argumentCount, char** argumentValues) {
-    std::signal(SIGINT, handleTerminationSignal);
-    std::signal(SIGTERM, handleTerminationSignal);
+}  // namespace
 
-    LedLayout mappedLayout;
-    const std::string configurationArgument = (argumentCount > 1) ? argumentValues[1] : "8x8";
-    mappedLayout.parseArgument(configurationArgument);
-
-    const int configuredGridWidth =
-        std::clamp(mappedLayout.getLogicalWidth() > 0 ? mappedLayout.getLogicalWidth() : 16, 1, MAX_GRID_DIMENSION);
-    const int configuredGridHeight =
-        std::clamp(mappedLayout.getLogicalHeight() > 0 ? mappedLayout.getLogicalHeight() : 16, 1, MAX_GRID_DIMENSION);
-
-    float verticalZoom = 1.0f;
-    int requestedBandCount = configuredGridWidth;
-    float minimumFrequencyThreshold = 20.0f;
-    float maximumFrequencyThreshold = 20000.0f;
-    float minimumAgcThreshold = 0.001f;
-    float scrollRowsPerSecond = DEFAULT_SCROLL_ROWS_PER_SECOND;
-    float dynamicRangeDecibels = DEFAULT_DYNAMIC_RANGE_DB;
-
-    if (argumentCount > 2) verticalZoom = std::atof(argumentValues[2]);
-    if (argumentCount > 3) requestedBandCount = std::atoi(argumentValues[3]);
-    if (argumentCount > 4) minimumFrequencyThreshold = std::atof(argumentValues[4]);
-    if (argumentCount > 5) maximumFrequencyThreshold = std::atof(argumentValues[5]);
-    if (argumentCount > 6) minimumAgcThreshold = std::atof(argumentValues[6]);
-    if (argumentCount > 7) scrollRowsPerSecond = std::atof(argumentValues[7]);
-    if (argumentCount > 8) dynamicRangeDecibels = std::atof(argumentValues[8]);
-
-    verticalZoom = std::max(0.01f, verticalZoom);
-    minimumFrequencyThreshold = std::max(1.0f, minimumFrequencyThreshold);
-    maximumFrequencyThreshold = std::clamp(maximumFrequencyThreshold, minimumFrequencyThreshold + 1.0f,
-                                           static_cast<float>(AUDIO_SAMPLE_RATE / 2));
-    requestedBandCount = std::clamp(requestedBandCount, 1, configuredGridWidth);
-    minimumAgcThreshold = std::max(0.0001f, minimumAgcThreshold);
-    dynamicRangeDecibels = std::max(0.0f, dynamicRangeDecibels);
-
-    SpectrumAnalyzer spectrumAnalyzer(AUDIO_BLOCK_SIZE, requestedBandCount, minimumFrequencyThreshold,
-                                      maximumFrequencyThreshold, AUDIO_SAMPLE_RATE);
-    const int octaveBands = spectrumAnalyzer.getUsableBandCount();
-    if (octaveBands <= 0) {
-        std::cerr << "The requested frequency range contains no usable FFT bins.\n";
-        return 1;
-    }
-
-    StarField starField;
-    starField.generateStars(configuredGridWidth, configuredGridHeight);
-
-    std::cout << "--- Visualizer Configuration ---\n"
-              << "Usage: ./spectro [Layout] [Vertical Zoom] [Octave Bands] [Min Freq] [Max Freq] "
-                 "[Min AGC Threshold] [Scroll Rows/sec] [Dynamic Range dB]\n\n"
-              << "  Virtual Grid:   " << configuredGridWidth << "x" << configuredGridHeight << "\n"
-              << "  Vertical Zoom:  " << verticalZoom << "x\n"
-              << "  Octave Bands:   " << octaveBands << " bars"
-              << (octaveBands < requestedBandCount ? " (reduced: not enough FFT bins for the range)" : "") << "\n"
-              << "  EQ Band:        " << minimumFrequencyThreshold << " Hz - " << maximumFrequencyThreshold
-              << " Hz  (bin width " << static_cast<float>(AUDIO_SAMPLE_RATE) / AUDIO_BLOCK_SIZE << " Hz)\n"
-              << "  AGC Floor:      " << minimumAgcThreshold << "\n"
-              << "  Response:       "
-              << (dynamicRangeDecibels > 0.0f
-                      ? std::to_string(static_cast<int>(dynamicRangeDecibels)) + " dB window"
-                      : std::string("linear"))
-              << ", tilt " << SPECTRUM_TILT_DB_PER_OCTAVE << " dB/octave\n"
-              << "  Starfield:      " << starField.getStarCount() << " stars, " << scrollRowsPerSecond
-              << " rows/sec\n"
-              << "--------------------------------\n";
-
-    DisplayBuffer activeDisplayBuffer(configuredGridWidth, configuredGridHeight);
-    OPCClient networkDisplayClient(DEFAULT_OPC_HOST, DEFAULT_OPC_PORT);
-
-    AudioCapture audioCapture;
-    audioCapture.startCapture("default", AUDIO_BLOCK_SIZE);
-
-    // Snapshot the layout once. getPixels() locks a mutex and returns the vector
-    // by value, and the send loop was calling it every frame.
-    const std::vector<LedPixel> layoutPixels = mappedLayout.getPixels();
-    if (layoutPixels.empty()) {
-        std::cerr << "Layout produced no pixels, nothing to render.\n";
-        return 1;
-    }
-
-    // The grid cell each LED reads from never changes, so resolve it up front and
-    // leave the per-frame send loop as a straight copy.
-    int maximumOpcPixelIndex = 0;
-    for (const LedPixel& physicalPixel : layoutPixels) {
-        maximumOpcPixelIndex = std::max(maximumOpcPixelIndex, physicalPixel.opcIndex);
-    }
-
-    struct LedRoute {
-        size_t payloadByteOffset;
-        int gridColumn, gridRow;
-    };
-    std::vector<LedRoute> ledRoutes;
-    ledRoutes.reserve(layoutPixels.size());
-    for (const LedPixel& physicalPixel : layoutPixels) {
-        LedRoute route;
-        route.payloadByteOffset = static_cast<size_t>(physicalPixel.opcIndex) * COLOR_CHANNELS;
-        route.gridColumn =
-            std::clamp(static_cast<int>(physicalPixel.normX * configuredGridWidth), 0, configuredGridWidth - 1);
-        route.gridRow =
-            std::clamp(static_cast<int>(physicalPixel.normY * configuredGridHeight), 0, configuredGridHeight - 1);
-        ledRoutes.push_back(route);
-    }
-
-    // Every routed index is rewritten each frame and unrouted ones stay dark, so
-    // the payload only needs clearing once.
-    std::vector<uint8_t> outgoingNetworkPayload(
-        static_cast<size_t>(maximumOpcPixelIndex + 1) * COLOR_CHANNELS, 0);
-
-    std::vector<int16_t> capturedAudioBlock(AUDIO_BLOCK_SIZE, 0);
-    std::vector<float> rawBandAmplitudes(octaveBands, 0.0f);
-    std::vector<float> audioColumnPeakValues(octaveBands, 0.0f);
-    float autoGainMaxPeak = minimumAgcThreshold;
-
-    using SteadyClock = std::chrono::steady_clock;
-    const auto framePeriod = std::chrono::nanoseconds(1000000000LL / TARGET_FRAMES_PER_SECOND);
-    const auto initialApplicationStartTime = SteadyClock::now();
-    auto scheduledNextFrameTime = initialApplicationStartTime;
-    auto previousFrameTimestamp = initialApplicationStartTime;
-    // The stars' scroll and the colour cycle run on the animation's time, at
-    // the speed the website sets. The bars, their decay and the auto gain stay
-    // on real time, so they keep up with the music at any speed.
-    EffectClock effectClock(networkDisplayClient);
-
-    const float columnsPerBand = static_cast<float>(configuredGridWidth) / octaveBands;
-
-    // SPECTRO_DEBUG=1 prints a signal-chain readout once a second, so a silent
-    // display can be traced to a stage rather than guessed at.
-    const bool debugOutputEnabled = (std::getenv("SPECTRO_DEBUG") != nullptr);
-    auto nextDebugReportTime = initialApplicationStartTime;
-    int tallestBarThisSecond = 0;
-
-    while (globalKeepRunningFlag.load()) {
-        const auto currentRenderingTimestamp = SteadyClock::now();
-        const double elapsedExecutionSeconds = effectClock.elapsedSeconds();
-        const float deltaSeconds = std::min(
-            std::chrono::duration<float>(currentRenderingTimestamp - previousFrameTimestamp).count(), 0.25f);
-        previousFrameTimestamp = currentRenderingTimestamp;
-
-        // Only transform when the capture thread has actually produced something
-        // new; blocks arrive at about 43 Hz against a 60 Hz render loop.
-        if (audioCapture.fetchFreshBlock(capturedAudioBlock)) {
-            spectrumAnalyzer.analyzeBlock(capturedAudioBlock, rawBandAmplitudes);
-        }
-
-        float currentFrameMaximum = 0.0f;
-        for (float bandAmplitude : rawBandAmplitudes) {
-            currentFrameMaximum = std::max(currentFrameMaximum, bandAmplitude);
-        }
-
-        // Instant attack as before, but the release is now per second rather than
-        // per frame, so the recovery speed no longer depends on the frame rate.
-        if (currentFrameMaximum > autoGainMaxPeak) {
-            autoGainMaxPeak = currentFrameMaximum;
-        } else {
-            autoGainMaxPeak *= std::pow(AGC_FRACTION_RETAINED_PER_SECOND, deltaSeconds);
-        }
-        autoGainMaxPeak = std::max(autoGainMaxPeak, minimumAgcThreshold);
-
-        starField.renderInto(activeDisplayBuffer, elapsedExecutionSeconds, scrollRowsPerSecond);
-
-        // Time based rather than one hue step per frame, so the colour cycle runs
-        // at the same speed whatever the loop is doing.
-        const int activeGlobalHueState = static_cast<int>(
-            std::fmod(elapsedExecutionSeconds * HUE_UNITS_PER_SECOND, static_cast<double>(MAX_COLOR_VALUE + 1)));
-        const PixelColor activeBarDrawColor =
-            convertHsvToRgb(activeGlobalHueState, MAX_COLOR_VALUE, MAX_COLOR_VALUE);
-
-        const float peakDecayFactor = std::pow(PEAK_FRACTION_RETAINED_PER_SECOND, deltaSeconds);
-
-        for (int bandIndex = 0; bandIndex < octaveBands; ++bandIndex) {
-            const float amplitudeRatio = rawBandAmplitudes[bandIndex] / autoGainMaxPeak;
-
-            float normalizedAmplitude;
-            if (dynamicRangeDecibels > 0.0f) {
-                // Map [-range dB, 0 dB] onto [0, 1] of the panel height.
-                const float decibelsBelowPeak = 20.0f * std::log10(std::max(amplitudeRatio, 1e-7f));
-                normalizedAmplitude = std::clamp(1.0f + decibelsBelowPeak / dynamicRangeDecibels, 0.0f, 1.0f);
-            } else {
-                normalizedAmplitude = amplitudeRatio;
-            }
-
-            float targetBarHeight = normalizedAmplitude * configuredGridHeight * verticalZoom;
-            targetBarHeight = std::min(targetBarHeight, static_cast<float>(configuredGridHeight));
-
-            if (targetBarHeight > audioColumnPeakValues[bandIndex]) {
-                audioColumnPeakValues[bandIndex] = targetBarHeight;
-            } else {
-                audioColumnPeakValues[bandIndex] *= peakDecayFactor;
-            }
-
-            const int drawnHeight =
-                std::clamp(static_cast<int>(audioColumnPeakValues[bandIndex]), 0, configuredGridHeight);
-            tallestBarThisSecond = std::max(tallestBarThisSecond, drawnHeight);
-            if (drawnHeight <= 0) continue;
-
-            const int startColumn = static_cast<int>(bandIndex * columnsPerBand);
-            // The last band now runs to the edge; previously a band count that did
-            // not divide the width left a dead column on the right.
-            const int endColumn = (bandIndex == octaveBands - 1)
-                                      ? configuredGridWidth
-                                      : static_cast<int>((bandIndex + 1) * columnsPerBand);
-
-            for (int currentColumn = startColumn; currentColumn < endColumn; ++currentColumn) {
-                activeDisplayBuffer.drawVerticalFrequencyBar(currentColumn, drawnHeight, activeBarDrawColor);
-            }
-        }
-
-        if (debugOutputEnabled && currentRenderingTimestamp >= nextDebugReportTime) {
-            nextDebugReportTime = currentRenderingTimestamp + std::chrono::seconds(1);
-            float loudestBand = 0.0f;
-            for (float bandAmplitude : rawBandAmplitudes) loudestBand = std::max(loudestBand, bandAmplitude);
-            std::cerr << "[debug] blocks=" << audioCapture.getBlocksCaptured()
-                      << " recoveries=" << audioCapture.getRecoveryCount()
-                      << " peakSample=" << audioCapture.getLastPeakSampleLevel() << "/32767"
-                      << " loudestBand=" << loudestBand
-                      << " agc=" << autoGainMaxPeak
-                      << " tallestBar=" << tallestBarThisSecond << "/" << configuredGridHeight << "\n";
-            tallestBarThisSecond = 0;
-        }
-
-        for (const LedRoute& route : ledRoutes) {
-            const PixelColor& selectedPixelColor =
-                activeDisplayBuffer.readPixel(route.gridColumn, route.gridRow);
-            outgoingNetworkPayload[route.payloadByteOffset] = selectedPixelColor.redIntensity;
-            outgoingNetworkPayload[route.payloadByteOffset + 1] = selectedPixelColor.greenIntensity;
-            outgoingNetworkPayload[route.payloadByteOffset + 2] = selectedPixelColor.blueIntensity;
-        }
-
-        networkDisplayClient.sendPixelPayload(0, outgoingNetworkPayload.data(), outgoingNetworkPayload.size());
-
-        scheduledNextFrameTime += framePeriod;
-        const auto rightNow = SteadyClock::now();
-        if (scheduledNextFrameTime < rightNow) scheduledNextFrameTime = rightNow;
-        std::this_thread::sleep_until(scheduledNextFrameTime);
-    }
-
-    std::cout << "\nShutting down, blanking the panel.\n";
-    std::fill(outgoingNetworkPayload.begin(), outgoingNetworkPayload.end(), 0);
-    networkDisplayClient.sendPixelPayload(0, outgoingNetworkPayload.data(), outgoingNetworkPayload.size());
-    audioCapture.stopCapture();
-    return 0;
+std::unique_ptr<Effect> makeSpectroEffect(const LedLayout& layout, const EffectArguments&) {
+    return std::make_unique<SpectroEffect>(layout);
 }

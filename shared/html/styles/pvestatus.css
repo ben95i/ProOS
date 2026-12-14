@@ -9,12 +9,15 @@
   --ups-gap: 10px;
   --ups-sub-color: #a6a9ad;
   --ups-track-color: #2a2a30;
-  --pvestatus-tile-height: 124px;
+  /* the least any text has */
+  --ups-text-size: 16px;
+  /* room for a bar and a note of two lines under the value */
+  --pvestatus-tile-height: 128px;
   --pvestatus-line-color: #4a4a52;
   --pvestatus-detail-color: #1d1d22;
   display: flex;
   flex-direction: column;
-  width: 420px;
+  width: 430px;
   max-width: 96vw;
   height: auto;
   padding: var(--window-title-top) var(--ups-gap) var(--ups-gap) var(--ups-gap);
@@ -70,7 +73,7 @@
 }
 
 .pvestatus__version {
-  font-size: 15px;
+  font-size: var(--ups-text-size);
   color: var(--ups-sub-color);
 }
 
@@ -81,7 +84,7 @@
 }
 
 .pvestatus__state > span:last-child {
-  font-size: 16px;
+  font-size: var(--ups-text-size);
   line-height: 20px;
 }
 
@@ -107,7 +110,7 @@
 }
 
 .pvestatus__fact span {
-  font-size: 15px;
+  font-size: var(--ups-text-size);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -143,7 +146,7 @@
 }
 
 .pvestatus__tile .ups__tile-sub * {
-  font-size: 13px;
+  font-size: var(--ups-text-size);
 }
 
 /* a hovered tile keeps its face: only its large value glows, in the theme colour
@@ -163,7 +166,7 @@
 /* a tile value's unit, smaller after the figure */
 .ups__tile-value .pvestatus__unit {
   margin-left: 5px;
-  font-size: 15px;
+  font-size: var(--ups-text-size);
   font-weight: normal;
   color: var(--ups-sub-color);
 }
@@ -217,7 +220,7 @@
 
 .pvestatus__detail-summary {
   margin-left: auto;
-  font-size: 15px;
+  font-size: var(--ups-text-size);
   color: var(--ups-sub-color);
 }
 
@@ -268,7 +271,7 @@
 
 .pvestatus__row,
 .pvestatus__row * {
-  font-size: 14px;
+  font-size: var(--ups-text-size);
 }
 
 .pvestatus__row-name {
@@ -298,7 +301,7 @@
 .pvestatus__head {
   margin-top: 8px;
   padding-bottom: 2px;
-  font-size: 12px;
+  font-size: var(--ups-text-size);
   font-weight: bold;
   letter-spacing: .08em;
   text-transform: uppercase;
@@ -346,7 +349,7 @@
 
 .pvestatus__chip-name,
 .pvestatus__chip-value {
-  font-size: 13px;
+  font-size: var(--ups-text-size);
   white-space: nowrap;
 }
 

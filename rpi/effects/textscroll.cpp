@@ -1,29 +1,30 @@
-#include <iostream>
-#include <string>
-#include <vector>
-#include <chrono>
-#include <thread>
-#include <cmath>
+// textscroll.cpp — scrolls a message across the pixels in one of three fonts
+//
+// Arguments (EffectArguments): text, color (RRGGBB), font (3x5, 5x7 or 8x8) and
+// speed (LEDs a second, negative scrolls the other way, 0 holds it still).
+
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
-#include "ledlayout.h"
-#include "opcclient.h"
+#include "effect.h"
 #include "fontlibrary.h"
 
+namespace {
 
 // -------------------------------------------------------------------------
 // CONSTANTS
 // -------------------------------------------------------------------------
-const char* OPC_IP = "127.0.0.1";
-const int OPC_PORT = 7890;
 const int MAX_MESSAGE_BYTES = 2048;
 const int TARGET_FRAMES_PER_SECOND = 60;
 
 // Steps can bring a frame forward, but never closer than this to the one before, so a
 // very high speed skips steps instead of spinning the CPU.
 const int MAX_FRAMES_PER_SECOND = 200;
-const uint8_t OPC_DEFAULT_CHANNEL = 0;
 
 // One blank font column between letters. Letters are trimmed to their own ink first,
 // so narrow ones (i, l, 1, !, .) no longer carry the empty columns of a fixed cell.
@@ -364,7 +365,7 @@ public:
  * Turns a layout coordinate (0 to 1) into a whole LED index, or -1 when the LED does
  * not sit on one, as on the ring.
  */
-static int toLatticeIndex(float normalisedPosition, int ledCount) {
+int toLatticeIndex(float normalisedPosition, int ledCount) {
     if (ledCount <= 1) {
         return 0;
     }
@@ -382,7 +383,7 @@ static int toLatticeIndex(float normalisedPosition, int ledCount) {
  * LED's distance to its nearest neighbour. On the ring this is the spacing between its
  * circles, which is the finest detail the ring can show in any direction.
  */
-static float estimateLedPitch(const std::vector<LedPixel>& layoutPixels, float layoutWidth, float layoutHeight) {
+float estimateLedPitch(const std::vector<LedPixel>& layoutPixels, float layoutWidth, float layoutHeight) {
     size_t pixelCount = layoutPixels.size();
     if (pixelCount < 2) {
         return 1.0f;
@@ -443,9 +444,9 @@ static float estimateLedPitch(const std::vector<LedPixel>& layoutPixels, float l
  * horizontal and vertical lines through the centre then fall exactly on font pixels,
  * and the rest of the ring averages the area it covers.
  */
-static RenderPlan buildRenderPlan(const LedLayout& hardwareLayout, const FontManager& textFont) {
+RenderPlan buildRenderPlan(const LedLayout& hardwareLayout, const FontManager& textFont) {
     RenderPlan plan;
-    std::vector<LedPixel> layoutPixels = hardwareLayout.getPixels();
+    const std::vector<LedPixel>& layoutPixels = hardwareLayout.getPixels();
 
     int layoutWidth = hardwareLayout.getLogicalWidth();
     int layoutHeight = hardwareLayout.getLogicalHeight();
@@ -547,14 +548,13 @@ static RenderPlan buildRenderPlan(const LedLayout& hardwareLayout, const FontMan
         plan.samples.push_back(ledSample);
     }
 
-    std::cout << "Text drawn at " << fontPixelSize << " layout units per font pixel\n";
     return plan;
 }
 
 /**
  * How brightly one LED shows the text, from 0 to 1, at a scroll offset in font pixels.
  */
-static float sampleLedIntensity(const TextBitmap& textCanvas, const RenderPlan& plan,
+float sampleLedIntensity(const TextBitmap& textCanvas, const RenderPlan& plan,
                                 const LedSample& ledSample, float scrollFontPixels) {
     float centreX = ledSample.fontX + scrollFontPixels;
     float centreY = ledSample.fontY;
@@ -602,113 +602,122 @@ static float sampleLedIntensity(const TextBitmap& textCanvas, const RenderPlan& 
 }
 
 // -------------------------------------------------------------------------
-// MAIN APPLICATION
+// EFFECT
 // -------------------------------------------------------------------------
 
-int main(int argc, char* argv[]) {
-    // 1. Argument Validation
-    if (argc < 6) {
-        std::cout << "Usage: " << argv[0] << " <type> <message> <hex> <font_id> <speed>\n";
-        std::cout << "Fonts Choices: 3x5, 5x7, 8x8\n";
-        return 1;
-    }
-
-    const std::string physicalLayoutType = argv[1];
-    std::string textMessage = argv[2];
-    const std::string hexColorString = argv[3];
-    const std::string fontChoiceString = argv[4];
-
-    // std::stof throws on text that is not a number, which ended the program with
-    // an abort instead of a message.
+/**
+ * Reads the scroll speed, in LEDs a second, as the program before did with std::stof:
+ * readScrollVelocity("12.5") -> 12.5. Throws std::invalid_argument for text that is
+ * not a finite number, so the effect never starts.
+ */
+float readScrollVelocity(const std::string& speedText) {
     float parsedScrollVelocity = 0.0f;
     try {
-        parsedScrollVelocity = std::stof(argv[5]);
+        parsedScrollVelocity = std::stof(speedText);
     } catch (...) {
-        std::cerr << "Error: speed must be a number, e.g. 12.5\n";
-        return 1;
+        throw std::invalid_argument("speed must be a number, e.g. 12.5");
     }
     bool isVelocityFinite = std::isfinite(parsedScrollVelocity);
     if (isVelocityFinite == false) {
-        std::cerr << "Error: speed must be a finite number.\n";
-        return 1;
+        throw std::invalid_argument("speed must be a finite number");
     }
-    const float scrollVelocityPixelsPerSecond = parsedScrollVelocity;
+    return parsedScrollVelocity;
+}
 
+/**
+ * The message cut to MAX_MESSAGE_BYTES: limitMessage(<3000 bytes>) -> its first 2048.
+ */
+std::string limitMessage(const std::string& textMessage) {
     bool isMessageTooLong = (textMessage.length() > MAX_MESSAGE_BYTES);
     if (isMessageTooLong == true) {
-        textMessage = textMessage.substr(0, MAX_MESSAGE_BYTES);
+        return textMessage.substr(0, MAX_MESSAGE_BYTES);
+    }
+    return textMessage;
+}
+
+class TextScrollEffect : public Effect {
+public:
+    TextScrollEffect(const LedLayout& hardwareLayout, const std::string& textMessage,
+                     const std::string& hexColorString, const std::string& fontChoiceString,
+                     float scrollVelocityPixelsPerSecond)
+        : textFont(fontChoiceString),
+          messageTextColor(ColorProcessor::fromHex(hexColorString)),
+          renderPlan(buildRenderPlan(hardwareLayout, textFont)),
+          // The blank gap is exactly the display's width, so the first letter of the next
+          // pass touches the right edge as the last letter of this one leaves the left.
+          textCanvas(limitMessage(textMessage), textFont, renderPlan.visibleFontColumns),
+          frameNetworkBuffer(renderPlan.samples.size() * 3, 0) {
+        stepsPerLoop = static_cast<long long>(textCanvas.getWidth()) * renderPlan.stepsPerFontPixel;
+
+        // The text moves in whole steps (one LED on a grid, one font pixel on the ring),
+        // never by fractions: on a display this coarse a fractional position spreads
+        // every stroke over two LEDs at half brightness. Speed stays in LEDs per second,
+        // as before.
+        stepsPerSecond = std::fabs(scrollVelocityPixelsPerSecond) / renderPlan.stepWorldUnits;
+        scrollDirection = 1;
+        if (scrollVelocityPixelsPerSecond < 0.0f) {
+            scrollDirection = -1;
+        }
+
+        // Moving text starts on the blank gap and enters from the leading edge. Still text
+        // starts on the message itself, centred when it fits on the display.
+        startingStep = 0;
+        isStationary = (stepsPerSecond <= 0.0f);
+        if (isStationary == true) {
+            long long textSteps = static_cast<long long>(textCanvas.getTextInkWidth()) * renderPlan.stepsPerFontPixel;
+            long long spareSteps = static_cast<long long>(renderPlan.visibleSteps) - textSteps;
+            long long centringSteps = std::max(0LL, spareSteps / 2);
+            startingStep = static_cast<long long>(textCanvas.getGapWidth()) * renderPlan.stepsPerFontPixel - centringSteps;
+        }
     }
 
-    // 2. Resource Initialization
-    LedLayout hardwareLayout;
-    hardwareLayout.parseArgument(physicalLayoutType);
-
-    OPCClient networkClient(OPC_IP, OPC_PORT);
-    FontManager textFont(fontChoiceString);
-    ColorRgb messageTextColor = ColorProcessor::fromHex(hexColorString);
-
-    // 3. Fit the font to the display and draw the message once
-    RenderPlan renderPlan = buildRenderPlan(hardwareLayout, textFont);
-
-    // The blank gap is exactly the display's width, so the first letter of the next
-    // pass touches the right edge as the last letter of this one leaves the left.
-    TextBitmap textCanvas(textMessage, textFont, renderPlan.visibleFontColumns);
-
-    long long stepsPerLoop = static_cast<long long>(textCanvas.getWidth()) * renderPlan.stepsPerFontPixel;
-
-    // 4. Scroll timing
-    //
-    // The text moves in whole steps (one LED on a grid, one font pixel on the ring),
-    // never by fractions: on a display this coarse a fractional position spreads
-    // every stroke over two LEDs at half brightness. Speed stays in LEDs per second,
-    // as before.
-    float stepsPerSecond = std::fabs(scrollVelocityPixelsPerSecond) / renderPlan.stepWorldUnits;
-    long long scrollDirection = 1;
-    if (scrollVelocityPixelsPerSecond < 0.0f) {
-        scrollDirection = -1;
-    }
-
-    // Moving text starts on the blank gap and enters from the leading edge. Still text
-    // starts on the message itself, centred when it fits on the display.
-    long long startingStep = 0;
-    bool isStationary = (stepsPerSecond <= 0.0f);
-    if (isStationary == true) {
-        long long textSteps = static_cast<long long>(textCanvas.getTextInkWidth()) * renderPlan.stepsPerFontPixel;
-        long long spareSteps = static_cast<long long>(renderPlan.visibleSteps) - textSteps;
-        long long centringSteps = std::max(0LL, spareSteps / 2);
-        startingStep = static_cast<long long>(textCanvas.getGapWidth()) * renderPlan.stepsPerFontPixel - centringSteps;
-    }
-
-    // Frames still go out at the full rate between steps. The Fadecandy blends each
+    // Frames still go out at the full rate between steps. The output blends each
     // frame into the next over the time between them, so sending only on a step would
     // turn every crisp move into a slow cross-fade. Steps themselves are timed from a
     // fixed start, rather than from the previous frame, so they land evenly instead
-    // of on whichever frame happens to come next.
-    //
-    // steady_clock, not the wall clock: when the Pi sets its time from the network
-    // the wall clock jumps, and the scroll jumped (or ran backwards) with it. The
-    // steps are timed on the effect clock, which runs on steady_clock at the speed
-    // the website sets; the frames stay on real time.
-    using SteadyClock = std::chrono::steady_clock;
-    using FloatSeconds = std::chrono::duration<double>;
+    // of on whichever frame happens to come next. The steps are timed on the effect
+    // clock, which runs at the speed the website sets; the frames stay on real time.
+    void run(EffectContext& context) override {
+        using FloatSeconds = std::chrono::duration<double>;
 
-    EffectClock effectClock(networkClient);
-    const FloatSeconds frameInterval(1.0 / static_cast<double>(TARGET_FRAMES_PER_SECOND));
-    const FloatSeconds minimumFrameInterval(1.0 / static_cast<double>(MAX_FRAMES_PER_SECOND));
+        EffectClock effectClock(context);
+        const FloatSeconds frameInterval(1.0 / static_cast<double>(TARGET_FRAMES_PER_SECOND));
+        const FloatSeconds minimumFrameInterval(1.0 / static_cast<double>(MAX_FRAMES_PER_SECOND));
 
-    size_t bufferByteSize = renderPlan.samples.size() * 3;
-    std::vector<uint8_t> frameNetworkBuffer(bufferByteSize, 0);
+        while (true) {
+            SteadyClock::time_point frameTime = SteadyClock::now();
+            double elapsedSeconds = effectClock.elapsedSeconds();
 
-    // 5. Main Render Loop
-    while (true) {
-        SteadyClock::time_point frameTime = SteadyClock::now();
-        double elapsedSeconds = effectClock.elapsedSeconds();
+            long long completedSteps = 0;
+            if (isStationary == false) {
+                completedSteps = static_cast<long long>(std::floor(elapsedSeconds * static_cast<double>(stepsPerSecond)));
+            }
 
-        long long completedSteps = 0;
-        if (isStationary == false) {
-            completedSteps = static_cast<long long>(std::floor(elapsedSeconds * static_cast<double>(stepsPerSecond)));
+            drawFrame(completedSteps);
+            context.showFrame(frameNetworkBuffer);
+
+            // Wake for the next frame, or sooner if the next step is due first.
+            SteadyClock::time_point nextFrameTime = frameTime + std::chrono::duration_cast<SteadyClock::duration>(frameInterval);
+            if (isStationary == false) {
+                double nextStepSeconds = static_cast<double>(completedSteps + 1) / static_cast<double>(stepsPerSecond);
+                double animationSecondsToNextStep = nextStepSeconds - elapsedSeconds;
+                double realSecondsToNextStep = effectClock.realSecondsFor(animationSecondsToNextStep);
+                SteadyClock::time_point nextStepTime = frameTime + std::chrono::duration_cast<SteadyClock::duration>(FloatSeconds(realSecondsToNextStep));
+                SteadyClock::time_point earliestFrameTime = frameTime + std::chrono::duration_cast<SteadyClock::duration>(minimumFrameInterval);
+                if (nextStepTime < nextFrameTime) {
+                    nextFrameTime = std::max(nextStepTime, earliestFrameTime);
+                }
+            }
+            bool keepRunning = context.sleepUntil(nextFrameTime);
+            if (keepRunning == false) {
+                return;
+            }
         }
+    }
 
+private:
+    // Draws the text scrolled `completedSteps` steps from its start into the buffer.
+    void drawFrame(long long completedSteps) {
         long long currentStep = (startingStep + scrollDirection * completedSteps) % stepsPerLoop;
         if (currentStep < 0) {
             currentStep = currentStep + stepsPerLoop;
@@ -737,25 +746,24 @@ int main(int argc, char* argv[]) {
                 frameNetworkBuffer[bufferMemoryIndex + 2] = static_cast<uint8_t>(std::round(finalBlueFloat));
             }
         }
-
-        const uint8_t* payloadPointer = frameNetworkBuffer.data();
-        size_t payloadByteSize = frameNetworkBuffer.size();
-        networkClient.sendPixelPayload(OPC_DEFAULT_CHANNEL, payloadPointer, payloadByteSize);
-
-        // Wake for the next frame, or sooner if the next step is due first.
-        SteadyClock::time_point nextFrameTime = frameTime + std::chrono::duration_cast<SteadyClock::duration>(frameInterval);
-        if (isStationary == false) {
-            double nextStepSeconds = static_cast<double>(completedSteps + 1) / static_cast<double>(stepsPerSecond);
-            double animationSecondsToNextStep = nextStepSeconds - elapsedSeconds;
-            double realSecondsToNextStep = effectClock.realSecondsFor(animationSecondsToNextStep);
-            SteadyClock::time_point nextStepTime = frameTime + std::chrono::duration_cast<SteadyClock::duration>(FloatSeconds(realSecondsToNextStep));
-            SteadyClock::time_point earliestFrameTime = frameTime + std::chrono::duration_cast<SteadyClock::duration>(minimumFrameInterval);
-            if (nextStepTime < nextFrameTime) {
-                nextFrameTime = std::max(nextStepTime, earliestFrameTime);
-            }
-        }
-        std::this_thread::sleep_until(nextFrameTime);
     }
 
-    return 0;
+    const FontManager textFont;
+    const ColorRgb messageTextColor;
+    const RenderPlan renderPlan;
+    const TextBitmap textCanvas;
+    std::vector<uint8_t> frameNetworkBuffer;
+    long long stepsPerLoop;
+    float stepsPerSecond;
+    long long scrollDirection;
+    long long startingStep;
+    bool isStationary;
+};
+
+}  // namespace
+
+std::unique_ptr<Effect> makeTextScrollEffect(const LedLayout& layout, const EffectArguments& arguments) {
+    float scrollVelocityPixelsPerSecond = readScrollVelocity(arguments.text("speed"));
+    return std::make_unique<TextScrollEffect>(layout, arguments.text("text"), arguments.text("color"),
+                                              arguments.text("font"), scrollVelocityPixelsPerSecond);
 }

@@ -81,26 +81,14 @@
   white-space: nowrap;
 }
 
-/* One slider (brightness, speed): its label over it, between its icons
-   (.icon-slider, dropdowns.css); the gap goes above each after the first. */
+/* One slider (brightness, speed), its thumb showing its icon (.slider-thumb-icon,
+   dropdowns.css) in place of a label; the gap goes above each after the first. */
 .pixels__level {
   transition: opacity .2s ease;
 }
 
 .pixels__level + .pixels__level {
   margin-top: 6px;
-}
-
-/* the label's line: a .settings-box__head, its gap to the slider a little smaller */
-.pixels__level-head {
-  margin-bottom: 4px;
-}
-
-/* the * rule in main.css sets the size on every element, so it is set here: a step
-   under the 18px name, in the state line's grey */
-.pixels__level-label {
-  font-size: 16px;
-  color: #c1c1c1;
 }
 
 /* .slider-wide_container is sized for a menu row; a little lower in here */

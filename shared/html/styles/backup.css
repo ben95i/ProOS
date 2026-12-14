@@ -8,7 +8,8 @@
 
 #bkp__prompt {
   --bkp-gap: 10px;
-  width: 420px;
+  --bkp-text-size: 16px;
+  width: 430px;
   max-width: 96vw;
   height: auto;
   padding: var(--bkp-gap);
@@ -116,8 +117,8 @@
 
 /* kept one line tall while empty, so the stages do not move as it comes and goes */
 .bkp__gauge-small {
-  line-height: 17px;
-  min-height: 17px;
+  line-height: 20px;
+  min-height: 20px;
   color: #c1c1c1;
   text-align: center;
 }
@@ -463,7 +464,7 @@
 
 .button.bkp__chip,
 .button.bkp__chip * {
-  font-size: 15px;
+  font-size: var(--bkp-text-size);
 }
 
 /* the picked chip filled and lit; the others hollow and grey */
@@ -529,8 +530,10 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
   white-space: nowrap;
 }
 
+/* the totals under the steps, clear of the Cancel button's face below (it sits 5 px
+   above its box, whose margin is 6 px, so 8 px under the line) */
 .bkp__total {
-  margin-top: 6px;
+  margin: 6px 0 7px 0;
 }
 
 /* Close, Back and Refresh: the boxes' full width, the first face level with their
@@ -629,13 +632,9 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
   color: #c1c1c1;
 }
 
-/* text sized here: the * rule in main.css sets 22px on every element */
+/* text sized here, and the least any text in the window has but the log's monospace
+   (main.css .pico-logbox): the * rule in main.css sets 22px on every element */
 .bkp__small,
 .bkp__small * {
-  font-size: 16px;
-}
-
-.bkp__tiny,
-.bkp__tiny * {
-  font-size: 13px;
+  font-size: var(--bkp-text-size);
 }

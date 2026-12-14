@@ -926,7 +926,7 @@ export function openBackupWizard(actions = {}) {
         <span class="bkp__gauge-big" id="bkp__gauge-big"></span>
       </div>
       <div class="progress_grid"><div class="bar_progress" id="bkp__bar"></div></div>
-      <div class="bkp__gauge-small bkp__tiny" id="bkp__gauge-small"></div>
+      <div class="bkp__gauge-small bkp__small" id="bkp__gauge-small"></div>
     </div>
     <div id="bkp__logslot"></div>
     <div class="bkp__actions">
@@ -1792,7 +1792,7 @@ function drawWorking(stageKey) {
   }
   document.getElementById(`bkp__body-${stageKey}`).innerHTML = `
     <div id="bkp__steps-${stageKey}"></div>
-    <div class="bkp__total bkp__tiny bkp__muted" id="bkp__total-${stageKey}"></div>
+    <div class="bkp__total bkp__small bkp__muted" id="bkp__total-${stageKey}"></div>
     ${cancelMarkup}`;
 }
 
@@ -1818,7 +1818,7 @@ function driveSpaceRow(pool, rowIndex) {
     `<button class="bkp__drive-link" id="${DRIVE_DETAIL_PREFIX}${rowIndex}">
        <i class="fad fa-hdd"></i><span class="bkp__drive-name"></span>
      </button>
-     <span class="bkp__drive-free bkp__tiny"></span>
+     <span class="bkp__drive-free"></span>
      <div class="bkp__drive-bar"><div class="bkp__drive-used"></div></div>`);
   const link = row.querySelector('.bkp__drive-link');
   link.dataset.pool = pool.name;
@@ -1882,7 +1882,7 @@ function stepRow(phase, stageKey, step) {
     icon = `<i class="${STEP_RESULT_ICONS[step.result]} ${resultClass(step.result)}"></i>`;
   }
   const row = makeElement('div', 'bkp__step bkp__small',
-    `${icon}<span class="bkp__step-name"></span><span class="bkp__step-pct bkp__tiny"></span>`);
+    `${icon}<span class="bkp__step-name"></span><span class="bkp__step-pct"></span>`);
   const percentCell = row.querySelector('.bkp__step-pct');
   row.querySelector('.bkp__step-name').textContent = stepLabel(step);
   const outcome = phase.pools[step.group];

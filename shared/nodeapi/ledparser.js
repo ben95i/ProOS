@@ -25,7 +25,7 @@ const HOST_SET_PREFIX = "fc_host_set_"; // followed by the brightness, 0-255
 const HOST_SPEED_SET_PREFIX = "fc_host_speed_set_"; // followed by the speed, 0-255
 
 // What the hosts are sent for the brightness and the speed, followed by _<0-255>.
-// The speed's 128 is real speed (rpi/effects/opcspeed.h).
+// The speed's 255 is real speed and 0 the slowest (rpi/effects/effectspeed.h).
 const LEVEL_SET_COMMAND = "fc_set";
 const SPEED_SET_COMMAND = "fc_speed_set";
 
@@ -34,7 +34,7 @@ const HOST_STATES = ["off", "active", "paused", "color"];
 const HOST_EFFECT_PATTERN = /^[A-Za-z0-9_-]+$/; // an effect name, as in LED_EFFECTS in html/opts.js
 const HOST_COLOR_PATTERN = /^[0-9A-F]{6}$/;
 const LEVEL_MAX = 255;
-// the Control menu's levels from one host: "175~128" (brightness~speed), or "175"
+// the Control menu's levels from one host: "175~255" (brightness~speed), or "175"
 // from a Pi deployed before the speed
 const CONTROL_LEVELS_PATTERN = /^\d+(~\d*)?$/;
 
@@ -158,7 +158,7 @@ async function sendToAllHosts(hosts, command, value) {
 }
 
 // Asks one host for its brightness and speed and answers them as text,
-// "<brightness>~<speed>", each "0" to "255": "175~128". A Pi deployed before
+// "<brightness>~<speed>", each "0" to "255": "175~255". A Pi deployed before
 // the speed answers the brightness alone, "175". Throws when the host does not
 // answer with a brightness within LEVEL_READ_TIMEOUT.
 async function readHostLevel(host) {
@@ -182,7 +182,7 @@ function hostLevel(level) {
 
 // Asks one host what it is showing, how bright and how fast, and answers it
 // checked, so only these values ever reach the page:
-//   { effect: "maze", state: "active", color: null, brightness: 128, speed: 128 }
+//   { effect: "maze", state: "active", color: null, brightness: 128, speed: 255 }
 // effect and color are null where they do not apply, and speed is null from a
 // Pi that gives none. Throws when the host does not answer with a status and a
 // brightness within LEVEL_READ_TIMEOUT.
@@ -210,7 +210,7 @@ async function readHostStatus(host) {
 }
 
 // Asks every host for the brightness and speed at once and answers with the
-// first levels that come back, "175~128", so one host that is off does not
+// first levels that come back, "175~255", so one host that is off does not
 // hold up the menu.
 async function readLevel(hosts) {
     const reads = hosts.map(host => readHostLevel(host));
@@ -280,7 +280,7 @@ function pickShuffleEffect() {
  * OPCLEDparser(baseWWW, 'abstract')      -> "OK", or "No answer from LEDwall"
  * OPCLEDparser(baseWWW, 'fc_set_120')    -> "OK" at once
  * OPCLEDparser(baseWWW, 'fc_speed_set_64') -> "OK" at once
- * OPCLEDparser(baseWWW, 'fc_leds')       -> brightness~speed, e.g. "175~128"
+ * OPCLEDparser(baseWWW, 'fc_leds')       -> brightness~speed, e.g. "175~255"
  * OPCLEDparser(baseWWW, 'fc_host_list')  -> [{ url: 'http://192.168.1.12:80', name: 'LEDwall' }]
  * OPCLEDparser(baseWWW, 'fc_host_status', 'LEDwall')  -> LEDwall's status object
  * OPCLEDparser(baseWWW, 'fc_host_set_120', 'LEDwall') -> "OK"
