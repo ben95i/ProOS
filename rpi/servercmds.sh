@@ -4,9 +4,9 @@
 ##
 ## Run by the node API (rpi/controller.js) through sudo for the website's
 ## Wi-Fi selector: servercmds.sh <command> [argument]. Each command's output
-## goes to its own file, ram/<command>.out.save.txt (wifilist ->
-## wifilist.out.save.txt), emptied first so it holds only the newest run,
-## which the website reads through /api/read?file=<command>.out.save. Two
+## goes to its own file in the RAM folder's store/, ram/store/<command>.txt
+## (wifilist -> wifilist.txt), emptied first so it holds only the newest
+## run, which the website reads through /api/read?file=<command>. Two
 ## runs of one command take turns under a lock on that file. As on pve
 ## (file-monitor.sh), the run's output sits between two marker lines, by
 ## which the website's /api/svrcmd (shared/nodeapi/svrcmd.js) follows it:
@@ -23,6 +23,8 @@
 ##
 
 ramPath="/var/www/html/ram"
+## the website's data files, made by preinit.sh
+storePath="$ramPath/store"
 outputOwner="www-data:www-data"
 outputMode="0644"
 
@@ -48,7 +50,7 @@ EXIT_ROUTINE() {
 ## script exits (FINISH_OUTPUT). lockFd stays open until the script ends.
 ## Usage: OUTPUT_TO_FILE <command>   e.g. OUTPUT_TO_FILE wifilist
 OUTPUT_TO_FILE() {
-  local outputPath="$ramPath/$1.out.save.txt"
+  local outputPath="$storePath/$1.txt"
   local startTime
   : >> "$outputPath"
   chown "$outputOwner" "$outputPath" 2>/dev/null

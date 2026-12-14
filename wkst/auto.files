@@ -1,9 +1,9 @@
 # /etc/auto.files: autofs indirect map for the files server's SMB shares
 # (its SFTP mount is in /etc/auto.sftp)
-# Each share is mounted on /mnt/SMB/<key> on first access and unmounted after
-# 10 idle minutes (--timeout in /etc/auto.master.d/files.autofs). A share that
-# fails to mount is retried on the next access after negative_timeout
-# (/etc/autofs.conf).
+# Each share is mounted on /mnt/SMB/<key> on first access and stays mounted
+# (--timeout=0 in /etc/auto.master.d/files.autofs); share-watchdog.sh detaches
+# it while the files server is down. A share that fails to mount is retried on
+# the next access after negative_timeout (/etc/autofs.conf).
 # Must not be executable, or autofs runs it as a program map.
 #
 # noserverino: GSync (rclone), Archive (gocryptfs), Snapshots (ZFS snapshot

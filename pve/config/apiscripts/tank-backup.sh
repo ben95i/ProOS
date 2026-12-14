@@ -8,7 +8,7 @@
 ## Proxmox guest up (pve-backup.sh), detaches the pools, and reports their state.
 ##
 ## Usage: tank-backup.sh <command> <RAM disk path>
-##   bkp_attach            attaches the connected pools with the passphrase in <RAM disk>/bkppwd.save.txt
+##   bkp_attach            attaches the connected pools with the passphrase in <RAM disk>/store/bkppwd.txt
 ##   bkp_standard          rsyncs tank to every attached pool
 ##   bkp_checksum          the same with a checksum compare (slow)
 ##   bkp_standard_eject    either backup, then detaches the pools (unless cancelled)
@@ -16,17 +16,18 @@
 ##   bkp_vms               vzdump of every guest into the repo (pve-backup.sh), the VMs then the LXCs
 ##   bkp_detach            unmounts, locks and exports every imported pool
 ##   bkp_cancel            stops the running backup or VM backup
-##   bkp_status            rewrites <RAM disk>/bkpstatus.save.txt, printing nothing
+##   bkp_status            rewrites <RAM disk>/store/bkpstatus.txt, printing nothing
 ## e.g.   tank-backup.sh bkp_status /mnt/ramdisk
-## Run by apicmds.sh, which file-monitor runs with its output going to bkplog.save.txt;
+## Run by apicmds.sh, which file-monitor runs with its output going to store/bkplog.txt;
 ## nothing here writes to any other command's output file.
 ##
-## RAM disk files:
-##   bkpjob.lock         "<job>|<pid>" while a job runs: one job at a time
-##   bkpworker.pid       the running rsync or pve-backup.sh, for bkp_cancel
-##   bkpcancel.flag      cancel asked for
-##   bkpstatus.save.txt  every pool's state (see WRITE_STATUS)
-##   bkplog.save.txt     the current job's log: begun afresh by each job, plain text lines
+## RAM disk files (the lock in locks/, the rest in store/, temporary files in tmp/):
+##   locks/bkpjob.txt    "<job>|<pid>" while a job runs: one job at a time
+##   bkpworker.txt       the running rsync or pve-backup.sh, for bkp_cancel
+##   bkpcancel.txt       cancel asked for
+##   bkppwd.txt          the passphrase the API wrote for bkp_attach, shredded once read
+##   bkpstatus.txt       every pool's state (see WRITE_STATUS)
+##   bkplog.txt          the current job's log: begun afresh by each job, plain text lines
 ##                       and event lines starting "@", fields split by "|":
 ##     @JOB|<job>|<start, epoch ms>             first line: attach, standard, checksum, vms, detach
 ##     @PHASE|<phase>                           attach, backup, record, detach; vms and lxcs
@@ -101,13 +102,15 @@ protectedPools=" tank datastore rpool "
 ## a @PROGRESS line at most this often (seconds) while the percent stands still
 progressEvery=5
 
-## RAM disk files
-jobLock="$ramDisk/bkpjob.lock"
-workerPidPath="$ramDisk/bkpworker.pid"
-cancelFlag="$ramDisk/bkpcancel.flag"
-drivesStatusPath="$ramDisk/bkpstatus.save.txt"
-logPath="$ramDisk/bkplog.save.txt"
-passwordPath="$ramDisk/bkppwd.save.txt"
+## RAM disk files (their folders are made by file-monitor.service)
+storePath="$ramDisk/store"
+tmpPath="$ramDisk/tmp"
+jobLock="$ramDisk/locks/bkpjob.txt"
+workerPidPath="$storePath/bkpworker.txt"
+cancelFlag="$storePath/bkpcancel.txt"
+drivesStatusPath="$storePath/bkpstatus.txt"
+logPath="$storePath/bkplog.txt"
+passwordPath="$storePath/bkppwd.txt"
 
 ## the running job: its name, whether this process holds the lock, its FIFO folder
 jobName=""
@@ -174,13 +177,13 @@ function LOCKED_PID() {
 }
 
 ## Starts a job: takes the job lock (or prints @REFUSED and answers 1, the running
-## job's log getting that line), begins a fresh bkplog.save.txt with its @JOB line and sends
+## job's log getting that line), begins a fresh bkplog.txt with its @JOB line and sends
 ## all further output into it. A new file rather than an emptied one, so the API can
 ## tell the page a new job's log began by its inode.
 ## Usage: START_JOB <job>   e.g. START_JOB standard || exit 0
 function START_JOB() {
   local newJob="$1"
-  local tempLog="$ramDisk/bkplog.$$.tmp"
+  local tempLog="$tmpPath/bkplog-$$.txt"
   local runningJob
   if ! ( set -o noclobber; printf '%s|%s\n' "$newJob" "$$" > "$jobLock" ) 2>/dev/null; then
     runningJob=$(LOCKED_JOB)
@@ -441,7 +444,7 @@ function POOL_SPACE() {
   echo "$freeBytes|$sizeBytes"
 }
 
-## Rewrites the RAM disk's bkpstatus.save.txt, one row a line, for the API:
+## Rewrites the RAM disk's bkpstatus.txt, one row a line, for the API:
 ##   STATE|idle                                (or the job holding the lock)
 ##   UPDATED|2026-11-27 14:03:22.123456789
 ##   POOL|hdd4tb-03|attached|2026-11-20 15:12|Data Regions Media|1319413953331|3985729650688
@@ -449,7 +452,7 @@ function POOL_SPACE() {
 ##        POOL_SPACE: free and size in bytes, both empty for a pool not attached)
 ## Written to a temp file and moved into place, so a reader never sees half of it.
 function WRITE_STATUS() {
-  local tempPath="$ramDisk/bkpstatus.$$.tmp"
+  local tempPath="$tmpPath/bkpstatus-$$.txt"
   local driveState
   local poolName
   local poolState
@@ -548,7 +551,7 @@ function ATTACH_POOL() {
 ## Attaches every connected or imported pool, one @STEP each, printing each one's @POOL
 ## outcome; pools not connected are only listed. Sets attachedCount and failedCount, or
 ## answers 1 with poolsError set when it cannot start.
-## Usage: ATTACH_POOLS   (in a job, with the passphrase in bkppwd.save.txt)
+## Usage: ATTACH_POOLS   (in a job, with the passphrase in bkppwd.txt)
 attachOutcome=""
 attachedCount=0
 failedCount=0
@@ -831,7 +834,7 @@ function VZDUMP_FILTER() {
 }
 
 ## Runs a worker (rsync or pve-backup.sh) in the background, its output through a FIFO
-## into a filter, its PID in bkpworker.pid so bkp_cancel can stop it. Answers the
+## into a filter, its PID in bkpworker.txt so bkp_cancel can stop it. Answers the
 ## worker's exit code (rsync answers 20 when it was stopped).
 ## Usage: RUN_WORKER <filter> <command...>
 ## e.g.   RUN_WORKER RSYNC_FILTER rsync -a /src/ /dst/

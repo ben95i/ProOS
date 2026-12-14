@@ -2,6 +2,9 @@
 Description=File Monitor Script Trigger
 After=local-fs.target network.target
 RequiresMountsFor=/mnt/ramdisk
+# the RAM disk's folders exist before the guests start: the automate LXC
+# reads and writes store/ and locks/ as soon as its API is up
+Before=pve-guests.service
 
 [Service]
 User=root
@@ -12,6 +15,11 @@ Type=simple
 # the OWNER does not: root creates them, so file-monitor.sh chowns each.
 UMask=0002
 
+# The RAM disk's folders (see the layout at the top of file-monitor.sh),
+# made when missing on every start, owner and mode set either way. A
+# Type=simple service counts as started once ExecStart runs, so they are
+# made here, before it, where whatever is ordered after waits for them.
+ExecStartPre=/usr/bin/install -d -o tank -g shared -m 2775 /mnt/ramdisk/spool /mnt/ramdisk/store /mnt/ramdisk/locks /mnt/ramdisk/tmp
 ExecStart=/usr/bin/file-monitor.sh
 
 LogLevelMax=notice
@@ -25,8 +33,9 @@ KillMode=control-group
 KillSignal=SIGTERM
 TimeoutStopSec=30
 
-# each job writes to its own file in /mnt/ramdisk (outputRoutes in
-# file-monitor.sh), keep the journal quiet
+# each job writes to its own file in /mnt/ramdisk, or to the journal under
+# its own identifier at notice or warning (outputRoutes in file-monitor.sh,
+# so LogLevelMax above must stay notice or lower); keep the journal quiet
 StandardOutput=null
 StandardError=journal
 

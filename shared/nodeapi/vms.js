@@ -6,11 +6,10 @@
 // other, so a guest not in the status cannot be reached from here. The
 // script is started as every server command is: an empty trigger file ram/<command>.txt
 // that the host's file-monitor claims and runs. The host writes back into the same RAM
-// disk:
-//   vmstatus.save.txt     every exposed guest's state (its rows are listed at the top of
+// disk's store/:
+//   vmstatus.txt          every exposed guest's state (its rows are listed at the top of
 //                         vm-control.sh), written by vm_status
-//   vmjob-<id>.save.txt   each guest's last job, read by vm_status into the same rows
-//   vmlog.save.txt        every job's lines, appended
+//   vmjob-<id>.txt        each guest's last job, read by vm_status into the same rows
 // None of it touches another command's output file.
 //
 // Mounted with one line in server.js:
@@ -44,13 +43,13 @@
 
 const path = require('path');
 const { param, validationResult } = require('express-validator');
-const { RAM_DIR, triggerCommand, numberOrNull, textOrNull,
+const { STORE_DIR, triggerCommand, numberOrNull, textOrNull,
     requestHostStatus } = require('./ramdisk');
 
 //// settings ////
 
 const ROUTE = '/api/vms';
-const STATUS_FILE = path.join(RAM_DIR, 'vmstatus.save.txt');
+const STATUS_FILE = path.join(STORE_DIR, 'vmstatus.txt');
 const STATUS_COMMAND = 'vm_status';
 // how long a status request waits for the host, and how often it looks meanwhile
 const STATUS_WAIT_MS = 10000;
@@ -96,7 +95,7 @@ function parseJob(jobFields) {
     };
 }
 
-// vmstatus.save.txt text -> { updated, guests } (the rows are listed in vm-control.sh)
+// vmstatus.txt text -> { updated, guests } (the rows are listed in vm-control.sh)
 // "UPDATED|1765200000000\nGUEST|100|qemu|router|running|reboot|ping|1|3600|2||||||0"
 // -> { updated: 1765200000000, guests: [{ id: 100, type: 'qemu', name: 'router',
 //      status: 'running', rebootOnly: true, viewOnly: false, check: 'ping', answered: true,

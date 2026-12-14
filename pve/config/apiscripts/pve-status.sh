@@ -10,13 +10,13 @@
 ## be a tmpfs. The public address is asked of ipecho.net.
 ##
 ## Usage: pve-status.sh <command> <RAM disk path>
-##   pve_status             rewrites <RAM disk>/pvestatus.save.txt, printing nothing
+##   pve_status             rewrites <RAM disk>/store/pvestatus.txt, printing nothing
 ## e.g.   pve-status.sh pve_status /mnt/ramdisk
-## Run by apicmds.sh, which file-monitor runs with its output appended to
-## pvelog.save.txt (only errors are printed).
+## Run by apicmds.sh, which file-monitor runs with its output sent to the journal
+## (journalctl -t pve-status); it prints only errors, one line each.
 ##
-## RAM disk files:
-##   pvestatus.save.txt    the status, fields split by "|", one row per line; a part the
+## RAM disk files (the lock in locks/, the status in store/, temporary files in tmp/):
+##   pvestatus.txt         the status, fields split by "|", one row per line; a part the
 ##                         host could not read has no row, an unknown field is empty:
 ##     UPDATED|<epoch ms>
 ##     HOST|<host name>|<pve-manager version>|<kernel>|<uptime s>|<booted epoch ms>
@@ -43,7 +43,7 @@
 ##       guest names it: PROC|cpu|2211|12.3|4299160|root|kvm|105|xana
 ##     PKG|<package>|<version>
 ##       one per package in packageNames that pveversion lists: PKG|pve-manager|9.1.1
-##   pvestatus.lock         held while pve_status writes, so the status is written one
+##   locks/pvestatus.txt    held while pve_status writes, so the status is written one
 ##                          at a time and never replaced by an older one
 
 cmd="${1}"
@@ -75,35 +75,22 @@ publicIpSeconds=3
 ## seconds pve_status waits for another pve_status to finish writing
 statusLockSeconds=15
 
-## RAM disk files
-statusPath="$ramDisk/pvestatus.save.txt"
-statusLockPath="$ramDisk/pvestatus.lock"
-
-## Prints the date and host, then exits.
-function END_ROUTINE() {
-  local trailerText
-  trailerText=$(date)
-  trailerText+=" ("
-  trailerText+=$(hostname)
-  trailerText+=")"
-  echo "$trailerText"
-  echo " "
-  exit
-}
+## RAM disk files (their folders are made by file-monitor.service)
+tmpPath="$ramDisk/tmp"
+statusPath="$ramDisk/store/pvestatus.txt"
+statusLockPath="$ramDisk/locks/pvestatus.txt"
 
 ## Ends the command unless argument 2 named a RAM disk folder on a tmpfs, so nothing
 ## this script writes ever reaches a drive.
 function REQUIRE_RAMDISK() {
   local ramDiskType
   if [ -z "$ramDisk" ] || [ ! -d "$ramDisk" ]; then
-    echo "invalid or missing RAM disk path (argument 2)!"
-    echo "aborting before operating on '/'."
+    echo "$cmd: refused, invalid or missing RAM disk path (argument 2)" >&2
     exit 1
   fi
   ramDiskType=$(stat -f -c %T "$ramDisk" 2>/dev/null)
   if [ "$ramDiskType" != "tmpfs" ]; then
-    echo "RAM disk path '$ramDisk' is not on a tmpfs ($ramDiskType)!"
-    echo "aborting before writing to a drive."
+    echo "$cmd: refused, RAM disk path '$ramDisk' is not on a tmpfs ($ramDiskType)" >&2
     exit 1
   fi
 }
@@ -212,7 +199,7 @@ function SENSOR_ROWS() {
   local fanRpm
   sensorsJson=$(sensors -j 2>/dev/null)
   if [ -z "$sensorsJson" ]; then
-    echo "$(date '+%F %T') pve_status: sensors gave no reading" >&2
+    echo "pve_status: sensors gave no reading" >&2
     return
   fi
   ## each chip's features: an object holding <kind><n>_input, and _max and _crit for a
@@ -263,7 +250,7 @@ function MEMORY_ROW() {
 function BOND_ROWS() {
   local bondStatusPath="/proc/net/bonding/$bondName"
   if [ ! -r "$bondStatusPath" ]; then
-    echo "$(date '+%F %T') pve_status: $bondStatusPath not found" >&2
+    echo "pve_status: $bondStatusPath not found" >&2
     return
   fi
   awk -F ': ' -v bond="$bondName" '
@@ -415,15 +402,15 @@ function PUBLIC_ROW() {
   fi
 }
 
-## Rewrites pvestatus.save.txt (see the top). One pve_status writes at a time
-## (pvestatus.lock), and its UPDATED is taken once it holds the lock, before anything is
+## Rewrites pvestatus.txt (see the top). One pve_status writes at a time
+## (locks/pvestatus.txt), and its UPDATED is taken once it holds the lock, before anything is
 ## read, so a newer status is never replaced by an older one and a status UPDATED at or
 ## after a time was read after it. The public address is asked for in the background
 ## while the rest is read, and the CPU's and each process's use are read twice,
 ## sampleSeconds apart. Without the lock within statusLockSeconds it writes nothing.
 function WRITE_STATUS() {
-  local tempPath="$ramDisk/pvestatus.$$.tmp"
-  local addressPath="$ramDisk/pvestatus.$$.ip.tmp"
+  local tempPath="$tmpPath/pvestatus-$$.txt"
+  local addressPath="$tmpPath/publicip-$$.txt"
   local statusLockFd
   local updatedMs
   local addressPid
@@ -433,7 +420,7 @@ function WRITE_STATUS() {
   local ticksAfter
   exec {statusLockFd}>"$statusLockPath"
   if ! flock -w "$statusLockSeconds" "$statusLockFd"; then
-    echo "$(date '+%F %T') pve_status: another status is still being written" >&2
+    echo "pve_status: another status is still being written" >&2
     return 1
   fi
   updatedMs=$(EPOCH_MS)
@@ -474,5 +461,5 @@ fi
 
 ### end ###
 
-echo "unknown command '$cmd'!"
-END_ROUTINE
+echo "unknown command '$cmd'" >&2
+exit 1

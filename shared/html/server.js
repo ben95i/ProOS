@@ -16,8 +16,8 @@ import { reportError, reportException, reportNotConnected } from './error.js';
 import { LoadGauge, loadGaugeTemplate } from './loadgauge.js';
 import Uploader from './upload.js';
 
-// the Archive's gocryptfs passfile, ram/fusearch.save.txt on the host
-const ARCHIVE_PASSWORD_FILE = 'fusearch.save';
+// the Archive's gocryptfs passfile, ram/store/fusearch.txt on the host
+const ARCHIVE_PASSWORD_FILE = 'fusearch';
 const OPTIONS_WINDOW_CLASS = 'svropt__prompt';
 const OPTIONS_PANEL_CONTAINER_ID = 'svropt-panel-container';
 // every option panel button's size
@@ -287,9 +287,9 @@ const PROGRESS_GAUGE_ID = 'svropt__arch-gauge';
 const PROGRESS_CLOSE_BUTTON_ID = 'svropt__btn-arch-close';
 
 // the commands and the file their output shares on the host (file-monitor.sh
-// outputRoutes: ram/regions.out.save.txt), so one waits for the other
+// outputRoutes: ram/store/regions.txt), so one waits for the other
 const SVRCMD_ROUTE = 'api/svrcmd';
-const ARCHIVE_OUTPUT_FILE = 'regions.out.save';
+const ARCHIVE_OUTPUT_FILE = 'regions';
 const ATTACH_COMMAND = 'mnt_arch_region';
 const DETACH_COMMAND = 'unmnt_arch_region';
 const ARCHIVE_TITLES = {

@@ -14,20 +14,23 @@
 ## for one listed in pingTestOnlyGuests, once it answers a ping there.
 ##
 ## Usage: vm-control.sh <command> <RAM disk path>
-##   vm_status              rewrites <RAM disk>/vmstatus.save.txt, printing nothing
+##   vm_status              rewrites <RAM disk>/store/vmstatus.txt, printing nothing
 ##   vm_start_<id>          starts a stopped guest, then waits until it is up
 ##   vm_shutdown_<id>       shuts a running guest down cleanly, given shutdownTimeout
 ##   vm_reboot_<id>         reboots a running guest, then waits until it is up
 ##   vm_stop_<id>           stops a running guest at once (force stop)
 ## e.g.   vm-control.sh vm_start_105 /mnt/ramdisk
-## Run by apicmds.sh, which file-monitor runs with its output appended to vmlog.save.txt.
+## Run by apicmds.sh, which file-monitor runs with its output sent to the journal
+## (journalctl -t vm-control), where each job's unit logs too: vm_status prints only
+## errors, and a job one line as it begins, one as it waits for its guest and one with
+## its outcome; refusals, failures and errors go to stderr, kept at warning (WARN_LINE).
 ## A guest's job runs in its own systemd unit, proos-vm-<id>.service, as the command
 ## job_<action>_<id>: a job waiting minutes for its guest then holds none of file-monitor's
 ## slots (so the status keeps being written) and outlives a file-monitor restart, and a
 ## second job for a guest whose unit still runs is refused.
 ##
-## RAM disk files:
-##   vmstatus.save.txt     every guest's state, written by vm_status, fields split by "|":
+## RAM disk files (the lock in locks/, the rest in store/, temporary files in tmp/):
+##   vmstatus.txt          every guest's state, written by vm_status, fields split by "|":
 ##     UPDATED|<epoch ms>
 ##     GUEST|<id>|<type>|<name>|<status>|<policy>|<check>|<answered>|<uptime s>|<cpus>|
 ##           <pve lock>|<job action>|<job phase>|<job outcome>|<job started ms>|
@@ -40,14 +43,13 @@
 ##       Proxmox's own lock on the guest (backup, migrate...), empty without one; the job
 ##       fields are its vmjob file's, empty without one, job running 1 while its unit
 ##       runs (outcome interrupted for a job whose unit ended before it wrote one)
-##   vmjob-<id>.save.txt   the guest's last job, one line, rewritten at each phase:
+##   vmjob-<id>.txt        the guest's last job, one line, rewritten at each phase:
 ##     <action>|<phase>|<outcome>|<started ms>|<phase ms>
 ##       action start, shutdown, reboot or stop; phase starting, booting (running, waiting
 ##       until it is up), stopping or rebooting; outcome empty while the job runs, then
 ##       up, noanswer (running, but its SSH or ping did not answer in upWaitSeconds),
 ##       stopped, timeout (still running after the shutdown timeout) or failed
-##   vmlog.save.txt        every job's lines, appended
-##   vmstatus.lock         held while vm_status writes, so the status is written one at
+##   locks/vmstatus.txt    held while vm_status writes, so the status is written one at
 ##                         a time and never replaced by an older one
 
 cmd="${1}"
@@ -85,10 +87,14 @@ unitPrefix="proos-vm-"
 scriptPath="/usr/bin/vm-control.sh"
 pveConfigDir="/etc/pve"
 
-## RAM disk files
-statusPath="$ramDisk/vmstatus.save.txt"
-statusLockPath="$ramDisk/vmstatus.lock"
-logPath="$ramDisk/vmlog.save.txt"
+## RAM disk files (their folders are made by file-monitor.service)
+storePath="$ramDisk/store"
+tmpPath="$ramDisk/tmp"
+statusPath="$storePath/vmstatus.txt"
+statusLockPath="$ramDisk/locks/vmstatus.txt"
+## the journal identifier of each job unit's lines, the one file-monitor's outputRoutes
+## gives the vm_* commands
+journalTag="vm-control"
 
 ## the guest LOAD_GUEST read: its id, type, name, Proxmox tool (qm or pct), policy and
 ## check (ssh or ping)
@@ -104,23 +110,10 @@ jobStarted=""
 jobPhase=""
 jobFinished="no"
 
-## Prints the date and host under a job's lines, then exits.
-function END_ROUTINE() {
-  local trailerText
-  trailerText=$(date)
-  trailerText+=" ("
-  trailerText+=$(hostname)
-  trailerText+=")"
-  echo "$trailerText"
-  echo " "
-  exit
-}
-
 ## Ends the command unless argument 2 named a RAM disk folder.
 function REQUIRE_RAMDISK() {
   if [ -z "$ramDisk" ] || [ ! -d "$ramDisk" ]; then
-    echo "invalid or missing RAM disk path (argument 2)!"
-    echo "aborting before operating on '/'."
+    echo "$cmd: refused, invalid or missing RAM disk path (argument 2)" >&2
     exit 1
   fi
 }
@@ -169,6 +162,8 @@ function CHECK_GUEST_LISTS() {
   local listEntry
   local listEntries
   local listsFine="yes"
+  ## what is wrong with the lists, gathered into one line
+  local listProblems=""
   ## each id seen, by the first list it was in
   local -A firstListOf
   for listName in onOffGuests rebootOnlyGuests viewOnlyGuests; do
@@ -180,13 +175,13 @@ function CHECK_GUEST_LISTS() {
         continue
       fi
       if [[ ! "$listEntry" =~ ^[0-9]+$ ]]; then
-        echo "$listName holds '$listEntry', which is not a guest id."
+        listProblems+="; $listName holds '$listEntry', not a guest id"
         listsFine="no"
         continue
       fi
       if [ -n "${firstListOf[$listEntry]}" ]; then
         if [ "${firstListOf[$listEntry]}" != "$listName" ]; then
-          echo "guest $listEntry is listed in both ${firstListOf[$listEntry]} and $listName."
+          listProblems+="; guest $listEntry is in both ${firstListOf[$listEntry]} and $listName"
           listsFine="no"
         fi
         continue
@@ -194,8 +189,9 @@ function CHECK_GUEST_LISTS() {
       firstListOf[$listEntry]="$listName"
     done
   done
+  ## one line, as vm_status runs every few seconds while the VMs window is open
   if [ "$listsFine" != "yes" ]; then
-    echo "$(date '+%F %T') vm-control.sh $cmd: refused, fix the guest lists at the top of $scriptPath."
+    echo "$cmd: refused, fix the guest lists at the top of $scriptPath$listProblems" >&2
     exit 1
   fi
 }
@@ -328,7 +324,7 @@ function LIST_GUESTS() {
 function JOB_FIELDS() {
   local fieldsId="$1"
   local activeUnits="$2"
-  local jobPath="$ramDisk/vmjob-$fieldsId.save.txt"
+  local jobPath="$storePath/vmjob-$fieldsId.txt"
   local action=""
   local phase=""
   local outcome=""
@@ -346,14 +342,14 @@ function JOB_FIELDS() {
   printf '%s|%s|%s|%s|%s|%s\n' "$action" "$phase" "$outcome" "$started" "$phaseTime" "$running"
 }
 
-## Rewrites vmstatus.save.txt (see the top): every guest's row, each running guest
+## Rewrites vmstatus.txt (see the top): every guest's row, each running guest
 ## checked by its check (GUEST_CHECK), all the checks at once. One vm_status writes at a
-## time (vmstatus.lock), and its UPDATED is taken once it holds the lock, before the
+## time (locks/vmstatus.txt), and its UPDATED is taken once it holds the lock, before the
 ## guests are read, so a newer status is never replaced by an older one and a status
 ## UPDATED at or after a time was read after it. Without the lock within
 ## statusLockSeconds it writes nothing.
 function WRITE_STATUS() {
-  local tempPath="$ramDisk/vmstatus.$$.tmp"
+  local tempPath="$tmpPath/vmstatus-$$.txt"
   local statusLockFd
   local updatedMs
   local probeDir
@@ -409,10 +405,18 @@ function WRITE_STATUS() {
 
 ## Jobs ##
 
-## Prints one log line for the loaded guest: LOG_LINE "starting" ->
-## "2026-12-08 14:03:22 xana (105) start: starting"
+## Prints one log line for the loaded guest, the journal giving its time:
+## LOG_LINE "starting" -> "xana (105) start: starting"
 function LOG_LINE() {
-  echo "$(date '+%F %T') $guestName ($guestId) $jobAction: $*"
+  echo "$guestName ($guestId) $jobAction: $*"
+}
+
+## Prints one log line for the loaded guest to stderr, a refusal or a failure, marked
+## <4> so the journal keeps it at warning: systemd-cat and a unit's journal stream both
+## read that prefix, and a job unit has one level for stdout and stderr alike.
+## WARN_LINE "start failed" -> "<4>xana (105) start: start failed"
+function WARN_LINE() {
+  echo "<4>$(LOG_LINE "$@")" >&2
 }
 
 ## Rewrites the guest's job file (see the top) for a phase, or its outcome.
@@ -420,18 +424,24 @@ function LOG_LINE() {
 function WRITE_JOB() {
   local jobOutcome="$2"
   jobPhase="$1"
-  local jobPath="$ramDisk/vmjob-$guestId.save.txt"
-  local tempPath="$ramDisk/vmjob-$guestId.$$.tmp"
+  local jobPath="$storePath/vmjob-$guestId.txt"
+  local tempPath="$tmpPath/vmjob-$guestId-$$.txt"
   printf '%s|%s|%s|%s|%s\n' "$jobAction" "$jobPhase" "$jobOutcome" "$jobStarted" "$(EPOCH_MS)" > "$tempPath"
   chmod 0644 "$tempPath"
   mv -f "$tempPath" "$jobPath"
 }
 
-## Writes the job's outcome and its last log line. Usage: FINISH_JOB <phase> <outcome> <text>
+## Writes the job's outcome and its last log line, a warning unless the job did what it
+## was asked (up or stopped). Usage: FINISH_JOB <phase> <outcome> <text>
 function FINISH_JOB() {
-  WRITE_JOB "$1" "$2"
+  local jobOutcome="$2"
+  WRITE_JOB "$1" "$jobOutcome"
   jobFinished="yes"
-  LOG_LINE "$3"
+  if [ "$jobOutcome" == "up" ] || [ "$jobOutcome" == "stopped" ]; then
+    LOG_LINE "$3"
+  else
+    WARN_LINE "$3"
+  fi
 }
 
 ## A job's EXIT trap: a job that ended without an outcome (it was killed) failed, in
@@ -550,33 +560,33 @@ function QUEUE_JOB() {
   local queueId="$2"
   jobAction="$queueAction"
   if ! GUEST_EXPOSED "$queueId"; then
-    echo "$(date '+%F %T') guest $queueId $queueAction: refused, guest $queueId is not exposed to the website."
+    echo "guest $queueId $queueAction: refused, guest $queueId is not exposed to the website" >&2
     return 1
   fi
   if ! LOAD_GUEST "$queueId"; then
-    echo "$(date '+%F %T') guest $queueId $queueAction: refused, Proxmox has no guest $queueId."
+    echo "guest $queueId $queueAction: refused, Proxmox has no guest $queueId" >&2
     return 1
   fi
   if [ "$guestPolicy" == "view" ]; then
-    LOG_LINE "refused, the guest is view only (viewOnlyGuests)"
+    WARN_LINE "refused, the guest is view only (viewOnlyGuests)"
     return 1
   fi
   if [ "$guestPolicy" == "reboot" ] && [ "$queueAction" != "reboot" ]; then
-    LOG_LINE "refused, the guest is reboot only (rebootOnlyGuests)"
+    WARN_LINE "refused, the guest is reboot only (rebootOnlyGuests)"
     return 1
   fi
   if JOB_RUNNING "$guestId"; then
-    LOG_LINE "refused, a job of this guest is still running"
+    WARN_LINE "refused, a job of this guest is still running"
     return 1
   fi
   if ! systemd-run --unit="$unitPrefix$guestId" --collect --quiet \
       --description="ProOS VMs window: $queueAction $guestName ($guestId)" \
-      --property=StandardOutput="append:$logPath" --property=StandardError="append:$logPath" \
+      --property=SyslogIdentifier="$journalTag" --property=SyslogLevel=notice \
       "$scriptPath" "job_${queueAction}_${guestId}" "$ramDisk"; then
     ## a job of the guest asked for at the same moment took the unit first: its job file
     ## is left to it
     if JOB_RUNNING "$guestId"; then
-      LOG_LINE "refused, a job of this guest is still running"
+      WARN_LINE "refused, a job of this guest is still running"
       return 1
     fi
     jobStarted=$(EPOCH_MS)
@@ -607,18 +617,18 @@ if [[ "$cmd" =~ ^job_(start|shutdown|reboot|stop)_([0-9]+)$ ]]; then
   runAction="${BASH_REMATCH[1]}"
   runId="${BASH_REMATCH[2]}"
   if ! GUEST_EXPOSED "$runId"; then
-    echo "guest $runId is not exposed to the website."
+    echo "<4>guest $runId: refused, not exposed to the website" >&2
     exit 1
   fi
   if ! LOAD_GUEST "$runId"; then
-    echo "Proxmox has no guest $runId."
+    echo "<4>guest $runId: refused, Proxmox has no guest $runId" >&2
     exit 1
   fi
   RUN_JOB "$runAction"
-  END_ROUTINE
+  exit
 fi
 
 ### end ###
 
-echo "unknown command '$cmd'!"
+echo "unknown command '$cmd'" >&2
 exit 1

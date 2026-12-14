@@ -22,7 +22,7 @@ function encodeArg(value) {
 // The address of an API route on the device that served the page, from its root, so
 // it keeps the page's scheme, host and port. params, when given, become the query in
 // their order, each value encoded by encodeArg().
-// apiURL('api/read', { file: 'lists.save' }) -> '/api/read?file=lists.save'
+// apiURL('api/read', { file: 'lists' }) -> '/api/read?file=lists'
 // apiURL('api/netscan') -> '/api/netscan'
 export function apiURL(route, params = null) {
   const routeURL = `/${route}`;
@@ -197,12 +197,19 @@ export async function readPicoLog(win, request, replyError, command, scrollToEnd
 
 //// file transfer ////
 
-// read / write URL for one file on the device: fileURL('read', 'lists.save')
-export function fileURL(action, file) {
-  return apiURL(`api/${action}`, { file: file });
+// The device's RAM disk folders the page reads and writes: its saved files (and every
+// command's output), the default, and its edit locks (FileLock).
+export const STORE_FOLDER = 'store';
+export const LOCKS_FOLDER = 'locks';
+
+// read / write URL for one file on the device, in store/ unless a folder is given:
+// fileURL('read', 'lists') -> '/api/read?file=lists&folder=store'
+// fileURL('write', 'lists', LOCKS_FOLDER) -> '/api/write?file=lists&folder=locks'
+export function fileURL(action, file, folder = STORE_FOLDER) {
+  return apiURL(`api/${action}`, { file: file, folder: folder });
 }
 
-// the file a fileURL() names: '…/api/read?file=lists.save' -> 'lists.save'
+// the file a fileURL() names: '…/api/read?file=lists' -> 'lists'
 function fileNameOf(url) {
   return new URL(url, location.href).searchParams.get('file');
 }
@@ -290,18 +297,18 @@ export function reportFileFailure(what) {
   reportError(doing, new HttpError(failure.status, failure.text));
 }
 
-// the file text, or null when the server cannot be reached
-export async function readFile(file) {
-  const answer = await fileRequest(fileURL('read', file), { method: 'GET' });
+// the file text, or null when the server cannot be reached; folder as fileURL()'s
+export async function readFile(file, folder = STORE_FOLDER) {
+  const answer = await fileRequest(fileURL('read', file, folder), { method: 'GET' });
   if (answer === null || answer.ok !== true) {
     return null;
   }
   return answer.text;
 }
 
-// true only when the server confirms the write
-export async function writeFile(file, text) {
-  const answer = await fileRequest(fileURL('write', file), {
+// true only when the server confirms the write; folder as fileURL()'s
+export async function writeFile(file, text, folder = STORE_FOLDER) {
+  const answer = await fileRequest(fileURL('write', file, folder), {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain' },
     body: text
@@ -322,10 +329,10 @@ export function savePOST(file, data, onSuccess) {
 }
 
 // Hands a file to the browser to send as the page goes away, when ordinary requests
-// get cancelled. Answers only whether the browser accepted it.
-export function sendFileBeacon(file, text) {
+// get cancelled. Answers only whether the browser accepted it; folder as fileURL()'s.
+export function sendFileBeacon(file, text, folder = STORE_FOLDER) {
   const blob = new Blob([text], { type: 'text/plain' });
-  return navigator.sendBeacon(fileURL('write', file), blob) === true;
+  return navigator.sendBeacon(fileURL('write', file, folder), blob) === true;
 }
 
 //// text ////
@@ -1461,13 +1468,14 @@ const LOCK_EXPIRE_MS = 75000; // a lock left behind is ignored after this
 const LOCK_BEAT_MS = 15000;   // the owner re-stamps this often
 const LOCK_SETTLE_MS = 600;   // lets a competing claim land before checking
 
-// One editor at a time for a file several browsers open. The lock file holds one row,
+// One editor at a time for a file several browsers open. The lock file, in the device's
+// locks/ (named as the file it guards: locks/lists.txt), holds one row,
 // OWNER_TOKEN|TIMESTAMP; a blank token or an expired stamp means free.
 // new FileLock({ file, onLost })
 
 export class FileLock {
 
-  // options: file (the lock file), onLost()
+  // options: file (the lock file's name in locks/), onLost()
   constructor(options) {
     this.file = options.file;
     this.onLost = options.onLost;
@@ -1518,7 +1526,13 @@ export class FileLock {
 
   // the lock file text, or null
   async read() {
-    return await readFile(this.file);
+    return await readFile(this.file, LOCKS_FOLDER);
+  }
+
+  // Hands the free row to the browser to send as the page goes away. Answers only
+  // whether the browser accepted it; the caller then calls abandon().
+  sendFreeBeacon() {
+    return sendFileBeacon(this.file, this.line(false), LOCKS_FOLDER);
   }
 
   // One write at a time, in order: a retried re-stamp landing after the free row
@@ -1531,7 +1545,7 @@ export class FileLock {
   // waits for the previous write, then writes
   async runWrite(previous, text) {
     await awaitQuiet(previous);
-    return await writeFile(this.file, text);
+    return await writeFile(this.file, text, LOCKS_FOLDER);
   }
 
   // Takes the lock, given the lock file's text. False when another window holds it, or on a failure.

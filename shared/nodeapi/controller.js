@@ -673,7 +673,7 @@ async function bathroomStatus() {
 //// server actions ////
 
 // Drops a trigger file, ram/<command>.txt, for the host's file-monitor to pick up;
-// the command's output goes to its own file there (ram/<command>.out.save.txt).
+// the command's output goes to the file its route names in store/ (ram/store/regions.txt).
 async function runServerCommand(baseWWW, secondArg) {
     if (!secondArg) return "empty server command!";
     await fsPromises.writeFile(path.join(baseWWW, `/ram/${secondArg}.txt`), '');

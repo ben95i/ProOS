@@ -4,9 +4,9 @@
 // tank-backup.sh), started as every server command is: an empty trigger file
 // ram/<command>.txt that the host's file-monitor claims and runs. The host
 // writes back three files into the same RAM disk, which these routes read:
-//   bkpjob.lock         "<job>|<pid>" while a job runs; one job at a time
-//   bkpstatus.save.txt  every backup pool's state
-//   bkplog.save.txt     the current job's log, begun afresh by each job: plain text
+//   locks/bkpjob.txt   "<job>|<pid>" while a job runs; one job at a time
+//   store/bkpstatus.txt every backup pool's state
+//   store/bkplog.txt    the current job's log, begun afresh by each job: plain text
 //                       lines and "@" event lines (@JOB, @PHASE, @STEP, @PROGRESS,
 //                       @STEP_END, @FILE, @FILE_MORE, @POOL, @CANCEL, @REFUSED, @DONE;
 //                       their fields are listed at the top of tank-backup.sh). A backup
@@ -41,15 +41,16 @@ const fsPromises = require('fs/promises');
 const path = require('path');
 const express = require('express');
 const { param, query, validationResult } = require('express-validator');
-const { RAM_DIR, readTextOrNull, triggerCommand, numberOrNull } = require('./ramdisk');
+const { RAM_DIR, STORE_DIR, LOCKS_DIR, readTextOrNull, triggerCommand,
+    numberOrNull } = require('./ramdisk');
 
 //// settings ////
 
 const ROUTE = '/api/backup';
-const LOCK_FILE = path.join(RAM_DIR, 'bkpjob.lock');
-const STATUS_FILE = path.join(RAM_DIR, 'bkpstatus.save.txt');
-const LOG_FILE = path.join(RAM_DIR, 'bkplog.save.txt');
-const PASSWORD_FILE = path.join(RAM_DIR, 'bkppwd.save.txt');
+const LOCK_FILE = path.join(LOCKS_DIR, 'bkpjob.txt');
+const STATUS_FILE = path.join(STORE_DIR, 'bkpstatus.txt');
+const LOG_FILE = path.join(STORE_DIR, 'bkplog.txt');
+const PASSWORD_FILE = path.join(STORE_DIR, 'bkppwd.txt');
 // the most of the log one read answers
 const MAX_LOG_CHUNK = 256 * 1024;
 const MAX_PASSPHRASE_BYTES = 512;
@@ -89,7 +90,7 @@ async function runningJob() {
     return jobOfLock(lockText);
 }
 
-// bkpstatus.save.txt text -> { state, updated, pools }
+// bkpstatus.txt text -> { state, updated, pools }
 // "STATE|idle\nUPDATED|2026-11-27 14:03:22.1\nPOOL|hdd4tb-03|attached|2026-11-20 15:12|Data Regions Media|1319413953331|3985729650688"
 // -> { state: 'idle', updated: '2026-11-27 14:03:22.1', pools: [{ name: 'hdd4tb-03',
 //      state: 'attached', lastBackup: '2026-11-20 15:12', shares: ['Data', 'Regions', 'Media'],

@@ -184,13 +184,14 @@ if [ "$cmd" == "pve_vmsbkp" ]; then
       selectedGuests+=( "$guestEntry" )
     fi
   done
-  ### Lock file -- atomic create via noclobber
-  if ! ( set -o noclobber; : > "$ramDisk/pvebackup.lock" ) 2>/dev/null; then
+  ### Lock file in the RAM disk's locks/ -- atomic create via noclobber
+  jobLockPath="$ramDisk/locks/pvebackup.txt"
+  if ! ( set -o noclobber; : > "$jobLockPath" ) 2>/dev/null; then
     echo "PVE backup already running!"
-    echo "delete '$ramDisk/pvebackup.lock' to remove lock if program aborted."
+    echo "delete '$jobLockPath' to remove lock if program aborted."
     END_ROUTINE 1
   fi
-  trap 'rm -f "$ramDisk/pvebackup.lock"' EXIT
+  trap "rm -f '$jobLockPath'" EXIT
   trap 'exit 143' TERM INT
   guestCount=${#selectedGuests[@]}
   guestIndex=0
@@ -205,7 +206,7 @@ if [ "$cmd" == "pve_vmsbkp" ]; then
     fi
   done
   echo " "
-  rm -f "$ramDisk/pvebackup.lock"
+  rm -f "$jobLockPath"
   if [ $failedGuests -gt 0 ]; then
     echo "Backup finished, $failedGuests of $guestCount guest(s) failed."
     END_ROUTINE 1

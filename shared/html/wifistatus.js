@@ -96,10 +96,10 @@ export function readStatusField(status, parsed) {
   return parsed.kind === 'MODE';
 }
 
-// A Pi command's /api/svrcmd stream, its output in ram/<command>.out.save.txt:
-// wifiCommandURL('wifilist', '') -> /api/svrcmd?cmd=wifilist&out=wifilist.out.save&arg=
+// A Pi command's /api/svrcmd stream, its output in ram/store/<command>.txt:
+// wifiCommandURL('wifilist', '') -> /api/svrcmd?cmd=wifilist&out=wifilist&arg=
 export function wifiCommandURL(command, commandArg) {
-  return apiURL(SVRCMD_ROUTE, { cmd: command, out: `${command}.out.save`, arg: commandArg });
+  return apiURL(SVRCMD_ROUTE, { cmd: command, out: command, arg: commandArg });
 }
 
 // Asks the Pi for its status once, quietly, as it may be away: the status, or null when

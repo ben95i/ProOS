@@ -3,10 +3,9 @@
 // The Status window's route. Everything comes from the Proxmox host's
 // pve/config/apiscripts/pve-status.sh, started as every server command is: an empty trigger file
 // ram/pve_status.txt that the host's file-monitor claims and runs. It writes back into
-// the same RAM disk:
-//   pvestatus.save.txt    the host's state (its rows are listed at the top of
+// the same RAM disk's store/:
+//   pvestatus.txt         the host's state (its rows are listed at the top of
 //                         pve-status.sh)
-//   pvelog.save.txt       the command's errors, appended
 //
 // Mounted with one line in server.js:
 //   const { registerPveStatusRoutes } = require('./pvestatus');
@@ -41,12 +40,12 @@
 //   500 when the host has not written it within STATUS_WAIT_MS
 
 const path = require('path');
-const { RAM_DIR, requestHostStatus, numberOrNull, textOrNull } = require('./ramdisk');
+const { STORE_DIR, requestHostStatus, numberOrNull, textOrNull } = require('./ramdisk');
 
 //// settings ////
 
 const ROUTE = '/api/pve';
-const STATUS_FILE = path.join(RAM_DIR, 'pvestatus.save.txt');
+const STATUS_FILE = path.join(STORE_DIR, 'pvestatus.txt');
 const STATUS_COMMAND = 'pve_status';
 // how long a status request waits for the host, and how often it looks meanwhile: the
 // host reads for about a second, and gives the public address up after 3 s

@@ -4,14 +4,19 @@
 // trade files in, the trigger file that starts a host command, and the wait for a status
 // file the host rewrites. The host's file-monitor claims each ram/<command>.txt and runs
 // the command (pve/config/file-monitor.sh, apicmds.sh), which writes its files back into
-// the same RAM disk. Used by backup.js, vms.js, disks.js, ups.js and pvestatus.js:
+// the same RAM disk's store/. Used by backup.js, vms.js, disks.js, ups.js and pvestatus.js:
 //   const { RAM_DIR, readTextOrNull, triggerCommand } = require('./ramdisk');
 
 const fsPromises = require('fs/promises');
 const path = require('path');
 
-// the host's RAM disk, bind-mounted into the automate LXC
+// the host's RAM disk, bind-mounted into the automate LXC. It holds only the trigger
+// files; everything else is in a folder of its own, which file-monitor does not watch:
+// the data files (saved state, every command's output, the status and log files) in
+// store/, and the host scripts' lock files in locks/
 const RAM_DIR = '/var/www/html/ram';
+const STORE_DIR = path.join(RAM_DIR, 'store');
+const LOCKS_DIR = path.join(RAM_DIR, 'locks');
 
 // A file's text, or null when it does not exist.
 async function readTextOrNull(filePath) {
@@ -82,6 +87,8 @@ async function requestHostStatus(request) {
 
 module.exports = {
     RAM_DIR,
+    STORE_DIR,
+    LOCKS_DIR,
     readTextOrNull,
     triggerCommand,
     numberOrNull,

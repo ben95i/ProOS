@@ -332,14 +332,13 @@ systemctl enable --now hourlyjob-sd.service
 systemctl enable rclone-gsync.service
 systemctl restart rclone-gsync.service
 
-## Restart the file monitor on its new script (its ignore list keeps data files such as
-## bkplog.save.txt from being run as commands), unless a backup job holds its lock: a
-## restart stops every running job, a backup included. Only the backup jobs' locks are
-## checked, which exist only while a job runs; the VMs, Disks, UPS and Status windows'
-## status locks (vmstatus.lock, diskstatus.lock, upsstatus.lock, pvestatus.lock) are
-## flock files that stay on the RAM disk after use
+## Restart the file monitor on its new script, unless a backup job holds its lock: a
+## restart stops every running job, a backup included. Only the backup jobs' locks (in
+## the RAM disk's locks/) are checked, which exist only while a job runs; the VMs, Disks,
+## UPS and Status windows' status locks (locks/vmstatus.txt, locks/diskstatus.txt, locks/upsstatus.txt,
+## locks/pvestatus.txt) are flock files that stay on the RAM disk after use
 backupLockHeld="no"
-for backupLockPath in /mnt/ramdisk/bkpjob.lock /mnt/ramdisk/pvebackup.lock; do
+for backupLockPath in /mnt/ramdisk/locks/bkpjob.txt /mnt/ramdisk/locks/pvebackup.txt; do
   if [ -e "$backupLockPath" ]; then
     backupLockHeld="yes"
   fi

@@ -8,13 +8,13 @@
 ## writes only into the RAM disk, which must be a tmpfs.
 ##
 ## Usage: ups-status.sh <command> <RAM disk path>
-##   ups_status             rewrites <RAM disk>/upsstatus.save.txt, printing nothing
+##   ups_status             rewrites <RAM disk>/store/upsstatus.txt, printing nothing
 ## e.g.   ups-status.sh ups_status /mnt/ramdisk
-## Run by apicmds.sh, which file-monitor runs with its output appended to
-## upslog.save.txt (only errors are printed).
+## Run by apicmds.sh, which file-monitor runs with its output sent to the journal
+## (journalctl -t ups-status); it prints only errors, one line each.
 ##
-## RAM disk files:
-##   upsstatus.save.txt    the status, fields split by "|", one row per line:
+## RAM disk files (the lock in locks/, the status in store/, temporary files in tmp/):
+##   upsstatus.txt         the status, fields split by "|", one row per line:
 ##     UPDATED|<epoch ms>
 ##     ERROR|<reason>
 ##       only when apcaccess gave no reading (apcupsd stopped, the UPS's cable out);
@@ -22,7 +22,7 @@
 ##     FIELD|<name>|<value>
 ##       one per line apcaccess prints, in its order, as it prints them:
 ##       FIELD|LINEV|120.9 Volts, FIELD|STATUS|ONLINE, FIELD|END APC|2026-12-12 20:35:21 -0500
-##   upsstatus.lock         held while ups_status writes, so the status is written one
+##   locks/upsstatus.txt    held while ups_status writes, so the status is written one
 ##                          at a time and never replaced by an older one
 
 cmd="${1}"
@@ -34,35 +34,22 @@ apcaccessSeconds=10
 ## seconds ups_status waits for another ups_status to finish writing
 statusLockSeconds=15
 
-## RAM disk files
-statusPath="$ramDisk/upsstatus.save.txt"
-statusLockPath="$ramDisk/upsstatus.lock"
-
-## Prints the date and host, then exits.
-function END_ROUTINE() {
-  local trailerText
-  trailerText=$(date)
-  trailerText+=" ("
-  trailerText+=$(hostname)
-  trailerText+=")"
-  echo "$trailerText"
-  echo " "
-  exit
-}
+## RAM disk files (their folders are made by file-monitor.service)
+tmpPath="$ramDisk/tmp"
+statusPath="$ramDisk/store/upsstatus.txt"
+statusLockPath="$ramDisk/locks/upsstatus.txt"
 
 ## Ends the command unless argument 2 named a RAM disk folder on a tmpfs, so nothing
 ## this script writes ever reaches a drive.
 function REQUIRE_RAMDISK() {
   local ramDiskType
   if [ -z "$ramDisk" ] || [ ! -d "$ramDisk" ]; then
-    echo "invalid or missing RAM disk path (argument 2)!"
-    echo "aborting before operating on '/'."
+    echo "$cmd: refused, invalid or missing RAM disk path (argument 2)" >&2
     exit 1
   fi
   ramDiskType=$(stat -f -c %T "$ramDisk" 2>/dev/null)
   if [ "$ramDiskType" != "tmpfs" ]; then
-    echo "RAM disk path '$ramDisk' is not on a tmpfs ($ramDiskType)!"
-    echo "aborting before writing to a drive."
+    echo "$cmd: refused, RAM disk path '$ramDisk' is not on a tmpfs ($ramDiskType)" >&2
     exit 1
   fi
 }
@@ -102,18 +89,18 @@ function UPS_ROWS() {
   echo "ERROR|$errorText"
 }
 
-## Rewrites upsstatus.save.txt (see the top). One ups_status writes at a time
-## (upsstatus.lock), and its UPDATED is taken once it holds the lock, before apcaccess
+## Rewrites upsstatus.txt (see the top). One ups_status writes at a time
+## (locks/upsstatus.txt), and its UPDATED is taken once it holds the lock, before apcaccess
 ## runs, so a newer status is never replaced by an older one and a status UPDATED at or
 ## after a time was read after it. Without the lock within statusLockSeconds it writes
 ## nothing.
 function WRITE_STATUS() {
-  local tempPath="$ramDisk/upsstatus.$$.tmp"
+  local tempPath="$tmpPath/upsstatus-$$.txt"
   local statusLockFd
   local updatedMs
   exec {statusLockFd}>"$statusLockPath"
   if ! flock -w "$statusLockSeconds" "$statusLockFd"; then
-    echo "$(date '+%F %T') ups_status: another status is still being written" >&2
+    echo "ups_status: another status is still being written" >&2
     return 1
   fi
   updatedMs=$(EPOCH_MS)
@@ -136,5 +123,5 @@ fi
 
 ### end ###
 
-echo "unknown command '$cmd'!"
-END_ROUTINE
+echo "unknown command '$cmd'" >&2
+exit 1

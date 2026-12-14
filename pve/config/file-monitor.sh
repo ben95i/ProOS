@@ -4,68 +4,67 @@
 #
 #  - events are read sequentially from a single inotifywait stream
 #  - each command is spawned in parallel (background job)
-#  - each command's output goes to its own file, picked by outputRoutes:
-#    <command>.out.save.txt unless the command has a row there
+#  - each command's output goes to a file in store/ or to the journal,
+#    picked by its row in outputRoutes; a trigger with no row is not run,
+#    so a command can never empty a data file named as it is
 #  - a file is emptied before each run (replace) unless its row has the
 #    append flag; commands sharing a replace file run one at a time
 #  - each trigger file is claimed atomically, so it fires exactly once
-#  - data files matching ignorePatterns are never consumed or deleted
+#  - only ramPath itself is watched: everything that is not a trigger lives
+#    in one of its folders, so no data file is ever taken for a command
 #
 
 ramPath="/mnt/ramdisk"
 spoolPath="$ramPath/spool"       # claimed trigger files live here
+storePath="$ramPath/store"       # data files: saved state, every command's output
+locksPath="$ramPath/locks"       # lock files
 apiCmdsPath="/usr/bin/apicmds.sh"
 maxJobs=4                        # safety valve against a flood of triggers
 
 ## ---------------------------------------------------------------
-## ignore list
+## RAM disk layout
 ## ---------------------------------------------------------------
-## Data files that live in the ramdisk but are NOT commands. These are
-## matched against the whole filename; shell globs are allowed. Ignored
-## files are left untouched -- they are never claimed, run, or deleted.
-## A new data file is named <name>.save.txt so it needs no entry here.
-ignorePatterns=(
-    "*.save.txt"        # data files: saved state, every command's output
-                        # (<command>.out.save.txt, regions.out.save.txt), the
-                        # backup wizard's bkpstatus / bkplog, the VMs window's
-                        # vmstatus / vmlog / vmjob-<id>, the Disks and UPS
-                        # windows' status and log, the bkppwd and
-                        # fusearch passfiles
-    "*.lock"            # bkpjob.lock / pvebackup.lock / vmstatus.lock /
-                        # diskstatus.lock / upsstatus.lock
-    "*.tmp"
-)
-
-## Answers 0 when a file name matches ignorePatterns.
-## Usage: IS_IGNORED <file name>   e.g. IS_IGNORED bookmarks.save.txt -> 0
-IS_IGNORED() {
-    local fileName="$1"
-    local ignorePattern
-    for ignorePattern in "${ignorePatterns[@]}"; do
-        # unquoted on the right so globs are honoured
-        if [[ "$fileName" == $ignorePattern ]]; then
-            return 0
-        fi
-    done
-    return 1
-}
+## ramPath holds only the trigger files (<command>.txt). Everything else
+## lives in a folder of its own, which inotifywait does not watch:
+## Every file in them is named <name>.txt; the folder says what it is.
+##   store/   data files: the website's saved state (bookmarks, lists,
+##            lists-pwd), every command's output (regions.txt and the
+##            logs below), the backup wizard's bkpstatus / bkplog /
+##            bkpworker / bkpcancel, the VMs window's vmstatus /
+##            vmjob-<id>, the Disks, UPS and Status windows' status,
+##            the bkppwd and fusearch passfiles
+##   locks/   the host scripts' locks (bkpjob, pvebackup, vmstatus,
+##            diskstatus, upsstatus, pvestatus) and the website's edit locks
+##            (bookmarks, lists)
+##   tmp/     files a script writes before renaming them into store/, and
+##            its scratch files and folders
+## The website reads and writes only store/ and its own edit locks in
+## locks/ (/api/read, /api/write).
+##   spool/   claimed triggers (see the claim below)
 
 ## ---------------------------------------------------------------
 ## output routing
 ## ---------------------------------------------------------------
-## Every command's output (stdout and stderr) goes to a file of its own
-## in the ramdisk, which the website reads through
-## /api/read?file=<file name without .txt>. A command with no row below
-## goes to <command>.out.save.txt (example -> example.out.save.txt);
-## the .out.save.txt ending keeps it apart from every data file, and
-## *.save.txt keeps it from being taken for a trigger.
+## Every command's output (stdout and stderr) goes where its row below
+## says: a file in store/, which the website reads through
+## /api/read?file=<file name without .txt>, or, for output only a person
+## reads, the journal (journalctl -t <identifier>). A command with no row is not
+## run: its trigger is deleted and logged to the journal. store/ holds the
+## data files too (bookmarks.txt, lists.txt, the status files), so a
+## trigger named as one of them (lists.txt) must never write there.
+## A new command needs a row, a file of its own being <command>.txt.
 ##
-## Rows: "<command glob>|<file name>|<mode>", the first match wins.
+## Rows: "<command glob>|<file name or journal identifier>|<mode>", the
+## first match wins.
 ##   replace  the file is emptied before the command runs, so it holds
 ##            only the newest run; commands sharing the file wait for
 ##            each other and run one at a time (the default)
 ##   append   the output is added to the end, with no emptying and no
 ##            waiting
+##   journal  the output goes to the journal under the row's identifier,
+##            stdout at notice and stderr at warning (systemd-cat), with no
+##            file and no waiting; such a command prints only what a
+##            person needs: its errors, and a job's steps and outcome
 ## In replace mode a run's output sits between two marker lines, by which
 ## the website's /api/svrcmd (shared/nodeapi/svrcmd.js) knows the run it
 ## asked for has begun and ended:
@@ -75,32 +74,35 @@ IS_IGNORED() {
 ## names the same shared file for the Archive's commands below.
 outputRoutes=(
     ## the Archive's attach and detach share one file, one at a time
-    "mnt_arch_region|regions.out.save.txt|replace"
-    "unmnt_arch_region|regions.out.save.txt|replace"
+    "mnt_arch_region|regions.txt|replace"
+    "unmnt_arch_region|regions.txt|replace"
     ## the backup wizard: each job begins its log afresh itself
     ## (tank-backup.sh), and a refusal or a cancel must reach the running
     ## job's log at once, so it is never emptied or waited on here
-    "bkp_*|bkplog.save.txt|append"
+    "bkp_*|bkplog.txt|append"
     ## the VMs window: its status runs every few seconds while the window is
-    ## open, and each guest's job runs in its own unit (vm-control.sh), so
-    ## none of them waits on another here
-    "vm_*|vmlog.save.txt|append"
+    ## open and prints only errors, and each guest's job runs in its own unit
+    ## (vm-control.sh), logging under the same identifier, so none of them
+    ## waits on another here
+    "vm_*|vm-control|journal"
     ## the Disks window: its status takes its own lock (disk-status.sh) and
     ## prints only errors
-    "disks_*|disklog.save.txt|append"
+    "disks_*|disk-status|journal"
     ## the UPS window: its status takes its own lock (ups-status.sh) and
     ## prints only errors
-    "ups_*|upslog.save.txt|append"
+    "ups_*|ups-status|journal"
     ## the Status window: its status takes its own lock (pve-status.sh) and
     ## prints only errors
-    "pve_*|pvelog.save.txt|append"
+    "pve_*|pve-status|journal"
 )
 
-## Prints the output file name and mode for a command: its row in
-## outputRoutes, or <command>.out.save.txt with replace.
+## Prints the output file name (in store/), or journal identifier, and mode
+## for a command, from its row in outputRoutes; answers 1, printing nothing,
+## when it has none.
 ## Usage: ROUTE_OUTPUT <command>
-##   e.g. ROUTE_OUTPUT example         -> example.out.save.txt|replace
-##        ROUTE_OUTPUT mnt_arch_region -> regions.out.save.txt|replace
+##   e.g. ROUTE_OUTPUT mnt_arch_region -> regions.txt|replace
+##        ROUTE_OUTPUT vm_status       -> vm-control|journal
+##        ROUTE_OUTPUT lists           -> (nothing, answers 1)
 ROUTE_OUTPUT() {
     local commandName="$1"
     local outputRoute
@@ -115,7 +117,7 @@ ROUTE_OUTPUT() {
             return 0
         fi
     done
-    printf '%s|%s\n' "$commandName.out.save.txt" "replace"
+    return 1
 }
 
 ## ---------------------------------------------------------------
@@ -139,7 +141,7 @@ outputMode="0644"
 
 ## Creates an output file when it is missing and sets its owner and mode.
 ## Mode lives on the inode, so emptying and appending keep it.
-## Usage: ENSURE_OUTPUT <path>   e.g. ENSURE_OUTPUT /mnt/ramdisk/regions.out.save.txt
+## Usage: ENSURE_OUTPUT <path>   e.g. ENSURE_OUTPUT /mnt/ramdisk/store/regions.txt
 ENSURE_OUTPUT() {
     local outputPath="$1"
     : >> "$outputPath"                          # create if missing, else no-op
@@ -159,16 +161,20 @@ umask 0002
 ## uid=0 options -- one syscall, and the setgid bit does the rest.
 chown "$outputOwner" "$ramPath" 2>/dev/null
 chmod 2775           "$ramPath" 2>/dev/null
-mkdir -p "$spoolPath"            # inherits gid=shared + setgid from ramPath
+## The folders (spool/, store/, locks/, tmp/) are made, tank:shared and
+## setgid, by file-monitor.service's ExecStartPre before this starts.
 
 ## clean up any triggers left over from an unclean shutdown.
-## Locks too: KillMode=control-group means no job survives a service
-## stop, so any lock present at startup is by definition stale, and so
-## are the backup job's worker PID and cancel flag. A backup passphrase
-## no job read is shredded.
-rm -f "$spoolPath"/* "$ramPath"/*.lock "$ramPath/bkpworker.pid" "$ramPath/bkpcancel.flag" 2>/dev/null
-if [ -e "$ramPath/bkppwd.save.txt" ]; then
-    shred -n 2 -z -u "$ramPath/bkppwd.save.txt" 2>/dev/null || rm -f "$ramPath/bkppwd.save.txt"
+## The backup jobs' locks too: KillMode=control-group means no job
+## survives a service stop, so such a lock present at startup is by
+## definition stale, and so are the backup job's worker PID and cancel
+## flag. The status locks are flock files, released when their holder
+## ends, and the website's edit locks are its own, so both stay. A backup
+## passphrase no job read is shredded.
+rm -f "$spoolPath"/* "$locksPath/bkpjob.txt" "$locksPath/pvebackup.txt" \
+    "$storePath/bkpworker.txt" "$storePath/bkpcancel.txt" 2>/dev/null
+if [ -e "$storePath/bkppwd.txt" ]; then
+    shred -n 2 -z -u "$storePath/bkppwd.txt" 2>/dev/null || rm -f "$storePath/bkppwd.txt"
 fi
 
 ## On service stop, takes the whole process group down with us.
@@ -183,8 +189,9 @@ trap SHUTDOWN TERM INT
 ## ---------------------------------------------------------------
 ## dispatcher
 ## ---------------------------------------------------------------
-## Runs one claimed command into its output file (ROUTE_OUTPUT), then
-## deletes the claim. Run in the background, one per trigger.
+## Runs one claimed command into its output file or the journal
+## (ROUTE_OUTPUT), then deletes the claim; a command with no route is only
+## logged. Run in the background, one per trigger.
 ## Usage: DISPATCH <command> <claimed trigger path>
 ##   e.g. DISPATCH mnt_arch_region /mnt/ramdisk/spool/812.1764340000.mnt_arch_region.txt
 DISPATCH() {
@@ -199,9 +206,20 @@ DISPATCH() {
     local commandCode
     local endTime
 
-    outputRoute=$(ROUTE_OUTPUT "$commandName")
+    if ! outputRoute=$(ROUTE_OUTPUT "$commandName"); then
+        echo "file-monitor: no output route for '$commandName', not run" >&2
+        rm -f "$claimPath"
+        return 0
+    fi
     IFS='|' read -r outputFile routeMode <<< "$outputRoute"
-    outputPath="$ramPath/$outputFile"
+    if [ "$routeMode" == "journal" ]; then
+        ## the row's second field names the journal identifier, not a file
+        systemd-cat --identifier="$outputFile" --priority=notice --stderr-priority=warning \
+            "$apiCmdsPath" "$commandName" "$ramPath"
+        rm -f "$claimPath"
+        return 0
+    fi
+    outputPath="$storePath/$outputFile"
     ENSURE_OUTPUT "$outputPath"
 
     # O_APPEND: every write is positioned at EOF by the kernel, so
@@ -266,12 +284,6 @@ while IFS= read -r fileName; do
         *.txt) ;;
             *) continue ;;
     esac
-
-    ## ---- ignore list ------------------------------------------
-    ## checked BEFORE the claim, so ignored files stay where they are
-    if IS_IGNORED "$fileName"; then
-        continue
-    fi
 
     commandName="${fileName%.*}"
     if [ -z "$commandName" ]; then

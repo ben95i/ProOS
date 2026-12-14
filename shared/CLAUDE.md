@@ -13,7 +13,7 @@ How the Automate website (`html/`) and its node API (`nodeapi/`) are built and w
 | `fontawesome/` | The Font Awesome Pro 5.15 kit (`.woff2` only) and `build-icons.py`, which builds only the icons the site names into the folder given with `--out` (never inside `html/`). The output is git-ignored | Not deployed |
 | `../automate/config/` | Host config: `installer.sh`, `lighttpd.conf`, `lighttpd.service`, `nodeapi.service` | The automate LXC |
 
-There is no build step, test suite or linter; `html/` is served as written and minified only on the host, apart from the icons, which are built at deploy. On the host, saved state and every server command's output (any `*.save` file) lives in `/var/www/html/ram/`, the RAM disk shared with `pve`.
+There is no build step, test suite or linter; `html/` is served as written and minified only on the host, apart from the icons, which are built at deploy. On the host, saved state and every server command's output lives in `/var/www/html/ram/store/`, in the RAM disk shared with `pve`, whose top level holds only command triggers (its folders are listed in `../README.md`, *Website → host commands*).
 
 ## Overview
 
@@ -123,9 +123,9 @@ The main panel holds: Scanner, Archive Attach / Detach, Upload, and buttons that
 
 **Archive.** Attach and Detach (`mnt_arch_region`, `unmnt_arch_region`) are followed in a dialog over the options window (the lists window's dialog style), through `GET /api/svrcmd`:
 
-- Attach first asks for the Archive password (titled Archive, the box saying Enter password). Unlock replaces the password dialog with the loading gauge (`LoadGauge`, see *Styling*), writes the password to `ram/fusearch.save.txt`, then runs `mnt_arch_region`. Detach shows the gauge at once.
+- Attach first asks for the Archive password (titled Archive, the box saying Enter password). Unlock replaces the password dialog with the loading gauge (`LoadGauge`, see *Styling*), writes the password to `ram/store/fusearch.txt`, then runs `mnt_arch_region`. Detach shows the gauge at once.
 - The gauge draws each step the host prints (`@STEP|<state>|<n>|<count>|<detail>`, its bar at `n ÷ (count + 1)`) and stays on the result (`@RESULT|<state>|<detail>`: Attached, Detached, Not Attached, In Use, Unlock Failed (a wrong password, shown with no line), Failed) at a full bar; the line formats are in `../README.md`, *Website → host commands*. States are in `ARCHIVE_STATES`. A host run that ends with no result, a stream cut short or an error answer is shown as Failed or No Answer and reported through `error.js`.
-- While waiting on the other Archive command (another user's run holds `regions.out.save.txt`), the gauge says so.
+- While waiting on the other Archive command (another user's run holds `store/regions.txt`), the gauge says so.
 - One runs at a time from the page. Close (or closing the options window) leaves it running on the host and followed; Attach or Detach pressed meanwhile shows its progress again. Closing a finished one forgets it, and closing the options window clears the password box.
 
 **Upload** (`upload.js`, `Uploader`) opens the file dialog, then shows its progress as a panel. Close and Back leave the upload running and Upload shows the panel again; Cancel stops it. A successful run gives no popup, but a failure is reported.
@@ -201,7 +201,7 @@ The Wi-Fi selector (`wifisel.js`, loaded through `loadWiFiSelector` in `main.js`
 - **Network list**: one row per network name, from `wifilist`, using the strongest access point. Hidden networks are left out. The Pi's client profile is WPA-PSK on 2.4 GHz only, so a network that is 5 GHz only, Enterprise, open or WPA3 only is shown but cannot be joined. In hotspot mode the list is the scan kept before the hotspot started (with its age), or the Pi's reason when there is none.
 - **Joining**: a network's page validates the name (at most 32 bytes) and the password (8–63 characters; may be left empty for the saved network) and asks before connecting. It sends `wifijoin` with URL-safe base64 of UTF-8 `NAME|$|PASSWORD` (or `apd`), then polls `wifistatus` every 3 s from 6 s on (8 s per read, up to 150 s for a join, 60 s for the hotspot). A `joining` answer keeps it waiting. If the Pi ends up on another network, the join failed: `netmode.sh join` restores the old network. If there is no answer in time, the selector tells the user how to reach the Pi on its new network or hotspot.
 
-Everything is read through `/api/svrcmd`, each command into its own `ram/<command>.out.save.txt`. The line formats are in `../README.md`, *Networking*.
+Everything is read through `/api/svrcmd`, each command into its own `ram/store/<command>.txt`. The line formats are in `../README.md`, *Networking*.
 
 ### HVAC button and thermostat window
 
@@ -327,16 +327,16 @@ Every query value must match `[A-Za-z0-9_.#%@&-]*`, or the route answers 400. Th
 | Route | What it does | Answers |
 | --- | --- | --- |
 | `GET /api?action=&arg=&var=` | A command: `action=main` → `executeMain(arg, var)`; `action=leds` (or `main` with `arg=leds`) → the LED hosts | JSON: a string, or an object for room status, weather and site lookup |
-| `GET /api/read?file=` | Reads `ram/<file>.txt` for names containing `.save`, except `UNREADABLE_FILES` (`bkppwd.save`, `fusearch.save`); others 404 | The last 64 KB as a JSON string |
-| `POST /api/write?file=` | Replaces `ram/<file>.txt` with the body (text, ≤ 5 MB) | 200, no body |
+| `GET /api/read?file=&folder=` | Reads `ram/store/<file>.txt`, except `UNREADABLE_FILES` (`bkppwd`, `fusearch`), which answer 404; with `folder=locks`, one of the page's edit locks, `ram/locks/<file>.txt` (`PAGE_LOCK_FILES`: `bookmarks`, `lists`), and no other file there | The last 64 KB as a JSON string |
+| `POST /api/write?file=&folder=` | Replaces `ram/store/<file>.txt`, or with `folder=locks` one of the page's edit locks, with the body (text, ≤ 5 MB) | 200, no body |
 | `POST /api/upload?action=` | Chunked upload: `start`, `chunk`, `finish`, `abort` | JSON per step |
 | `GET /api/camera/<name>` | Live fragmented MP4 (`camstream.js`) | Stream with `X-Camera-Codec`, `X-Camera-Rotation` |
 | `GET /api/netscan` | LAN scan as it happens (`netscan.js`) | JSON lines (below) |
-| `GET /api/svrcmd?cmd=&out=&arg=` | Runs a server command (`server <cmd>`, or on a Pi `wifijoin <arg>`) and follows `ram/<out>.txt` (only `<name>.out.save`) | JSON lines: `waiting` (`command`), `start`, `text` (whole lines), then `done` (`code`) or `error` (`message`) |
+| `GET /api/svrcmd?cmd=&out=&arg=` | Runs a server command (`server <cmd>`, or on a Pi `wifijoin <arg>`) and follows `ram/store/<out>.txt`, `out` one of the command output files in `OUTPUT_FILES` (`regions`, and the Pi's `wifilist`, `wifistatus`, `wifijoin`, `apd`), never a data file or passfile | JSON lines: `waiting` (`command`), `start`, `text` (whole lines), then `done` (`code`) or `error` (`message`) |
 | `GET /api/sysinfo` | This device's details (`sysinfo.js`); concurrent requests share one read | `{ hostname, arch, kernel, uptime, os: { name, version, codename, pretty }, cpu: { model, cores, percent }, load, memory: { total, used } }`; 500 on failure |
-| `GET /api/backup/status` | Pools from `ram/bkpstatus.save.txt` and the job in `ram/bkpjob.lock`; with no status yet, asks for a scan | `{ running, state, updated, pools: [{ name, state, lastBackup, shares, free, size }] }` (`updated` null until written; `free`/`size` bytes for attached pools, else null) |
-| `GET /api/backup/log?id=&offset=` | The job log `ram/bkplog.save.txt` from `offset`, whole lines, ≤ 256 KB. `id` is the file's inode; a new job's log or an offset past the end answers from the start with `reset` true | `{ id, offset, size, reset, text }` |
-| `POST /api/backup/<action>` | `attach` (passphrase as text body → `ram/bkppwd.save.txt`, mode 600), `standard`, `checksum`, `standard_eject`, `checksum_eject`, `vms`, `detach`, `cancel`, `status` → trigger `bkp_<action>`; refused while a job runs | `{ result: 'started', action, requested }`, `{ result: 'busy', running }`, or `{ result: 'idle' }` (cancel with nothing running) |
+| `GET /api/backup/status` | Pools from `ram/store/bkpstatus.txt` and the job in `ram/locks/bkpjob.txt`; with no status yet, asks for a scan | `{ running, state, updated, pools: [{ name, state, lastBackup, shares, free, size }] }` (`updated` null until written; `free`/`size` bytes for attached pools, else null) |
+| `GET /api/backup/log?id=&offset=` | The job log `ram/store/bkplog.txt` from `offset`, whole lines, ≤ 256 KB. `id` is the file's inode; a new job's log or an offset past the end answers from the start with `reset` true | `{ id, offset, size, reset, text }` |
+| `POST /api/backup/<action>` | `attach` (passphrase as text body → `ram/store/bkppwd.txt`, mode 600), `standard`, `checksum`, `standard_eject`, `checksum_eject`, `vms`, `detach`, `cancel`, `status` → trigger `bkp_<action>`; refused while a job runs | `{ result: 'started', action, requested }`, `{ result: 'busy', running }`, or `{ result: 'idle' }` (cancel with nothing running) |
 | `GET /api/vms/status` | Has the host write `vm_status`, answers once written; concurrent requests share it | `{ updated, guests: [{ id, type, name, status, rebootOnly, viewOnly, check, answered, uptime, cpus, pveLock, job }] }`, `job` `{ action, phase, outcome, started, phaseSince, running }` or null; 500 after 10 s |
 | `POST /api/vms/<action>/<id>` | `start`, `shutdown`, `reboot`, `stop` → trigger `vm_<action>_<id>`, after checking a fresh status (policy, busy, Proxmox lock, state). A sent action counts as the guest's job until a status shows it begun (≤ 20 s), so a second request from any page is refused | `{ result: 'started', action, id, requested }` or `{ result: 'refused', reason }` |
 | `GET /api/disks/status` | Has the host write `disks_status`; shared | `{ updated, pools, datasets, filesystems, disks, snapshots }` (fields in `disks.js`; sizes in bytes, times in epoch ms); 500 after 60 s |
@@ -357,7 +357,7 @@ Every query value must match `[A-Za-z0-9_.#%@&-]*`, or the route answers 400. Th
 | `svrcmd.js` | `registerSvrCmdRoutes` | One run per output file (`activeRuns`): a request for the command already running joins it and replays its events; a request for another command on a busy file waits. Polls the file every 250 ms (`OutputTail`) and takes the first run whose `@START` is at or after its start. `error` if the command cannot run, has not begun after 120 s, is replaced by a newer run, or exceeds 30 min. A run is followed to its end even with no page left |
 | `options.js` | `LED_HOSTS`, `LED_SHUFFLE`, `RELAX_SOUNDS`, `TRACKED_HOSTS` | The `opts.json` lists, read once at start |
 | `ping.js` | `localPing` | One ping, `"1"` / `"0"`; separate because the Pis replace `controller.js` |
-| `ramdisk.js` | `RAM_DIR`, `readTextOrNull`, `triggerCommand`, `numberOrNull`, `textOrNull`, `wait`, `requestHostStatus` | Shared by the host-status routes; `requestHostStatus()` drops a trigger and waits for an `UPDATED` at or after the request |
+| `ramdisk.js` | `RAM_DIR`, `STORE_DIR`, `LOCKS_DIR`, `readTextOrNull`, `triggerCommand`, `numberOrNull`, `textOrNull`, `wait`, `requestHostStatus` | Shared by the host-status routes; `requestHostStatus()` drops a trigger and waits for an `UPDATED` at or after the request |
 | `backup.js` · `vms.js` · `disks.js` · `ups.js` · `pvestatus.js` | `register…Routes` | The Server windows' routes (above). `vms.js` tracks sent-but-unstarted jobs in `queuedJobs`, so two pages cannot send one guest two jobs |
 | `upload.js` | `registerUploadRoutes` | 1 MB chunks appended to `/mnt/upload/.part/…`, renamed into `/mnt/upload` on finish; 1 GB per file, 8 uploads at once, executable types refused, abandoned uploads swept after 30 min |
 | `camstream.js` · `fmp4.js` | `registerCameraRoutes` | One `ffmpeg -c copy` per camera in `CAMERAS` (`doorway`: `rtsp://doorway.home:8554/cam`), started by the first viewer, shared, stopped 5 s after the last leaves; keeps the last two GOPs so joiners start at once. `fmp4.js` splits boxes and reads codec, keyframes and rotation |
@@ -454,13 +454,13 @@ Each feature bigger than a room button is its own module; anything two modules n
 | Modules | `onDemandModule(importModule, what)` with `.loaded()` and `.preload()` |
 | API | `apiURL(route, params)` (the only way to build an API address), `commandURL(action, arg, var)`, `sendCmd(action, arg, var, options)` (parsed JSON, or null with the failure reported; `{ quiet: true }` logs only), `loadMenu(url)`, `fetchAnswer(url)` (text, or throws `HttpError`), `readEventStream(url, signal, onEvent)` |
 | Pico | `picoRequestQueue(target)`, `picoReplyError(reply, xmitPrefix, offlineText)` with `PICO_REFUSED`, `PICO_NO_REPLY`, `PICO_CMD_ERROR`, `parsePicoNumber`, `readPicoLog` |
-| Files | `fileURL`, `readFile`, `writeFile` (retried after 250 and 750 ms on a dropped connection or 502–504), `savePOST`, `sendFileBeacon`, `reportFileFailure(what)` |
+| Files | `fileURL`, `readFile`, `writeFile` (retried after 250 and 750 ms on a dropped connection or 502–504), `savePOST`, `sendFileBeacon`, `reportFileFailure(what)`; each file in `STORE_FOLDER` (`ram/store/`) unless given `LOCKS_FOLDER` (`ram/locks/`, the edit locks) |
 | Text | `splitMenuData`, `fileRows`, `cleanString`, `boundedText`, `splitByDelimiter`, `isNumeric`, `uptimeText`, `sizeText`, `fahrenheit`, `fahrenheitText`, `cpuShortName`, `menuRow`, `indicator` |
 | DOM | `html` tag, `makeElement`, `svgElement`, `promptWindow` (with `SNAPPED_WINDOW_CLASS`, `SETTINGS_WINDOW_CLASS` or `EVEN_WINDOW_CLASS`), `TRIMMED_TEXT_CLASS`, `swatchesTemplate`, `markSwatches`, `makeIconSlider` and `addThumbIcon` (a wide slider whose thumb carries an icon, low or high by its level), `onButtons`, `setSpinner`, `showSpinner`, `classDisplay`, `setDisplayById`, `GoToExtPage` |
 | Buttons | `registerListeners`, `dispatchRegisteredListener`, `gridButtonTemplate`, `dropdownButtonTemplate`, `closeButtonTemplate` (keeps the newest `onClose` when redrawn), `textBoxTemplate`, `windowTitleTemplate`, `setWindowTitle` |
 | Colour | `hexToRgb`, `rgbToHex`, `hsvToRgb`, `rgbToHsv`, `mapNumber` |
 | Search and drag | `searchRowElement`, `searchTerm`, `searchMatches`, `DragSort` |
-| Edit lock | `FileLock`: a lock file next to the data holding `OWNER_TOKEN\|TIMESTAMP`, kept alive by a heartbeat; `onLost()` fires when another window takes it |
+| Edit lock | `FileLock`: a lock file named as the data, in the RAM disk's `locks/` (`locks/lists.txt`), holding `OWNER_TOKEN\|TIMESTAMP`, kept alive by a heartbeat; `onLost()` fires when another window takes it |
 
 ### Errors
 
@@ -535,5 +535,5 @@ Where new work goes (code style, including buttons, listeners and helpers, is in
 - State files are read and written through the site's file API, never a separate store.
 - Failures are reported through `error.js` (`reportError` around a request, `reportFileFailure` after a failed `readFile` / `writeFile`); `showPopup` is for notices.
 - A new API command is a case in `executeMain()` or an entry in a room's code table. A service with its own route registers it from its own module. Free text goes as URL-safe base64.
-- A new server command needs a case in the host's `apicmds.sh` and a button or window in `html/server.js` that runs it.
+- A new server command needs a case in the host's `apicmds.sh`, a row in its `file-monitor.sh` `outputRoutes` (a command with none is not run) and a button or window in `html/server.js` that runs it.
 - Pico firmware answers `http://<host>:4000/api?<cmd>,,<value>~`, errors as text under HTTP 200.

@@ -3,7 +3,7 @@
 // The Server window's commands (shared/html/server.js), streamed to the page as
 // they run:
 //   GET /api/svrcmd?cmd=<command>&out=<output file>&arg=<argument>
-// starts the command and follows its output file, ram/<out>.txt, sending one
+// starts the command and follows its output file, ram/store/<out>.txt, sending one
 // JSON event per line (application/x-ndjson) as the output grows:
 //   {"type":"waiting","command":"mnt_arch_region"}  another command holds the
 //                                                    file; this one starts after it
@@ -26,7 +26,7 @@
 //   - a request for the command already running on its file joins that run: it
 //     is sent every event so far, then the live ones, and no second run starts;
 //   - a request for another command on a file in use (the Archive's attach and
-//     detach share regions.out.save.txt) is told it is waiting, and starts once
+//     detach share regions.txt) is told it is waiting, and starts once
 //     that run ends, so no run's output is emptied away while someone is reading
 //     it;
 //   - a run is followed to its end even when every page has gone, so a page
@@ -40,17 +40,18 @@ const fsPromises = require('fs/promises');
 const path = require('path');
 const { query, validationResult } = require('express-validator');
 const { executeMain } = require('./controller');
+const { STORE_DIR } = require('./ramdisk');
 
 //// settings ////
 
 const ROUTE = '/api/svrcmd';
 const BASE_WWW = '/var/www/html';
-// the RAM disk: on the server the host's, bind-mounted into the automate LXC
-const RAM_DIR = path.join(BASE_WWW, 'ram');
 // a command, as its trigger file is named: mnt_arch_region
 const COMMAND_PATTERN = /^[A-Za-z0-9_]+$/;
-// an output file and nothing else in ram/: regions.out.save
-const OUTPUT_PATTERN = /^[A-Za-z0-9_-]+\.out\.save$/;
+// The files in ram/store/ a server command's run is written to, and nothing else there
+// (the saved state and passfiles share the folder): the Archive's on the server
+// (file-monitor.sh outputRoutes), the Wi-Fi selector's on a Pi (servercmds.sh)
+const OUTPUT_FILES = ['regions', 'wifilist', 'wifistatus', 'wifijoin', 'apd'];
 // the API's character set for a query value (server.js); free text comes as
 // URL-safe base64
 const ARG_PATTERN = /^[A-Za-z0-9_.#%@&-]*$/;
@@ -66,7 +67,7 @@ const RUN_TIMEOUT = 1800000; // in (ms)
 const START_MARK = '@START';
 const END_MARK = '@END';
 
-// the run on each output file, running or about to: { 'regions.out.save': CommandRun }
+// the run on each output file, running or about to: { 'regions': CommandRun }
 const activeRuns = new Map();
 
 //// reading a run ////
@@ -96,7 +97,7 @@ const TAIL_CHECK_BYTES = 64;
  * (or replaced) before each run: a file whose inode changed, that shrank, that
  * went away, or whose bytes before the offset are no longer the ones read there,
  * is read again from its start, and the read says it restarted.
- * const tail = new OutputTail('/var/www/html/ram/regions.out.save.txt');
+ * const tail = new OutputTail('/var/www/html/ram/store/regions.txt');
  * await tail.readLines() -> { lines: ['@START|mnt_arch_region|1700000000500', 'ok'], restarted: false }
  */
 class OutputTail {
@@ -261,7 +262,7 @@ class CommandRun {
     // Starts the command and follows its output file until the run ends or fails
     // (see the top), whether or not any page is still following.
     async follow() {
-        const outputPath = path.join(RAM_DIR, `${this.outputFile}.txt`);
+        const outputPath = path.join(STORE_DIR, `${this.outputFile}.txt`);
         const requested = Date.now();
         // the controller's answer, when it says the command could not be run
         let startFailure = null;
@@ -405,7 +406,7 @@ function badRequest(req, res) {
 function registerSvrCmdRoutes(app) {
     app.get(ROUTE, [
         query('cmd').matches(COMMAND_PATTERN),
-        query('out').matches(OUTPUT_PATTERN),
+        query('out').isIn(OUTPUT_FILES),
         query('arg').optional().matches(ARG_PATTERN)
     ], (req, res) => {
         if (badRequest(req, res)) return;

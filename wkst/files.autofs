@@ -6,7 +6,11 @@
 # that autofs mount and refuses to trash on it ("The trash is not available for
 # this item's location"). --ghost lists every share in /mnt/SMB before it is
 # mounted.
-/mnt/SMB  /etc/auto.files  --timeout=600 --ghost
+# --timeout=0: a share stays mounted once mounted. A folder open in Dolphin does
+# not keep a mount busy, so an idle timeout unmounted the share under it, and
+# Dolphin reported the folder "no longer accessible" until clicked twice. While
+# the files server is down, share-watchdog.sh detaches the shares instead.
+/mnt/SMB  /etc/auto.files  --timeout=0 --ghost
 #
 # SFTP mount: a direct map on /mnt/SFTP
 /-        /etc/auto.sftp   --timeout=600

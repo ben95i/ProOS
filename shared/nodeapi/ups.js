@@ -3,10 +3,9 @@
 // The UPS window's route. Everything comes from the Proxmox host's
 // pve/config/apiscripts/ups-status.sh, started as every server command is: an empty trigger file
 // ram/ups_status.txt that the host's file-monitor claims and runs. It writes back into
-// the same RAM disk:
-//   upsstatus.save.txt    apcupsd's readings of the APC UPS, as apcaccess prints them
+// the same RAM disk's store/:
+//   upsstatus.txt         apcupsd's readings of the APC UPS, as apcaccess prints them
 //                         (its rows are listed at the top of ups-status.sh)
-//   upslog.save.txt       the command's errors, appended
 //
 // Mounted with one line in server.js:
 //   const { registerUpsRoutes } = require('./ups');
@@ -30,12 +29,12 @@
 //   500 when the host has not written it within STATUS_WAIT_MS
 
 const path = require('path');
-const { RAM_DIR, requestHostStatus } = require('./ramdisk');
+const { STORE_DIR, requestHostStatus } = require('./ramdisk');
 
 //// settings ////
 
 const ROUTE = '/api/ups';
-const STATUS_FILE = path.join(RAM_DIR, 'upsstatus.save.txt');
+const STATUS_FILE = path.join(STORE_DIR, 'upsstatus.txt');
 const STATUS_COMMAND = 'ups_status';
 // how long a status request waits for the host, and how often it looks meanwhile:
 // apcaccess answers at once, and is given up on by the host after 10 s

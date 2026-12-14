@@ -3,22 +3,33 @@
 
 RAM_USER="tank:shared"
 RAM_DISK="/mnt/ramdisk"
+## the RAM disk's data files, the website's saved state among them, and its locks
+RAM_STORE="$RAM_DISK/store"
+RAM_LOCKS="$RAM_DISK/locks"
 DS_PATH="/mnt/datastore/data/Documents"
 
 BKP_BMKS="$DS_PATH/Bookmarks.txt"
 OLD_BMKS="$DS_PATH/.Bookmarks.bak"
-RAM_BMKS="$RAM_DISK/bookmarks.save.txt"
-LCK_BMKS="$RAM_DISK/bookmarks-lock.save.txt"
+RAM_BMKS="$RAM_STORE/bookmarks.txt"
+LCK_BMKS="$RAM_LOCKS/bookmarks.txt"
 
 LISTS_BKP="$DS_PATH/Lists.txt"
 LISTS_OLD="$DS_PATH/.Lists.bak"
-RAM_LISTS="$RAM_DISK/lists.save.txt"
-LCK_LISTS="$RAM_DISK/lists-lock.save.txt"
-RAM_LISTS_PWD="$RAM_DISK/lists-pwd.save.txt"
+RAM_LISTS="$RAM_STORE/lists.txt"
+LCK_LISTS="$RAM_LOCKS/lists.txt"
+RAM_LISTS_PWD="$RAM_STORE/lists-pwd.txt"
 BKP_LISTS_PWD="$DS_PATH/.ListsPassword.txt"
 
 ## only with the tmpfs mounted: an empty folder would mean a restore into the root disk
 if findmnt --mountpoint "$RAM_DISK" >/dev/null 2>&1; then
+  ## at boot this can run before file-monitor.service has made the folders
+  for RAM_FOLDER in "$RAM_STORE" "$RAM_LOCKS"; do
+    if [ ! -d "$RAM_FOLDER" ]; then
+      mkdir -p "$RAM_FOLDER"
+      chown $RAM_USER "$RAM_FOLDER"
+      chmod 2775 "$RAM_FOLDER"
+    fi
+  done
   ## Bookmarks
   if [ -f "$RAM_BMKS" ]; then
     echo "saving bookmarks to disk..."

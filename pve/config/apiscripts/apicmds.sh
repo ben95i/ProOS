@@ -44,6 +44,10 @@ archivePath="$FUSE_MNTS/$archiveName"
 archiveSource="$TANK_ROOT/.regions/$archiveName"
 attachStepCount=5
 detachStepCount=3
+## the Archive's password, written by the website (store/ holds the RAM disk's data
+## files), and gocryptfs's message while it unlocks (tmp/ its temporary files)
+archivePasswordFile="$RAMDISK/store/fusearch.txt"
+archiveErrorFile="$RAMDISK/tmp/archive-attach.txt"
 
 ## Prints one step event.   Usage: ARCHIVE_STEP <state> <n> <count> <detail>
 function ARCHIVE_STEP() {
@@ -66,9 +70,8 @@ function EVENT_TEXT() {
 
 ## Shreds the Archive's password file, if it is there.
 function SHRED_ARCHIVE_PASSWORD() {
-  local passwordFile="$RAMDISK/fusearch.save.txt"
-  if [ -e "$passwordFile" ]; then
-    shred -n 2 -z -u "$passwordFile" 2>/dev/null || rm -f "$passwordFile"
+  if [ -e "$archivePasswordFile" ]; then
+    shred -n 2 -z -u "$archivePasswordFile" 2>/dev/null || rm -f "$archivePasswordFile"
   fi
 }
 
@@ -81,8 +84,8 @@ function UNMOUNT_ARCHIVE() {
 ## earlier mount, unlocks with gocryptfs, shreds the password whatever happened,
 ## then checks the mount and counts what it holds.
 function ATTACH_ARCHIVE() {
-  local passwordFile="$RAMDISK/fusearch.save.txt"
-  local errorFile="$RAMDISK/archive-attach.tmp"
+  local passwordFile="$archivePasswordFile"
+  local errorFile="$archiveErrorFile"
   local unmountText
   local mountCode
   local mountText
@@ -153,8 +156,8 @@ function DETACH_ARCHIVE() {
   ARCHIVE_RESULT detached "The Archive is locked and detached"
 }
 
-## Hands the command over to one of the host's own scripts, which prints its
-## own trailer. exec keeps this process, so file-monitor still sees one job.
+## Hands the command over to one of the host's own scripts, which prints
+## its own lines. exec keeps this process, so file-monitor still sees one job.
 ## Usage: RUN_SCRIPT <script path> [arguments...]
 ## e.g.   RUN_SCRIPT /usr/bin/tank-backup.sh "$CMD" "$RAMDISK"
 function RUN_SCRIPT() {
@@ -168,15 +171,16 @@ function RUN_SCRIPT() {
 }
 
 ## Backup wizard jobs (tank-backup.sh): every bkp_* command. file-monitor appends
-## their output to bkplog.save.txt (its outputRoutes).
+## their output to store/bkplog.txt (its outputRoutes).
 ## VMs window (vm-control.sh): every vm_* command, the guests' status and their start,
-## shutdown, reboot and stop. file-monitor appends their output to vmlog.save.txt.
+## shutdown, reboot and stop. file-monitor sends their output to the journal
+## (journalctl -t vm-control).
 ## Disks window (disk-status.sh): every disks_* command, the pools', drives' and
-## snapshots' status. file-monitor appends their output to disklog.save.txt.
+## snapshots' status. file-monitor sends their output to the journal (-t disk-status).
 ## UPS window (ups-status.sh): every ups_* command, the APC UPS's readings.
-## file-monitor appends their output to upslog.save.txt.
+## file-monitor sends their output to the journal (-t ups-status).
 ## Status window (pve-status.sh): every pve_* command, the host's state.
-## file-monitor appends their output to pvelog.save.txt.
+## file-monitor sends their output to the journal (-t pve-status).
 case "$CMD" in
   bkp_*)
     RUN_SCRIPT /usr/bin/tank-backup.sh "$CMD" "$RAMDISK"

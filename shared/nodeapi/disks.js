@@ -3,11 +3,10 @@
 // The Disks window's route. Everything comes from the Proxmox host's
 // pve/config/apiscripts/disk-status.sh, started as every server command is: an empty trigger file
 // ram/disks_status.txt that the host's file-monitor claims and runs. It writes back into
-// the same RAM disk:
-//   diskstatus.save.txt   the pools, their devices, the datasets, the ext4 file systems,
+// the same RAM disk's store/:
+//   diskstatus.txt        the pools, their devices, the datasets, the ext4 file systems,
 //                         each drive's SMART data and the datastore's snapshots (its rows
 //                         are listed at the top of disk-status.sh)
-//   disklog.save.txt      the command's errors, appended
 //
 // Mounted with one line in server.js:
 //   const { registerDiskRoutes } = require('./disks');
@@ -41,12 +40,12 @@
 //   500 when the host has not written it within STATUS_WAIT_MS
 
 const path = require('path');
-const { RAM_DIR, numberOrNull, textOrNull, requestHostStatus } = require('./ramdisk');
+const { STORE_DIR, numberOrNull, textOrNull, requestHostStatus } = require('./ramdisk');
 
 //// settings ////
 
 const ROUTE = '/api/disks';
-const STATUS_FILE = path.join(RAM_DIR, 'diskstatus.save.txt');
+const STATUS_FILE = path.join(STORE_DIR, 'diskstatus.txt');
 const STATUS_COMMAND = 'disks_status';
 // how long a status request waits for the host, and how often it looks meanwhile: the
 // host reads every drive's SMART data at once, each given up to 20 s, and may first wait
@@ -231,7 +230,7 @@ function parseSnapshot(fields) {
     };
 }
 
-// diskstatus.save.txt text -> the status (see the route at the top). Rows that name a
+// diskstatus.txt text -> the status (see the route at the top). Rows that name a
 // pool or drive the status has not listed yet are dropped.
 function parseStatus(statusText) {
     const status = {

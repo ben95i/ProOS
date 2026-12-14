@@ -160,7 +160,7 @@ async function decryptText(key, blob, context = '') {
 
 //// password record ////
 
-// A file beside the data (lists-pwd.save), one row per slot: V1|SALT|ITERATIONS|CHECK, CHECK
+// A file beside the data (lists-pwd), one row per slot: V1|SALT|ITERATIONS|CHECK, CHECK
 // being SHA-256 of the verifier. Blank means no password set. A change writes a second row
 // and promotes it once the re-encrypted file lands, so unlock() tries each.
 const CRYPT_REC_TAG = 'V1';

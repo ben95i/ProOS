@@ -5,9 +5,9 @@
 // in place. Add puts an unsaved placeholder row first with its name box open; once named it
 // keeps that place.
 //
-// lists.save, one line per item: LIST_ID|LIST_NAME|ITEM_ID|ITEM_NAME|CHECK_STATE. Row order is
+// lists (ram/store/lists.txt), one line per item: LIST_ID|LIST_NAME|ITEM_ID|ITEM_NAME|CHECK_STATE. Row order is
 // the order; an empty list's line has empty item fields. The first window to open claims
-// lists-lock.save; others are read only. Nothing saves on a timer: only on close, hide and
+// its edit lock (locks/lists.txt); others are read only. Nothing saves on a timer: only on close, hide and
 // unload. The floppy disk in the header's left corner: green taken, yellow outstanding, red
 // after a failed write, and pressed it saves; the lock beside it opens the encrypted lists.
 // The trash in the header's right corner starts delete mode, where it leaves the mode
@@ -27,9 +27,10 @@ import { showPopup, reportException } from './error.js';
 import { FileCrypt, cryptoReady, isCryptBlob, cryptContext,
   encryptText } from './encrypt.js';
 
-const FILE_NAME = 'lists.save';
-const LOCK_FILE = 'lists-lock.save';
-const PWD_FILE = 'lists-pwd.save';
+const FILE_NAME = 'lists';
+// its edit lock, locks/lists.txt on the device
+const LOCK_FILE = 'lists';
+const PWD_FILE = 'lists-pwd';
 const WIN_TITLE = 'Lists';
 // the title's icon: the Lists button's over the lists, a checklist inside one
 const WIN_TITLE_ICON = 'fad fa-list-ol';
@@ -661,7 +662,7 @@ class ListStore {
     if (this.lock.owned !== true) {
       return false;
     }
-    const handed = sendFileBeacon(LOCK_FILE, this.lock.line(false));
+    const handed = this.lock.sendFreeBeacon();
     if (handed === true) {
       this.lock.abandon();
       // a page in the back/forward cache comes back; reclaim() undoes this

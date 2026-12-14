@@ -76,7 +76,7 @@ const POOL_OUTCOME_STATES = {
   attach: { attached: 'attached', already: 'attached', wrongpass: 'connected', failed: 'connected' },
   detach: { detached: 'connected' }
 };
-// a pool's state (bkpstatus.save.txt) on screen, as a drive scan writes it into the log
+// a pool's state (bkpstatus.txt) on screen, as a drive scan writes it into the log
 const POOL_STATE_TEXT = {
   attached: 'Unlocked',
   unmounted: 'Imported, not mounted',

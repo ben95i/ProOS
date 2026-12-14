@@ -18,13 +18,13 @@
 ## the boot pool is written.
 ##
 ## Usage: disk-status.sh <command> <RAM disk path>
-##   disks_status           rewrites <RAM disk>/diskstatus.save.txt, printing nothing
+##   disks_status           rewrites <RAM disk>/store/diskstatus.txt, printing nothing
 ## e.g.   disk-status.sh disks_status /mnt/ramdisk
-## Run by apicmds.sh, which file-monitor runs with its output appended to
-## disklog.save.txt (only errors are printed).
+## Run by apicmds.sh, which file-monitor runs with its output sent to the journal
+## (journalctl -t disk-status); it prints only errors, one line each.
 ##
-## RAM disk files:
-##   diskstatus.save.txt   the status, fields split by "|", one row per line:
+## RAM disk files (the lock in locks/, the status in store/, temporary files in tmp/):
+##   diskstatus.txt        the status, fields split by "|", one row per line:
 ##     UPDATED|<epoch ms>
 ##     POOL|<pool>|<health>|<size>|<allocated>|<free>|<fragmentation %>|<capacity %>|
 ##          <scan kind>|<scan state>|<scan time s>|<scan errors>|<scan percent>|<errors>
@@ -64,7 +64,7 @@
 ##       how many snapshots zfs-auto-snapshot keeps of a label, from its cron files
 ##     SNAP|<name>|<created s>|<used>|<referenced>
 ##       each snapshot of the SNAPSET dataset, oldest first, its name after the @
-##   diskstatus.lock        held while disks_status writes, so the status is written
+##   locks/diskstatus.txt   held while disks_status writes, so the status is written
 ##                          one at a time and never replaced by an older one
 
 cmd="${1}"
@@ -89,11 +89,12 @@ smartSeconds=20
 ## seconds disks_status waits for another disks_status to finish writing
 statusLockSeconds=45
 
-## RAM disk files
-statusPath="$ramDisk/diskstatus.save.txt"
-statusLockPath="$ramDisk/diskstatus.lock"
-## the start of a temporary folder's name, which ends in .tmp so file-monitor ignores it
-tempDirPrefix="$ramDisk/disks"
+## RAM disk files (their folders are made by file-monitor.service)
+tmpPath="$ramDisk/tmp"
+statusPath="$ramDisk/store/diskstatus.txt"
+statusLockPath="$ramDisk/locks/diskstatus.txt"
+## the start of a temporary folder's name
+tempDirPrefix="$tmpPath/disks"
 
 ## The jq filter turning one drive's smartctl JSON into its DISK row's fields after
 ## <disk>, as listed at the top.
@@ -133,41 +134,26 @@ attributesFilter='
   | [.id, .name, .value, .worst, .thresh, .raw.string, (.when_failed // "")]
   | map(if . == null then "" else tostring end | gsub("[|\n]"; " ")) | join("|")'
 
-## Prints the date and host, then exits.
-function END_ROUTINE() {
-  local trailerText
-  trailerText=$(date)
-  trailerText+=" ("
-  trailerText+=$(hostname)
-  trailerText+=")"
-  echo "$trailerText"
-  echo " "
-  exit
-}
-
 ## Ends the command unless argument 2 named a RAM disk folder on a tmpfs, so nothing
 ## this script writes ever reaches a drive.
 function REQUIRE_RAMDISK() {
   local ramDiskType
   if [ -z "$ramDisk" ] || [ ! -d "$ramDisk" ]; then
-    echo "invalid or missing RAM disk path (argument 2)!"
-    echo "aborting before operating on '/'."
+    echo "$cmd: refused, invalid or missing RAM disk path (argument 2)" >&2
     exit 1
   fi
   ramDiskType=$(stat -f -c %T "$ramDisk" 2>/dev/null)
   if [ "$ramDiskType" != "tmpfs" ]; then
-    echo "RAM disk path '$ramDisk' is not on a tmpfs ($ramDiskType)!"
-    echo "aborting before writing to a drive."
+    echo "$cmd: refused, RAM disk path '$ramDisk' is not on a tmpfs ($ramDiskType)" >&2
     exit 1
   fi
 }
 
 ## Makes a temporary folder in the RAM disk and prints its path, or prints nothing
-## when it could not be made: MAKE_TEMP_DIR -> /mnt/ramdisk/disks.Xa81Qz.tmp
-## Its name ends in .tmp, which file-monitor ignores.
+## when it could not be made: MAKE_TEMP_DIR -> /mnt/ramdisk/tmp/disks-Xa81Qz
 function MAKE_TEMP_DIR() {
   local tempDir
-  tempDir=$(mktemp -d --suffix=.tmp "$tempDirPrefix.XXXXXX" 2>/dev/null)
+  tempDir=$(mktemp -d "$tempDirPrefix-XXXXXX" 2>/dev/null)
   if [ -n "$tempDir" ] && [ -d "$tempDir" ]; then
     echo "$tempDir"
   fi
@@ -436,13 +422,13 @@ function DISK_ROWS() {
   done <<< "$(DRIVE_PATHS)"
   smartDir=$(MAKE_TEMP_DIR)
   if [ -z "$smartDir" ]; then
-    echo "$(date '+%F %T') disks_status: no temporary folder for the drives' reads" >&2
+    echo "disks_status: no temporary folder for the drives' reads" >&2
     return
   fi
   for drivePath in "${drivePaths[@]}"; do
     ## only a block device under /dev/ is read; anything else is listed as missing
     if [[ "$drivePath" == /dev/* ]] && [ -b "$drivePath" ]; then
-      SMART_READ "$drivePath" "$smartDir/$driveIndex.json" &
+      SMART_READ "$drivePath" "$smartDir/$driveIndex.txt" &
     fi
     driveIndex=$(( driveIndex + 1 ))
   done
@@ -451,7 +437,7 @@ function DISK_ROWS() {
   for drivePath in "${drivePaths[@]}"; do
     driveKey=$(basename -- "$drivePath")
     driveDisk=$(DISK_NAME "$drivePath")
-    smartFile="$smartDir/$driveIndex.json"
+    smartFile="$smartDir/$driveIndex.txt"
     driveIndex=$(( driveIndex + 1 ))
     smartFields=$(jq -r "$smartFilter" "$smartFile" 2>/dev/null)
     if [ -z "$smartFields" ]; then
@@ -496,39 +482,39 @@ function SNAPSHOT_ROWS() {
 
 ## Status ##
 
-## Rewrites diskstatus.save.txt (see the top), the drives' SMART reads running while the
+## Rewrites diskstatus.txt (see the top), the drives' SMART reads running while the
 ## pools, datasets and snapshots are read. One disks_status writes at a time
-## (diskstatus.lock), and its UPDATED is taken once it holds the lock, before anything
+## (locks/diskstatus.txt), and its UPDATED is taken once it holds the lock, before anything
 ## is read, so a newer status is never replaced by an older one and a status UPDATED at
 ## or after a time was read after it. Without the lock within statusLockSeconds it
 ## writes nothing.
 function WRITE_STATUS() {
-  local tempPath="$ramDisk/diskstatus.$$.tmp"
+  local tempPath="$tmpPath/diskstatus-$$.txt"
   local partsDir
   local statusLockFd
   local updatedMs
   exec {statusLockFd}>"$statusLockPath"
   if ! flock -w "$statusLockSeconds" "$statusLockFd"; then
-    echo "$(date '+%F %T') disks_status: another status is still being written" >&2
+    echo "disks_status: another status is still being written" >&2
     return 1
   fi
   updatedMs=$(EPOCH_MS)
   partsDir=$(MAKE_TEMP_DIR)
   if [ -z "$partsDir" ]; then
-    echo "$(date '+%F %T') disks_status: no temporary folder for the status" >&2
+    echo "disks_status: no temporary folder for the status" >&2
     exec {statusLockFd}>&-
     return 1
   fi
-  DISK_ROWS > "$partsDir/disks" &
-  POOL_ROWS > "$partsDir/pools"
-  DATASET_ROWS > "$partsDir/datasets"
-  FS_ROWS > "$partsDir/filesystems"
-  SNAPSHOT_ROWS > "$partsDir/snapshots"
+  DISK_ROWS > "$partsDir/disks.txt" &
+  POOL_ROWS > "$partsDir/pools.txt"
+  DATASET_ROWS > "$partsDir/datasets.txt"
+  FS_ROWS > "$partsDir/filesystems.txt"
+  SNAPSHOT_ROWS > "$partsDir/snapshots.txt"
   wait
   {
     echo "UPDATED|$updatedMs"
-    cat "$partsDir/pools" "$partsDir/datasets" "$partsDir/filesystems" \
-      "$partsDir/disks" "$partsDir/snapshots"
+    cat "$partsDir/pools.txt" "$partsDir/datasets.txt" "$partsDir/filesystems.txt" \
+      "$partsDir/disks.txt" "$partsDir/snapshots.txt"
   } > "$tempPath"
   rm -rf "$partsDir"
   chmod 0644 "$tempPath"
@@ -546,5 +532,5 @@ fi
 
 ### end ###
 
-echo "unknown command '$cmd'!"
-END_ROUTINE
+echo "unknown command '$cmd'" >&2
+exit 1

@@ -1,5 +1,5 @@
 // Automate - bookmarks menu: the file, drop-down, search, add / edit window and drag
-// re-order. bookmarks.save holds URL|NAME|ICON per line, in menu order; ICON is a URL-safe
+// re-order. bookmarks (ram/store/bookmarks.txt) holds URL|NAME|ICON per line, in menu order; ICON is a URL-safe
 // base64 favicon, and older rows have two columns. Editing is single-user on a FileLock,
 // taken only while an edit window is open or a row is moved.
 
@@ -11,8 +11,9 @@ import { html, cleanString, fileRows, boundedText, base64URLSafeEncode,
 import { showPopup, reportException } from './error.js';
 import { removeDropdowns } from './dropdowns.js';
 
-const FILE_NAME = 'bookmarks.save';
-const LOCK_FILE = 'bookmarks-lock.save';
+const FILE_NAME = 'bookmarks';
+// its edit lock, locks/bookmarks.txt on the device
+const LOCK_FILE = 'bookmarks';
 const MENU_ID = 'bookmarks';
 const BUTTONS_ID = 'bookmark-buttons';
 const ADD_BTN_ID = 'btn-add-bookmark';
@@ -587,7 +588,7 @@ export default class Bookmarks {
       this.loadedBody = body;
     }
     // then the lock row, whether or not the rows got away
-    if (sendFileBeacon(LOCK_FILE, this.lock.line(false)) === true) {
+    if (this.lock.sendFreeBeacon() === true) {
       this.lock.abandon();
     }
     return handed;

@@ -5,9 +5,9 @@
 ### Set CPU clock speed scaling
 echo "schedutil" > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 
-### Website RAM folder: each Wi-Fi selector command's output file (servercmds.sh)
-mkdir -p /var/www/html/ram
-chown www-data:www-data /var/www/html/ram
+### Website RAM folder: its store/ holds each Wi-Fi selector command's output file (servercmds.sh)
+mkdir -p /var/www/html/ram/store
+chown www-data:www-data /var/www/html/ram /var/www/html/ram/store
 
 ### Start network configuration website / automation API
 systemctl --no-block start nodeapi.service
