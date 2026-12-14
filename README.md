@@ -46,7 +46,7 @@ Every top-level folder is one of four kinds. `login.sh` tells them apart by the 
 | Pi base | `rpi/` | Programs, `config/` (installer, systemd units, system configs), `effects/` (LED programs) | Copied to every Pi first, to `/opt/rpi` |
 | Pi module | `brpi` `btpi` `doorway` `homepi` `ktchpi` `ledgrid` `ledwall` `lrpi` | `boot.sh`, `config/` (`installer.sh`, `brand.txt`, `config.txt`, other configs), extra programs or firmware | Overlaid onto `/opt/rpi` after the base, with `config/` sent to `/opt/rpi/config/module/` |
 | Server (LXC / VM / PC) | `automate` `files` `legacy` `media` `mgmt` (LXC); `appletalk` `xana` (VM); `pve` (the Proxmox host); `brpc` (a physical PC) | `config/installer.sh` plus the files it installs; `lxc.conf` / `qemu.conf` / `pc.conf` marker | Tarred to `/tmp/config` and `installer.sh` run |
-| Not deployed | `shared/` (Automate site, deployed with `automate` and every Pi), `wkst/` (this workstation, `install.sh` run by hand), `router/` and `unifi/` (only their VM backups, written by the backup wizard's VM backup) | | |
+| Not deployed | `shared/` (Automate site, deployed with `automate` and every Pi, apart from its design mock-ups in `shared/mockups/`), `wkst/` (this workstation, `install.sh` run by hand), `router/` and `unifi/` (only their VM backups, written by the backup wizard's VM backup) | | |
 
 `login.sh` refuses `rpi`, `wkst`, `shared`, `sources`, `login`, `logon` and `.ssh` as host names.
 

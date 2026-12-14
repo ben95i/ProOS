@@ -10,6 +10,7 @@ How the Automate website (`html/`) and its node API (`nodeapi/`) are built and w
 | `nodeapi/` | The node API (Express 5, CommonJS): `server.js` entry, `controller.js` dispatch, one module per service, `opts.json` (see *API lists*) | `/opt/nodeapi`, run by `nodeapi.service` |
 | `nodeapi/api-install.sh` | Installs the staged API into `/opt/nodeapi`: copies new and changed files, deletes ones no longer deployed (keeping `node_modules`, dotfiles and `package-lock.json`), runs `npm install` only when `package.json` changed. Refuses a staged folder without `server.js` | `/opt/nodeapi/api-install.sh` |
 | `nodeapi/www-minify.sh` | Minifies the deployed site in place and combines its stylesheets | `/opt/nodeapi/www-minify.sh` |
+| `mockups/` | Design mock-ups of the site's windows, one self-contained HTML file each (`<feature>-mockups.html`, styles, fonts and icons inlined), drawn with the site's real templates and sheets before a window is built | Not deployed |
 | `fontawesome/` | The Font Awesome Pro 5.15 kit (`.woff2` only) and `build-icons.py`, which builds only the icons the site names into the folder given with `--out` (never inside `html/`). The output is git-ignored | Not deployed |
 | `../automate/config/` | Host config: `installer.sh`, `lighttpd.conf`, `lighttpd.service`, `nodeapi.service` | The automate LXC |
 
@@ -132,7 +133,7 @@ The main panel holds: Scanner, Archive Attach / Detach, Upload, and buttons that
 
 ### LAN Scanner
 
-`lanscan.js` (`lanScannerTemplate()`, `openLanScanner()`, `closeLanScanner()`), a panel of the options window. It streams `GET /api/netscan` and draws each host as its line arrives, redrawing it in place when it is sent again. Filters: All, Online, Offline, Tracked. Device icons come from the maker's name (`LANSCAN_VENDOR_ICONS`), with wordmarks for some makers (`LANSCAN_VENDOR_LOGOS`, `img/logos/<logo>.svg` used as a CSS mask). The window grows to fit the widest row, measured over all rows so that filtering never resizes it. Refresh starts a new scan, or joins one already running on the server. Leaving the panel stops the reading. Failures are reported and keep the rows already drawn.
+`lanscan.js` (`lanScannerTemplate()`, `openLanScanner()`, `closeLanScanner()`, `styles/lanscan.css`), a panel of the options window drawn as the Disks window: no text or icon under 16 px but the window's title and the SSH in the indicator, four flat filter chips (All, Online, Offline, Tracked, each a count over its name) over the list, each row a Disks row (indicator, device icon, the name over the maker, the address over the MAC on the right; a host that answered SSH has SSH in white in a blue dot), and the Disks window's Close / Back / Refresh row. It streams `GET /api/netscan` and draws each host as its line arrives, redrawing it in place when it is sent again. Device icons come from the maker's name (`LANSCAN_VENDOR_ICONS`), with wordmarks for some makers (`LANSCAN_VENDOR_LOGOS`, `img/logos/<logo>.svg` used as a CSS mask). The window is at least the Disks window's width and grows to fit the widest row (up to 96% of the screen, where a name or maker wraps), measured over all rows so that filtering never resizes it; on a short screen the list shrinks so the buttons always show. Refresh starts a new scan, or joins one already running on the server. Leaving the panel stops the reading. Failures are reported and keep the rows already drawn.
 
 ### Backup wizard
 
@@ -486,7 +487,7 @@ One sheet per component under `styles/`. The `<link>` order in `index.html` matt
 1. `icons.min.css` (built at deploy), `main.css` (fonts, palette, buttons, `.text-box`, prompts, popups, spinners), `error.css`.
 2. `dropdowns.css`, `livingrm.css`, `bedrm.css`, `bathrm.css`, `server.css`.
 3. `groups.css` (the outlined groups and landscape layout).
-4. The components: `stars`, `roomstate`, `roomswipe`, `weather`, `switch`, `upload`, `camera`, `colorprompt`, `pixels`, `thermo` and `lanscan` (both resize `.btn-group`, so after `groups.css`), `wifisel`, `backup`, `loadgauge` (before the windows that use it), `vms`, `disks`, `ups`, `pvestatus` (after `ups.css`, whose classes it uses), `about`, `bookmarks`.
+4. The components: `stars`, `roomstate`, `roomswipe`, `weather`, `switch`, `upload`, `camera`, `colorprompt`, `pixels`, `thermo` (it resizes `.btn-group`, so after `groups.css`), `lanscan`, `wifisel`, `backup`, `loadgauge` (before the windows that use it), `vms`, `disks`, `ups`, `pvestatus` (after `ups.css`, whose classes it uses), `about`, `bookmarks`.
 5. `lists.css` last: its drag-handle and search-row rules are shared with bookmarks.
 
 On the host, `www-minify.sh` combines them, in this order, into `styles/site.css`.
@@ -532,6 +533,7 @@ Where new work goes (code style, including buttons, listeners and helpers, is in
 
 - A room's template, listeners, menus and windows live in its own module and sheet. Code two rooms share goes in `utils.js` (volume in `volctrl.js`), and anything that draws or opens a menu in `dropdowns.js`. A new room exports its config and is added to `ROOM_CONFIGS`.
 - A self-contained feature is its own module with its own sheet, loaded on demand if it only opens on a press.
+- Every mock-up of the site (a window's design options, a reference board) goes in `mockups/` as one self-contained HTML file, never in `html/` (which is deployed) or elsewhere in the repo.
 - State files are read and written through the site's file API, never a separate store.
 - Failures are reported through `error.js` (`reportError` around a request, `reportFileFailure` after a failed `readFile` / `writeFile`); `showPopup` is for notices.
 - A new API command is a case in `executeMain()` or an entry in a room's code table. A service with its own route registers it from its own module. Free text goes as URL-safe base64.

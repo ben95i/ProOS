@@ -1,33 +1,34 @@
-/* Automate: LAN Scanner panel of the options window (lanscan.js, server.js). Under the
-   window's title, four count boxes in a flat group, drawn as
-   the thermostat window's mode and blower boxes, over a list in a Pico log box's black
-   and grey edge. Every space between the window's edge, the group, the list and the
-   buttons is --lanscan-gap, to a button's walls rather than its face, as in the
-   thermostat window. Rules resizing shared classes win by loading after them. The
-   panel is at least the backup wizard's width (backup.css), wider when a row needs it,
-   and its parts are sized to 0.85 of what they were at the old 490px width. */
+/* Automate: LAN Scanner panel of the options window (lanscan.js, server.js), drawn as the
+   Disks window (disks.css): under the window's title, four filter chips counting All,
+   Online, Offline and Tracked, then the list in a Pico log box's black and grey edge,
+   one row per host as a Disks row (indicator, device icon, name over maker, and on the
+   right the address over the MAC), then the Close / Back / Refresh row. Every space is
+   --lanscan-gap, and no text or icon is smaller than --lanscan-text-size (16px), a
+   row's name, the site's font as in the Disks window, but the SSH in the indicator. Rules resizing shared classes win by loading
+   after them. */
 
-/* The panel, the size the scanner's own window was: most of the screen's height, the
-   list taking what the group and buttons leave. It is the backup wizard's width, or as
-   wide as its widest row (a long name or maker) so none is cut short, never wider than
-   the screen, where a row's text ends in an ellipsis. It
-   shrinks, list first, to the height the options window (a .prompt_win, a column)
-   has under the running bar, so the buttons always show whole: the window is no
-   taller than the space between the top bar and the screen's edge. dvh is the screen
-   as it shows now; vh on iOS is the screen with Safari's toolbars hidden, which made
-   the panel taller than the window. */
+/* The panel, the size of the Disks window: at least the page's width on a phone held
+   upright, as wide as its widest row (a long name or maker) up to 96% of the screen,
+   where a row's text wraps, and most of the screen's height, the list taking what the
+   chips and buttons leave. It shrinks, list first, to the height the options window (a
+   .prompt_win, a column) has under its title, so the buttons always show whole: the
+   window is no taller than the space between the top bar and the screen's edge. dvh is
+   the screen as it shows now; vh on iOS is the screen with Safari's toolbars hidden,
+   which made the panel taller than the window. */
 #lanscan__prompt {
-  --lanscan-gap: 10px;     /* the thermostat window's gap */
-  --lanscan-wall: 5px;     /* a .button's walls */
-  --lanscan-stat-gap: 7px; /* between the count boxes, and from them to the group's border */
+  --lanscan-gap: 10px;
+  --lanscan-sub-color: #a6a9ad;
+  --lanscan-muted-color: #8d8e94;
+  --lanscan-off-color: #6f7075;
+  /* every text's size: a row's name, and the least any text or icon has */
+  --lanscan-text-size: 16px;
   --lanscan-logo-height: 10px;   /* a maker's logo in a row (ASUS 47 px, GIGABYTE 74 px wide) */
   display: flex;
   flex-direction: column;
-  /* at least 418px inside the options window's 1px border, which makes the window
-     the backup wizard's 420px (even, so the centred window lands on whole pixels);
-     the options window (width auto) follows the panel as it grows */
+  /* the Disks window's 470px at least, inside the options window's 1px border; the
+     options window (width auto) follows the panel as it grows */
   width: max-content;
-  min-width: 418px;
+  min-width: min(468px, calc(96vw - 2px));
   max-width: calc(96vw - 2px);
   flex: 0 1 auto;
   min-height: 0;
@@ -37,8 +38,8 @@
   color: #fff;
 }
 
-/* the window's title (windowTitleTemplate(), utils.js) over the group's border, as on
-   every window; the range scanned after its name */
+/* the window's title (windowTitleTemplate(), utils.js), as on every window; the range
+   scanned after its name */
 #lanscan__prompt > .win-title {
   flex-shrink: 0;
 }
@@ -51,46 +52,49 @@
   min-height: 0;
 }
 
-/* the group, flat with the settings windows' thin grey edge, the title above it */
+/* the chips, with no group around them, as the Disks window has none around its list */
 .lanscan__panel {
   flex-shrink: 0;
-  width: auto;
-  grid-template-columns: 1fr;
-  margin: 0;
-  padding: var(--lanscan-stat-gap);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  box-shadow: none;
+  min-width: 0;
+  margin: 0 0 var(--lanscan-gap) 0;
+  padding: 0;
+  border: none;
 }
 
 .lanscan__stats {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: var(--lanscan-stat-gap);
+  gap: var(--lanscan-gap);
 }
 
-/* a count box: the thermostat's state box */
+/* A chip: flat, on the list's black and grey edge, its count over its icon and name. */
 .button.lanscan__stat {
   width: 100%;
-  height: 60px;
+  height: 52px;
   margin: 0;
   transform: none;
   border: 1px solid var(--border-color);
   border-radius: 7px;
-  background-color: var(--nav-menus-color);
+  background-color: #000;
   background-image: none;
   box-shadow: none;
 }
 
 .button.lanscan__stat:active {
   transform: none;
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.6);
+  box-shadow: none;
 }
 
-/* the picked box, in the theme's button face */
+@media (hover: hover) and (pointer: fine) {
+  .button.lanscan__stat:hover {
+    background-color: var(--main-20-black);
+  }
+}
+
+/* the picked chip, shaded as the Disks window's open row */
 .button.lanscan__stat.is-picked {
   border-color: var(--main-40-white);
-  background-color: var(--main-trans-35);
+  background-color: var(--main-20-black);
 }
 
 /* the count over the icon and name */
@@ -102,27 +106,27 @@
     "icon caption";
   justify-content: center;
   align-items: center;
-  column-gap: 4px;
-  row-gap: 5px;
+  column-gap: 5px;
+  row-gap: 4px;
 }
 
 .lanscan__stat .button__text > i {
   grid-area: icon;
-  font-size: 14px;
-  color: #c1c1c1;
+  font-size: var(--lanscan-text-size);
+  color: var(--main-40-white);
 }
 
 .lanscan__count {
   grid-area: count;
-  font-size: 25px;
+  font-size: 20px;
   line-height: 1;
 }
 
 .lanscan__caption {
   grid-area: caption;
-  font-size: 14px;
+  font-size: var(--lanscan-text-size);
   line-height: 1;
-  color: #c1c1c1;
+  color: var(--lanscan-sub-color);
 }
 
 #lanscan__count-online {
@@ -130,15 +134,16 @@
 }
 
 #lanscan__count-offline {
-  color: #8d8e94;
+  color: var(--lanscan-muted-color);
 }
 
-/* the list: a Pico log box's black and grey edge, one row per host */
-/* the window's height less the group's and the buttons' */
+/* the list: the Disks window's, the window's height less the title's, the chips' and the
+   buttons' */
 .lanscan__list {
   flex: 1 1 auto;
   min-height: 0;
-  margin-top: var(--lanscan-gap);
+  margin: 0 0 var(--lanscan-gap) 0;
+  padding: 2px 0 6px 0;
   overflow: auto;
   text-align: left;
   background-color: #000;
@@ -152,50 +157,54 @@
 .lanscan__message {
   padding: 17px 8px;
   text-align: center;
-  font-size: 15px;
-  color: #c1c1c1;
+  font-size: var(--lanscan-text-size);
+  color: var(--lanscan-muted-color);
 }
 
 .lanscan__message--error {
   color: var(--alert-red);
 }
 
-/* indicator | address over MAC | device icon | name over maker */
+/* A Disks row: indicator | device icon | name over maker | address over MAC on the
+   right. The name and maker wrap when the window is too narrow for them; the address
+   and MAC never do. */
 .lanscan__row {
   display: grid;
-  /* the address column holds a MAC at the text's 13px */
-  grid-template-columns: 22px 138px 22px 1fr;
+  grid-template-columns: 22px 24px minmax(0, 1fr) auto;
   grid-template-areas:
-    "ind ip icon host"
-    "ind mac icon vendor";
-  column-gap: 8px;
+    "ind icon host ip"
+    "ind icon vendor mac";
+  column-gap: 7px;
+  row-gap: 2px;
   align-items: center;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--sec-50-black);
+  padding: 6px 12px;
+  border-top: 1px solid var(--sec-50-black);
+}
+
+.lanscan__row:first-child {
+  border-top: none;
 }
 
 .lanscan__row > span {
-  font-family: monospace;
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: var(--lanscan-text-size);
+  line-height: 1.2;
 }
 
-/* Hidden by the picked box: no height, but still as wide as its text, so the window
-   keeps the widest row's width whichever box is picked rather than changing size. */
+/* Hidden by the picked chip: no height, but still as wide as its text, so the window
+   keeps the widest row's width whichever chip is picked rather than changing size. */
 .lanscan__row--hide {
   height: 0;
   padding-top: 0;
   padding-bottom: 0;
-  border-bottom: 0;
+  row-gap: 0;
+  border-top: 0;
   overflow: hidden;
   visibility: hidden;
 }
 
-/* The indicator and the device icon, one size, each spanning both lines. The indicator
-   is blue with SSH in white for a host that answered SSH, green for one up without it,
-   and a grey ring for one that is offline. */
+/* The indicator, spanning both lines: blue with SSH in white for a host that answered
+   SSH, green for one up without it, and a grey ring for one that is offline (the VMs,
+   UPS and Disks windows' dot). */
 .lanscan__row > .lanscan__ind {
   grid-area: ind;
   display: flex;
@@ -208,7 +217,8 @@
 }
 
 /* SSH, trimmed to its capitals and baseline, so the dot centres the letters themselves
-   rather than the font's line box, which each browser places differently */
+   rather than the font's line box, which each browser places differently; the one text
+   under --lanscan-text-size, as it has to fit in the dot */
 .lanscan__ind-text {
   font-family: 'JosefinSans', system-ui;
   font-size: 8px;
@@ -228,14 +238,14 @@
 
 .lanscan__ind--offline {
   background-color: transparent;
-  border: 3px solid #6f7075;
+  border: 3px solid var(--lanscan-off-color);
 }
 
+/* the device icon, the Disks window's */
 .lanscan__icon {
   grid-area: icon;
-  width: 22px;
-  font-size: 22px;
-  line-height: 22px;
+  width: 24px;
+  font-size: 20px;
   text-align: center;
   color: var(--main-40-white);
 }
@@ -244,7 +254,7 @@
    wordmark in the icon's place, --lanscan-logo-height tall and as wide as its shape, so on
    that row the name starts after it. */
 .lanscan__row--logo {
-  grid-template-columns: 22px 138px auto 1fr;
+  grid-template-columns: 22px auto minmax(0, 1fr) auto;
 }
 
 .lanscan__row > .lanscan__logo {
@@ -273,56 +283,63 @@
   mask-image: url(../img/logos/gigabyte.svg);
 }
 
+/* the name, white, over the maker in the Disks window's grey */
+.lanscan__host {
+  grid-area: host;
+  overflow-wrap: anywhere;
+}
+
+.lanscan__vendor {
+  grid-area: vendor;
+  color: var(--lanscan-sub-color);
+  overflow-wrap: anywhere;
+}
+
+/* the address over the MAC: the Disks window's right column */
+.lanscan__ip,
+.lanscan__mac {
+  justify-self: end;
+  white-space: nowrap;
+}
+
 .lanscan__ip {
   grid-area: ip;
 }
 
 .lanscan__mac {
   grid-area: mac;
-  color: #a6a9ad;
-}
-
-.lanscan__host {
-  grid-area: host;
+  color: var(--lanscan-sub-color);
 }
 
 /* the tracked pin before the name */
 .lanscan__host i {
-  padding-right: 4px;
-  font-size: 10px;
+  padding-right: 5px;
+  font-size: var(--lanscan-text-size);
   color: var(--main-40-white);
 }
 
-.lanscan__vendor {
-  grid-area: vendor;
-  color: #a6a9ad;
-}
-
-/* an offline tracked host: everything in the faded grey, Offline in the maker's place
-   and type */
+/* an offline tracked host: everything in the faded grey, Offline in the maker's place */
 .lanscan__row.is-offline > span,
 .lanscan__row.is-offline .lanscan__icon,
 .lanscan__row.is-offline .lanscan__host i {
-  color: #6f7075;
+  color: var(--lanscan-off-color);
 }
 
 .lanscan__row.is-offline > .lanscan__logo {
-  background-color: #6f7075;
+  background-color: var(--lanscan-off-color);
 }
 
-/* Close, Back and Refresh under the list, one gap from it and from the panel's edge */
+/* Close, Back and Refresh: the Disks window's row, each button an equal share of it */
 .lanscan__actions {
+  display: flex;
   flex-shrink: 0;
-  justify-content: center;
-  gap: var(--lanscan-gap);
-  padding-top: var(--lanscan-gap);
-  padding-left: 0;
-  padding-right: 0;
+  gap: 12px;
+  padding: 5px 0 0 5px;
 }
 
-/* The face starts at the row's top, moved up and left by the button's own transform,
-   and the walls end at its bottom, so the row is the button's height and nothing more. */
-#lanscan__prompt .lanscan__actions .button_left_txtwin {
-  width: 102px;
-  margin: var(--lanscan-wall) 0 0 var(--lanscan-wall);
+.button.lanscan__action {
+  flex: 1;
+  width: auto;
+  height: var(--window-button-height);
+  margin: 0;
 }

@@ -2,9 +2,11 @@
 // the options window (server.js) listing every host on the LAN, filled in live from the API's streamed scan
 // (GET /api/netscan, nodeapi/netscan.js), each host showing the moment it is found. Every
 // tracked host in the API's opts.json is listed, checked for SSH (a blue SSH indicator) before
-// a ping (green), and greyed out as Offline when neither answers. Four boxes over the list
-// count All, Online, Offline and Tracked, and pick which the list shows; Close, Back and
-// Refresh under it. State is on App.lanScanner while open.
+// a ping (green), and greyed out as Offline when neither answers. Drawn as the Disks window
+// (disks.js): four chips over the list count All, Online, Offline and Tracked, and pick
+// which the list shows; each row is a Disks row, the name over the maker with the address
+// over the MAC on the right; Close, Back and Refresh under it. State is on App.lanScanner
+// while open.
 
 import { makeElement, onButtons, gridButtonTemplate, closeButtonTemplate, showSpinner, apiURL,
   readEventStream, windowTitleTemplate, setWindowTitle } from './utils.js';
@@ -32,8 +34,8 @@ const LANSCAN_LIST_ID = 'lanscan__list';
 const LANSCAN_MESSAGE_ID = 'lanscan__message';
 // the Refresh button's label and the spinner standing in for its icon while a scan is read
 const LANSCAN_REFRESH = spinnerIds('lanscan__refresh');
-// the panel's three buttons (sized in lanscan.css)
-const LANSCAN_BUTTON_CLASS = 'button_left_txtwin';
+// the panel's three buttons, the Disks window's row (lanscan.css)
+const LANSCAN_BUTTON_CLASS = 'lanscan__action';
 
 // the list's one line of text while it has no rows to show
 const LANSCAN_SCANNING_TEXT = 'Scanning...';
@@ -53,11 +55,11 @@ const LANSCAN_INDICATOR_ONLINE = 'online';
 const LANSCAN_INDICATOR_OFFLINE = 'offline';
 // an offline tracked host's row is greyed out
 const LANSCAN_OFFLINE_CLASS = 'is-offline';
-// a row the picked box leaves out
+// a row the picked chip leaves out
 const LANSCAN_ROW_HIDE_CLASS = 'lanscan__row--hide';
 const LANSCAN_TRACKED_ICON = 'fad fa-thumbtack';
 
-// The boxes over the list: what each counts and shows when picked. The first is picked on
+// The chips over the list: what each counts and shows when picked. The first is picked on
 // opening.
 const LANSCAN_FILTERS = [
   { key: 'all', icon: 'fad fa-network-wired', label: 'All', shows: () => true },
@@ -106,13 +108,13 @@ export function lanScannerTemplate() {
   return `
   <div class="lanscan__window" id="${LANSCAN_PROMPT_ID}">
     ${windowTitleTemplate({ icon: 'fad fa-chart-network', text: LANSCAN_TITLE, titleId: LANSCAN_TITLE_ID })}
-    <fieldset class="btn-group lanscan__panel">
+    <div class="lanscan__panel">
       <div class="lanscan__stats">${statButtons}</div>
-    </fieldset>
+    </div>
     <div class="lanscan__list scroll-bar-style" id="${LANSCAN_LIST_ID}">
       <div class="lanscan__message" id="${LANSCAN_MESSAGE_ID}"></div>
     </div>
-    <div class="popup-actions lanscan__actions">
+    <div class="lanscan__actions">
       ${closeButtonTemplate({
         buttonId: 'lanscan__btn-close',
         onClose: () => pressClose(),
@@ -391,8 +393,9 @@ function showHost(lanScanner, host) {
   showMessage(lanScanner);
 }
 
-// A row's parts, built node by node, as names come from the network:
-//   indicator | address over MAC | device icon or maker's logo | name over maker (or Offline)
+// A row's parts, built node by node, as names come from the network, placed by
+// lanscan.css: indicator | device icon or maker's logo | name over maker (or Offline) |
+// address over MAC
 function fillRowElement(element, row) {
   element.classList.toggle(LANSCAN_OFFLINE_CLASS, !row.online);
   element.classList.toggle(LANSCAN_LOGO_ROW_CLASS, row.logo !== null);
@@ -459,9 +462,9 @@ function clearRows(lanScanner) {
   showCounts(lanScanner);
 }
 
-//// boxes and filter ////
+//// chips and filter ////
 
-// how many rows each box counts: -> { all: 21, online: 19, offline: 2, tracked: 10 }
+// how many rows each chip counts: -> { all: 21, online: 19, offline: 2, tracked: 10 }
 export function lanScanCounts(rows) {
   const counts = {};
   LANSCAN_FILTERS.forEach(filter => {
@@ -471,7 +474,7 @@ export function lanScanCounts(rows) {
   return counts;
 }
 
-// writes each box's count
+// writes each chip's count
 function showCounts(lanScanner) {
   const rows = [...lanScanner.hosts.values()].map(drawn => drawn.row);
   const counts = lanScanCounts(rows);
@@ -481,12 +484,12 @@ function showCounts(lanScanner) {
   });
 }
 
-// Picks a box: it is marked, and the list shows only its rows.
+// Picks a chip: it is marked, and the list shows only its rows.
 function pickFilter(lanScanner, filter) {
   lanScanner.filter = filter;
   LANSCAN_FILTERS.forEach(entry => {
-    const box = document.getElementById(`lanscan__filter-${entry.key}`);
-    box.classList.toggle(LANSCAN_FILTER_PICKED_CLASS, entry === filter);
+    const chip = document.getElementById(`lanscan__filter-${entry.key}`);
+    chip.classList.toggle(LANSCAN_FILTER_PICKED_CLASS, entry === filter);
   });
   lanScanner.hosts.forEach(drawn => {
     drawn.element.classList.toggle(LANSCAN_ROW_HIDE_CLASS, !filter.shows(drawn.row));
