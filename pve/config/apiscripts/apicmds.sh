@@ -32,7 +32,7 @@ function PATHMOUNTED() {
 }
 
 ## The Archive's attach and detach print event lines, which the website's Server
-## window draws in its loading gauge (shared/html/server.js), each field split by |:
+## window draws in its loading gauge (www/html/server.js), each field split by |:
 ##   @STEP|<state>|<n>|<count>|<detail>   step n of count begins
 ##   @RESULT|<state>|<detail>             the last event: how it ended
 ## Step states: checking, detaching, unlocking, shredding, verifying.

@@ -1,6 +1,6 @@
 //// Automate REST API - Server Commands ////
 //
-// The Server window's commands (shared/html/server.js), streamed to the page as
+// The Server window's commands (www/html/server.js), streamed to the page as
 // they run:
 //   GET /api/svrcmd?cmd=<command>&out=<output file>&arg=<argument>
 // starts the command and follows its output file, ram/store/<out>.txt, sending one

@@ -8,10 +8,12 @@
 // /api/backup routes (nodeapi/backup.js); BackupFlow reads the pools' status and the job's
 // log (when the window opens, after an action, on Refresh, and every second only while
 // the host is busy) and works out the stage the window draws. The drives are looked for
-// only when asked, with Attach drive(s)' check button; once a check finds every drive of
-// an external drive job unplugged, the window goes back to its first stage. Loaded on
-// demand by server.js; App.backupWizard while open. A job goes on when the window closes,
-// and a window opened later picks it up from its log.
+// only when asked, with Attach drive(s)' check button. The window shows one run of the
+// process at a time: a job's result stays on it until RESULT_KEEP_MS after the job ended,
+// until the check button is pressed, until another backup type is picked, or until a check
+// finds every drive of an external drive job unplugged, and then the window starts over at
+// 0% (clearResult()). Loaded on demand by server.js; App.backupWizard while open. A job goes
+// on when the window closes, and a window opened later picks it up from its log.
 
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate, textBoxTemplate,
   makeElement, showSpinner, apiURL, windowTitleTemplate, setWindowTitle, sizeText,
@@ -36,6 +38,9 @@ const JOB_START_WAIT_MS = 20000;
 const RESCAN_WAIT_MS = 15000;
 // the drives' state a job writes after letting go of its lock, given up on after this
 const SETTLE_WAIT_MS = 15000;
+// a job's result stays on the window this long after the job ended; then the window starts
+// over, and a drive found connected before then has to be checked for again
+const RESULT_KEEP_MS = 5 * 60 * 1000;
 // the most log lines a job model keeps
 const MAX_JOB_LINES = 3000;
 
@@ -218,6 +223,7 @@ function newJobModel() {
     progress: null,   // the running step's last @PROGRESS: { transferred, rate, eta }
     cancelRequested: false,
     done: null,       // { result: ok | failed | cancelled, summary }
+    ended: 0,         // epoch ms, from @DONE (when it was read, from a host that logs none)
     lines: [],        // the log as text, events written out as sentences
     linesAdded: 0     // every line ever added, the trimmed ones too, so a redraw can
                       // tell how many are new
@@ -253,6 +259,22 @@ function eventText(field) {
     return '';
   }
   return field;
+}
+
+// The time a status was written, from its UPDATED in the host's local time, in epoch ms
+// (read in the page's time zone, the host's); null when unreadable.
+// statusTimeMs('2026-11-27 14:03:22.123456789') -> 1795806202123
+function statusTimeMs(updatedText) {
+  const timeMatch = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?/.exec(updatedText || '');
+  if (timeMatch === null) {
+    return null;
+  }
+  const [, year, month, day, hours, minutes, seconds, fraction = '0'] = timeMatch;
+  const monthIndex = Number(month) - 1;
+  const milliseconds = Number(fraction.padEnd(3, '0'));
+  const localTime = new Date(Number(year), monthIndex, Number(day), Number(hours),
+    Number(minutes), Number(seconds), milliseconds);
+  return localTime.getTime();
 }
 
 // adds a line to the model's text, keeping its newest MAX_JOB_LINES
@@ -398,10 +420,23 @@ function readLogLine(job, line) {
     case 'REFUSED':
       addJobLine(job, `!! ${fields[1]} refused: ${fields[2]} is running`);
       break;
-    case 'DONE':
-      job.done = { result: fields[2], summary: fields[3] || '' };
+    case 'DONE': {
+      // '@DONE|standard|ok|1 of 1 drive(s) backed up|1797297003512'; the end time is the
+      // last field, and a host script from before it was logged writes none
+      let summary = fields[3] || '';
+      let endedMs = null;
+      if (fields.length >= 5) {
+        summary = fields.slice(3, fields.length - 1).join('|');
+        endedMs = eventNumber(fields[fields.length - 1]);
+      }
+      if (endedMs === null) {
+        endedMs = Date.now();
+      }
+      job.done = { result: fields[2], summary: summary };
+      job.ended = endedMs;
       addJobLine(job, `=== ${fields[2]}: ${job.done.summary} ===`);
       break;
+    }
   }
 }
 
@@ -417,7 +452,8 @@ function readLogLine(job, line) {
  * stage: loading   nothing read yet, or the host has not scanned the drives yet
  *        offline   the API did not answer
  *        running   a job runs, or one asked for has not begun yet (pending)
- *        finished  a job this window watched has ended, until acknowledge()
+ *        finished  a job this window watched has ended, until acknowledge() or its result
+ *                  expires (resultExpired)
  *        ready     no job runs and a drive is attached
  *        locked    no drive attached, one connected (or imported but not mounted)
  *        nodrives  no backup drive connected
@@ -667,7 +703,8 @@ class BackupFlow {
     if (lockedJob !== null && !lockedJobDone) {
       return 'running';
     }
-    if (this.job.done !== null && this.job.started > this.acknowledgedStarted) {
+    const unseenResult = this.job.done !== null && this.job.started > this.acknowledgedStarted;
+    if (unseenResult && !this.resultExpired) {
       return 'finished';
     }
     if (this.poolsIn('attached').length > 0) {
@@ -702,13 +739,50 @@ class BackupFlow {
     return status.state !== 'idle' && status.state === job.name;
   }
 
+  // when the job on show's result stops being shown (RESULT_KEEP_MS after it ended), or
+  // null while it runs
+  get resultExpiresAt() {
+    if (this.job.done === null) {
+      return null;
+    }
+    return this.job.ended + RESULT_KEEP_MS;
+  }
+
+  // true once the job on show ended more than RESULT_KEEP_MS ago
+  get resultExpired() {
+    const expiresAt = this.resultExpiresAt;
+    return expiresAt !== null && Date.now() >= expiresAt;
+  }
+
+  // True when the status was written before the last job's result expired (or its time is
+  // unreadable): a drive it found connected may have been unplugged since, so it is not
+  // counted until a check looks again. A drive the host has imported (attached, unmounted)
+  // stays as it is.
+  get statusStale() {
+    const status = this.status;
+    if (status === null || status.updated === null || !this.resultExpired) {
+      return false;
+    }
+    const writtenMs = statusTimeMs(status.updated);
+    return writtenMs === null || writtenMs < this.resultExpiresAt;
+  }
+
   // The drives as they stand: the host's status, with the job's outcomes for each drive
   // (POOL_OUTCOME_STATES) applied while that status is from before the job ended, so an
-  // unlock or eject shows its result at once rather than when the host next writes.
+  // unlock or eject shows its result at once rather than when the host next writes; a
+  // drive a stale status (statusStale) found connected is counted absent.
   // pools -> [{ name, state, lastBackup, shares, free, size }]
   get pools() {
     if (this.status === null) {
       return [];
+    }
+    if (this.statusStale) {
+      return this.status.pools.map(pool => {
+        if (pool.state !== 'connected') {
+          return pool;
+        }
+        return { ...pool, state: 'absent' };
+      });
     }
     if (!this.statusBeforeJobEnd) {
       return this.status.pools;
@@ -885,15 +959,14 @@ class BackupFlow {
 
   // the finished job has been seen: the stage goes back to the drives
   acknowledge() {
-    this.acknowledgedStarted = this.job.started;
+    this.forgetResult();
     this.notify();
   }
 
-  // Forgets the job on show once its drives were unplugged: its result is no longer
-  // finished, and the log says the drives went. The window draws itself after.
-  forgetUnpluggedJob() {
+  // The job on show is no longer finished, telling no one: the window clearing its result
+  // (clearResult()) draws itself after.
+  forgetResult() {
     this.acknowledgedStarted = this.job.started;
-    this.addScanLine('--- Backup drive(s) unplugged ---');
   }
 }
 
@@ -969,10 +1042,11 @@ export function openBackupWizard(actions = {}) {
     lastBackupDone: null,
     lastEjectDone: null,
     lastGuestJob: null,
-    // the start time of the job whose result the gauge no longer shows (a type was picked)
-    resultClearedStarted: null,
-    // the start time of the external drive job forgotten as its drives were unplugged
-    unpluggedStarted: null,
+    // the start time of the job whose result was cleared (clearResult()), so the window
+    // starts over from it
+    clearedStarted: null,
+    // redraws the window when the result on show expires (armResultExpiry())
+    expiryTimer: null,
     // the log as drawn into its box: { box, job, linesAdded }, or null
     drawnLog: null
   };
@@ -991,6 +1065,7 @@ export function closeBackupWizard() {
   }
   App.backupWizard = null;
   wizard.flow.close();
+  clearTimeout(wizard.expiryTimer);
   dropEjectSwitch(wizard);
   wizard.win.remove();
   const disksModule = loadDriveDetail.loaded();
@@ -1008,19 +1083,16 @@ function setGaugeBar(percent) {
 }
 
 // The gauge shows the last job's result: one this window watched end, or one that ended
-// before it opened (the wizard closed meanwhile), until a new job starts or a backup
-// type is picked.
+// before it opened (the wizard closed meanwhile), until a new job starts or the result is
+// cleared (clearResult()).
 function gaugeShowsResult(wizard) {
   const flow = wizard.flow;
   const stage = flow.stage;
-  if (stage === 'finished') {
-    return true;
-  }
-  const idleStages = ['ready', 'locked', 'nodrives'];
-  if (!idleStages.includes(stage) || flow.job.done === null) {
+  if (flow.job.done === null || flow.job.started === wizard.clearedStarted) {
     return false;
   }
-  return flow.job.started !== wizard.resultClearedStarted;
+  const resultStages = ['finished', 'ready', 'locked', 'nodrives'];
+  return resultStages.includes(stage);
 }
 
 // A job's start time as the drives' dates are written: 1795819739717 -> "2026-11-27 17:38"
@@ -1094,7 +1166,7 @@ function stagesWeight(stageKeys) {
 // running step at its live percent, so the rsync's or vzdump's percent moves the bar
 // through Back-up's share (the VMs' and LXCs'), and a failed or cancelled job leaves the bar
 // where it stopped. Otherwise the stages done in a row from Type count whole, up to the first that
-// is not.
+// is not, Type (always picked) only with a stage after it, so a fresh start is at 0%.
 // With external drives, unlocked, and Data done of three shares with Regions at 45%:
 // (20 + 75 × (1 + 0.45) / 3) / 100 -> 56
 function processPercent(wizard, states) {
@@ -1121,7 +1193,9 @@ function processPercent(wizard, states) {
     if (firstNotDone === -1) {
       firstNotDone = processKeys.length;
     }
-    weightDone = stagesWeight(processKeys.slice(0, firstNotDone));
+    if (firstNotDone > 1) {
+      weightDone = stagesWeight(processKeys.slice(0, firstNotDone));
+    }
   }
   const processShare = weightDone / processWeight;
   return Math.floor(processShare * 100);
@@ -1178,8 +1252,8 @@ function noteJob(wizard) {
   } else if (EXTERNAL_JOBS.includes(shownJob)) {
     wizard.backupType = 'external';
   }
-  // a job whose drives were unplugged is forgotten (resetWhenUnplugged())
-  if (job.done === null || job.started === wizard.unpluggedStarted) {
+  // a job whose result was cleared is forgotten (clearResult())
+  if (job.done === null || job.started === wizard.clearedStarted) {
     return;
   }
   if (DRIVE_JOBS.includes(job.name)) {
@@ -1251,13 +1325,14 @@ function drivesUnknown(flow) {
 }
 
 // The attach stage: { state, text, open, hidden }. Its check button asks the host to look
-// for the drives, the one way the wizard learns of a drive plugged in or unplugged. Done
-// once a drive is connected, or while a job runs or this window shows one it watched end
-// (it got past this stage), keeping the check button while no job runs, so a drive added
-// or unplugged since can be checked for; otherwise open with the button, and failed
-// (still open) when it looked and found none. A check that finds every drive of the last
-// external drive job gone sends the wizard back here (resetWhenUnplugged()).
-function attachState(wizard, driveCount) {
+// for the drives, the one way the wizard learns of a drive plugged in or unplugged, and
+// starts the window over (clearResult()). Done once a drive is connected, or while a job
+// runs or this window shows one it watched end (it got past this stage), keeping the check
+// button while no job runs, so a drive added or unplugged since can be checked for;
+// otherwise open with the button, and failed (still open) when it looked and found none.
+// It says how many drives are connected until the backup or an eject begins
+// (pastUnlock), as they change the drives' state.
+function attachState(wizard, driveCount, pastUnlock) {
   const flow = wizard.flow;
   const stage = flow.stage;
   if (wizard.backupType === 'vms') {
@@ -1270,7 +1345,7 @@ function attachState(wizard, driveCount) {
     return { state: 'waiting', text: '' };
   }
   let connectedText = '';
-  if (driveCount > 0) {
+  if (driveCount > 0 && !pastUnlock) {
     connectedText = `${driveCount} drive(s) connected`;
   }
   if (stage === 'running') {
@@ -1298,17 +1373,20 @@ function unlockFailureText(job) {
   return job.done.summary;
 }
 
-// The unlock stage: { state, text, open, hidden }. Done once a drive is unlocked, with the
-// passphrase box still there for a drive left locked (one connected since), unless a job
-// runs or the last job ejected it.
-function unlockState(wizard, runningJob, attachedCount, lockedCount) {
+// The unlock stage: { state, text, open, hidden, listSpace }. Done once a drive is
+// unlocked, listing each one's free space (listSpace), with the passphrase box still there
+// for a drive left locked (one connected since) unless a job runs. Once the backup or an
+// eject begins (pastUnlock) it stays done, with neither the space, which the backup
+// changes, nor the box, as an eject leaves the drives locked; the check button starts over.
+function unlockState(wizard, runningJob, attachedCount, lockedCount, pastUnlock) {
   const flow = wizard.flow;
   const job = flow.job;
   const unlockFailed = job.name === 'attach' && job.done !== null && job.done.result !== 'ok';
-  const ejectDone = wizard.lastEjectDone;
-  const ejectWasLastJob = ejectDone !== null && ejectDone.started === job.started;
-  const canUnlockMore = lockedCount > 0 && flow.stage !== 'running' && !ejectWasLastJob;
   const canUnlock = lockedCount > 0 && flow.stage !== 'running';
+  let unlockedText = '';
+  if (attachedCount > 0) {
+    unlockedText = `${attachedCount} drive(s) unlocked`;
+  }
   if (wizard.backupType === 'vms') {
     return { state: 'skipped', hidden: true };
   }
@@ -1318,15 +1396,18 @@ function unlockState(wizard, runningJob, attachedCount, lockedCount) {
   if (drivesUnknown(flow)) {
     return { state: 'waiting', text: '' };
   }
+  if (pastUnlock) {
+    return { state: 'done', text: unlockedText };
+  }
   if (attachedCount > 0) {
     // an unlock that left a drive behind says so
-    let unlockText = `${attachedCount} drive(s) unlocked`;
+    let unlockText = unlockedText;
     if (unlockFailed) {
       unlockText = job.done.summary;
     } else if (lockedCount > 0) {
       unlockText = `${unlockText}, ${lockedCount} locked`;
     }
-    return { state: 'done', text: unlockText, open: canUnlockMore };
+    return { state: 'done', text: unlockText, open: canUnlock, listSpace: true };
   }
   // the reason stays while the gauge shows the failed unlock's result, which is all it says
   if (unlockFailed && gaugeShowsResult(wizard)) {
@@ -1464,8 +1545,9 @@ function guestStageState(wizard, stageKey, runningJob) {
 }
 
 // The eject stage: { state, text, open, hidden }; hidden for VMs/LXCs, which have nothing to
-// do with the drives, and after an eject that left every drive locked. An eject that left a drive
-// unlocked (busy) stays red with Eject now.
+// do with the drives. An eject that left every drive locked is done, saying how many it
+// ejected, until the result is cleared; one that left a drive unlocked (busy) stays red with
+// Eject now.
 function ejectState(wizard, runningJob, attachedCount) {
   const flow = wizard.flow;
   const jobRunning = flow.stage === 'running';
@@ -1488,38 +1570,73 @@ function ejectState(wizard, runningJob, attachedCount) {
     return { state: 'open', text: '' };
   }
   if (ejectDone !== null && attachedCount === 0 && !jobRunning) {
-    // an eject that left nothing unlocked is over: the stage goes, a failed one stays red
-    if (ejectDone.result === 'ok') {
-      return { state: 'done', hidden: true };
-    }
-    return { state: 'failed', text: ejectDone.summary };
+    return { state: resultState(ejectDone.result), text: ejectDone.summary };
   }
   return { state: 'waiting', text: '' };
 }
 
-// Goes back to the first stage once a drive check (or any status read) finds every drive
-// unplugged after an external drive job (unlock, backup or eject): the job's result leaves
-// the gauge and the stages, as noteJob()
-// no longer reads it, so Attach drive(s) asks for the drives again. Once per job, and
-// only from a status the host wrote after the job ended (not while a job runs, while its
-// status settles, or while the drives are unknown).
+// Starts the window over: the job on show's result leaves the gauge and the stages, as
+// noteJob() no longer reads it, so the bar goes back to 0% and Attach drive(s) asks for the
+// drives again. Draws nothing; the caller does.
+function clearResult(wizard) {
+  wizard.clearedStarted = wizard.flow.job.started;
+  wizard.lastBackupDone = null;
+  wizard.lastEjectDone = null;
+  wizard.lastGuestJob = null;
+  wizard.attachChecked = false;
+  wizard.flow.forgetResult();
+}
+
+// true while the job on show's result is still to be cleared (clearResult())
+function resultPending(wizard) {
+  const job = wizard.flow.job;
+  return job.done !== null && job.started !== wizard.clearedStarted;
+}
+
+// Clears the job on show's result once it has expired (RESULT_KEEP_MS after the job ended),
+// and otherwise has the window drawn again when it does, as an idle window reads nothing.
+function armResultExpiry(wizard) {
+  const flow = wizard.flow;
+  clearTimeout(wizard.expiryTimer);
+  wizard.expiryTimer = null;
+  if (!resultPending(wizard)) {
+    return;
+  }
+  if (flow.resultExpired) {
+    clearResult(wizard);
+    return;
+  }
+  const msLeft = flow.resultExpiresAt - Date.now();
+  wizard.expiryTimer = setTimeout(() => {
+    if (App.backupWizard === wizard) {
+      drawWizard(wizard);
+    }
+  }, msLeft);
+}
+
+// Starts the window over once a drive check (or any status read) finds every drive
+// unplugged after an external drive job (unlock, backup or eject), saying so in the log.
+// Once per job, and only from a status the host wrote after the job ended (not while a job
+// runs, while its status settles, or while the drives are unknown).
 function resetWhenUnplugged(wizard, driveCount) {
   const flow = wizard.flow;
   const job = flow.job;
-  const externalResult = job.done !== null && EXTERNAL_JOBS.includes(job.name);
-  if (!externalResult || job.started === wizard.unpluggedStarted) {
+  if (!resultPending(wizard) || !EXTERNAL_JOBS.includes(job.name)) {
     return;
   }
   const statusAfterJob = !drivesUnknown(flow) && flow.stage !== 'running' && !flow.statusBeforeJobEnd;
   if (driveCount > 0 || !statusAfterJob) {
     return;
   }
-  wizard.unpluggedStarted = job.started;
-  wizard.resultClearedStarted = job.started;
-  wizard.lastBackupDone = null;
-  wizard.lastEjectDone = null;
-  wizard.attachChecked = false;
-  flow.forgetUnpluggedJob();
+  clearResult(wizard);
+  flow.addScanLine('--- Backup drive(s) unplugged ---');
+}
+
+// True once this run of the process has got past unlocking the drives: a drive backup or
+// an eject runs, or one ended and its result has not been cleared.
+function pastUnlock(wizard, runningJob) {
+  const driveJobRuns = DRIVE_JOBS.includes(runningJob) || runningJob === 'detach';
+  return driveJobRuns || wizard.lastBackupDone !== null || wizard.lastEjectDone !== null;
 }
 
 // Works out each stage's state: waiting, open (its controls), working, done, failed or
@@ -1531,12 +1648,14 @@ function stageStates(wizard) {
   const attachedCount = flow.poolsIn('attached').length;
   const lockedCount = flow.poolsIn('connected').length + flow.poolsIn('unmounted').length;
   const driveCount = attachedCount + lockedCount;
+  armResultExpiry(wizard);
   resetWhenUnplugged(wizard, driveCount);
   noteJob(wizard);
   let runningJob = null;
   if (flow.stage === 'running') {
     runningJob = flow.runningJob;
   }
+  const unlockPassed = pastUnlock(wizard, runningJob);
   // a scan that found no drive is forgotten once one is seen, so a drive gone later is
   // asked for afresh
   if (driveCount > 0) {
@@ -1545,8 +1664,8 @@ function stageStates(wizard) {
   return {
     // always picked, so always done; the chips say which
     type: { state: 'done', text: '' },
-    attach: attachState(wizard, driveCount),
-    unlock: unlockState(wizard, runningJob, attachedCount, lockedCount),
+    attach: attachState(wizard, driveCount, unlockPassed),
+    unlock: unlockState(wizard, runningJob, attachedCount, lockedCount, unlockPassed),
     backup: backupState(wizard, runningJob, attachedCount),
     vms: guestStageState(wizard, 'vms', runningJob),
     lxcs: guestStageState(wizard, 'lxcs', runningJob),
@@ -1845,15 +1964,15 @@ function hasSpaceReading(pool) {
   return typeof pool.free === 'number' && typeof pool.size === 'number' && pool.size > 0;
 }
 
-// Lists each unlocked drive's free space under the unlock stage's line while the stage is
-// done. A drive the host has not read the space of yet, as an unlock shows its result
+// Lists each unlocked drive's free space under the unlock stage's line while the stage
+// lists it (listSpace). A drive the host has not read the space of yet, as an unlock shows its result
 // before the host writes the drives' state, says it is calculating while the host is busy
 // writing it (hostBusy(), given up on after SETTLE_WAIT_MS), and is left out after that.
 function drawDriveSpace(wizard, states) {
   const flow = wizard.flow;
   const driveList = document.getElementById('bkp__drives-unlock');
   let rows = [];
-  if (states.unlock.state === 'done') {
+  if (states.unlock.listSpace === true) {
     const spaceComing = flow.hostBusy();
     flow.poolsIn('attached').forEach(pool => {
       if (hasSpaceReading(pool)) {
@@ -2031,12 +2150,12 @@ function dropEjectSwitch(wizard) {
 function pressButton(wizard, button) {
   const flow = wizard.flow;
   if (button.id.startsWith('bkp__type-')) {
-    // a finished job's result gives way to the new pick, on the line and on the gauge
-    if (flow.stage === 'finished') {
-      flow.acknowledge();
+    // another type starts the window over, on the line and on the gauge
+    const pickedType = button.id.replace('bkp__type-', '');
+    if (pickedType !== wizard.backupType) {
+      clearResult(wizard);
+      wizard.backupType = pickedType;
     }
-    wizard.resultClearedStarted = flow.job.started;
-    wizard.backupType = button.id.replace('bkp__type-', '');
     drawWizard(wizard);
     return;
   }
@@ -2068,8 +2187,9 @@ function pressButton(wizard, button) {
       flow.refresh();
       break;
     case 'bkp__attach':
-      // the host looks for the drives: one just connected moves on to Unlock drives, and
-      // every drive unplugged sends the wizard back to this stage
+      // the window starts over and the host looks for the drives: one connected moves on to
+      // Unlock drives
+      clearResult(wizard);
       wizard.attachChecked = true;
       flow.rescanDrives();
       break;

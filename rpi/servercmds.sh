@@ -9,7 +9,7 @@
 ## run, which the website reads through /api/read?file=<command>. Two
 ## runs of one command take turns under a lock on that file. As on pve
 ## (file-monitor.sh), the run's output sits between two marker lines, by
-## which the website's /api/svrcmd (shared/nodeapi/svrcmd.js) follows it:
+## which the website's /api/svrcmd (www/nodeapi/svrcmd.js) follows it:
 ##   @START|<command>|<epoch ms>
 ##   @END|<command>|<exit code>|<epoch ms>
 ##   wifilist           the Wi-Fi selector's status and scan (netmode.sh wifilist)

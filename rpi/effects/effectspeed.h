@@ -29,7 +29,7 @@ constexpr double MIN_SPEED_FACTOR = 0.1;
 constexpr int SPEED_LEVEL_MIN = 0;
 constexpr int SPEED_LEVEL_MAX = 255;
 // Real speed, the slider's right end, and the level pixelserver starts at
-// (PIXELS_SPEED_REAL in shared/html/dropdowns.js).
+// (PIXELS_SPEED_REAL in www/html/dropdowns.js).
 constexpr int SPEED_LEVEL_REAL = SPEED_LEVEL_MAX;
 
 // Clamps a level into the slider's range: clampSpeedLevel(300) -> 255

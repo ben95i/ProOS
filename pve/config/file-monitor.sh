@@ -66,11 +66,11 @@ maxJobs=4                        # safety valve against a flood of triggers
 ##            file and no waiting; such a command prints only what a
 ##            person needs: its errors, and a job's steps and outcome
 ## In replace mode a run's output sits between two marker lines, by which
-## the website's /api/svrcmd (shared/nodeapi/svrcmd.js) knows the run it
+## the website's /api/svrcmd (www/nodeapi/svrcmd.js) knows the run it
 ## asked for has begun and ended:
 ##   @START|<command>|<epoch ms>
 ##   @END|<command>|<exit code>|<epoch ms>
-## The website's Server window (shared/html/server.js, ARCHIVE_OUTPUT_FILE)
+## The website's Server window (www/html/server.js, ARCHIVE_OUTPUT_FILE)
 ## names the same shared file for the Archive's commands below.
 outputRoutes=(
     ## the Archive's attach and detach share one file, one at a time

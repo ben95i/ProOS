@@ -41,7 +41,7 @@ CMD="$2"
 INIT_HOST="$3"
 
 ## names that are folders in the repo but not hosts
-DENIED_NAMES=("logon" "login" "rpi" "pico" "esp32" "wkst" "shared" "router")
+DENIED_NAMES=("logon" "login" "rpi" "pico" "esp32" "wkst" "www" "router")
 
 ## commands given in place of a host name, handled by HANDLE_STANDALONE_COMMANDS
 STANDALONE_COMMANDS=("cmds" "clearkeys" "rmtmp")
@@ -67,8 +67,8 @@ SVR_INSTALL_CMD="cd /tmp/; tar -xmf config.tar; rm -f config.tar; chmod +x /tmp/
 PI_INSTALL_CMD="cd /opt/rpi/config; echo $MODULE > ./hostname; chmod +x ./installer.sh; ./installer.sh"
 
 ## the Automate site, sent by the automate and Pi deploys, and its icon builder
-SITE_DIR="$ROOT_DIR/shared/html"
-ICON_BUILDER="$ROOT_DIR/shared/fontawesome/build-icons.py"
+SITE_DIR="$ROOT_DIR/www/html"
+ICON_BUILDER="$ROOT_DIR/www/fontawesome/build-icons.py"
 
 ## where the builder writes on mgmt (the repo is read-only), kept between deploys
 ICON_CACHE_DIR="/tmp/proos-fontcache"
@@ -145,7 +145,7 @@ IN_LIST(){
   return 1
 }
 
-## Returns 0 when a name is on the DENIED_NAMES list. Example: IS_DENIED_NAME shared  ->  0
+## Returns 0 when a name is on the DENIED_NAMES list. Example: IS_DENIED_NAME www  ->  0
 IS_DENIED_NAME(){
   local moduleName="$1"
   IN_LIST "$moduleName" "${DENIED_NAMES[@]}"
@@ -821,7 +821,7 @@ PREPARE_PI_SITE(){
 
 ######## Deployment ########
 
-## Deploys the module to a Pi: switches it to read/write if needed, rsyncs base, shared (a copy of
+## Deploys the module to a Pi: switches it to read/write if needed, rsyncs base, www (a copy of
 ## the site with the icons injected from the cache) and module, runs the installer.
 DEPLOY_PI(){
   local diskReport
@@ -842,10 +842,10 @@ DEPLOY_PI(){
   echo "Downloading base software..."
   RSYNC_TO_HOST "$ROOT_DIR/rpi" "/opt/" "${RSYNC_EXCLUDES[@]}"
   PREPARE_PI_SITE
-  echo "Downloading shared software..."
+  echo "Downloading website software..."
   RSYNC_TO_HOST "$siteSource/" "/opt/rpi/config/html/" --mkpath
   ## staged beside the site; the Pi installer installs it into /opt/nodeapi with api-install.sh
-  RSYNC_TO_HOST "$ROOT_DIR/shared/nodeapi/" "/opt/rpi/config/nodeapi/" --mkpath --delete
+  RSYNC_TO_HOST "$ROOT_DIR/www/nodeapi/" "/opt/rpi/config/nodeapi/" --mkpath --delete
   echo "Downloading module-specific software..."
   RSYNC_TO_HOST "$ROOT_DIR/$MODULE/" "/opt/rpi/" "${RSYNC_EXCLUDES[@]}" --exclude=/config
   ## the module's config folder goes beside the base's, so its installer.sh and configs
@@ -868,9 +868,9 @@ DEPLOY_SERVER(){
   echo "Copying files to work folder $workFolder..."
   cp -rf "$ROOT_DIR/$MODULE/config" "$workFolder/"
   if [ "$MODULE" == "automate" ]; then
-    echo "Copying shared software..."
+    echo "Copying website software..."
     cp -rf "$SITE_DIR" "$workFolder/config/"
-    cp -rf "$ROOT_DIR/shared/nodeapi" "$workFolder/config/"
+    cp -rf "$ROOT_DIR/www/nodeapi" "$workFolder/config/"
     ICONS_INTO_SITE "$workFolder/config/html"
   fi
   echo "Compressing files..."

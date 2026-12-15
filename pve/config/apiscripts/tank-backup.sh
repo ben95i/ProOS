@@ -49,7 +49,8 @@
 ##                                              incomplete, skipped, detached, busy
 ##     @CANCEL|<epoch ms>                       bkp_cancel was run
 ##     @REFUSED|<job>|<running job>             asked for while another job ran
-##     @DONE|<job>|<ok, failed or cancelled>|<summary>   last line of the job
+##     @DONE|<job>|<ok, failed or cancelled>|<summary>|<end, epoch ms>
+##                                              last line of the job
 
 cmd="${1}"
 ramDisk="${2}"
@@ -206,7 +207,7 @@ function FINISH_JOB() {
   local jobResult="$1"
   local jobSummary="$2"
   echo " "
-  EVENT DONE "$jobName" "$jobResult" "$jobSummary"
+  EVENT DONE "$jobName" "$jobResult" "$jobSummary" "$(EPOCH_MS)"
   doneWritten="yes"
 }
 

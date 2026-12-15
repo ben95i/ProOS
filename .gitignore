@@ -31,7 +31,7 @@ esp32/*/build
 esp32/*/output
 esp32/*/test/build
 esp32/*/test/output
-shared/fontawesome
-shared/mockups
+www/fontawesome
+www/mockups
 unifi/
 router/

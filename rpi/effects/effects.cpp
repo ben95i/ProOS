@@ -22,7 +22,7 @@ struct NamedEffectFactory {
 };
 
 // Every effect by the name the website plays it by (LED_EFFECTS in
-// shared/html/opts.js, ledShuffle in shared/nodeapi/opts.json). A new effect
+// www/html/opts.js, ledShuffle in www/nodeapi/opts.json). A new effect
 // is a file of its own with a factory, declared above and listed here.
 const NamedEffectFactory EFFECT_FACTORIES[] = {
     {"chase", makeChaseEffect},

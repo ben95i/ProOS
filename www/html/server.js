@@ -480,7 +480,7 @@ function beginArchiveRun(command) {
 }
 
 // Starts the command on the host and draws each step as its event arrives (one JSON
-// event per line, see shared/nodeapi/svrcmd.js), shown or hidden, until it ends or fails.
+// event per line, see www/nodeapi/svrcmd.js), shown or hidden, until it ends or fails.
 async function followArchiveCommand(run) {
   run.gauge.start();
   const streamURL = apiURL(SVRCMD_ROUTE, { cmd: run.command, out: ARCHIVE_OUTPUT_FILE });

@@ -133,7 +133,7 @@ The main panel holds: Scanner, Archive Attach / Detach, Upload, and buttons that
 
 ### LAN Scanner
 
-`lanscan.js` (`lanScannerTemplate()`, `openLanScanner()`, `closeLanScanner()`, `styles/lanscan.css`), a panel of the options window drawn as the Disks window: no text or icon under 16 px but the window's title and the SSH in the indicator, four flat filter chips (All, Online, Offline, Tracked, each a count over its name) over the list, each row a Disks row (indicator, device icon, the name over the maker, the address over the MAC on the right; a host that answered SSH has SSH in white in a blue dot), and the Disks window's Close / Back / Refresh row. It streams `GET /api/netscan` and draws each host as its line arrives, redrawing it in place when it is sent again. Device icons come from the maker's name (`LANSCAN_VENDOR_ICONS`), with wordmarks for some makers (`LANSCAN_VENDOR_LOGOS`, `img/logos/<logo>.svg` used as a CSS mask). The window is at least the Disks window's width and grows to fit the widest row (up to 96% of the screen, where a name or maker wraps), measured over all rows so that filtering never resizes it; on a short screen the list shrinks so the buttons always show. Refresh starts a new scan, or joins one already running on the server. Leaving the panel stops the reading. Failures are reported and keep the rows already drawn.
+`lanscan.js` (`lanScannerTemplate()`, `openLanScanner()`, `closeLanScanner()`, `styles/lanscan.css`), a panel of the options window drawn as the Disks window: the rows' text at 17 px, no text or icon under 16 px but the window's title and the SSH in the indicator, four flat filter chips (All, Online, Offline, Tracked, each a count over its name) over the list, each row a Disks row (indicator, device icon, the name over the maker, the address over the MAC on the right; a host that answered SSH has SSH in white in a blue dot), and the Disks window's Close / Back / Refresh row. It streams `GET /api/netscan` and draws each host as its line arrives, redrawing it in place when it is sent again. Device icons come from the maker's name (`LANSCAN_VENDOR_ICONS`), with wordmarks for some makers (`LANSCAN_VENDOR_LOGOS`, `img/logos/<logo>.svg` used as a CSS mask). The window is at least the Disks window's width and grows to fit the widest row (up to 96% of the screen, where a name or maker wraps), measured over all rows so that filtering never resizes it; on a short screen the list shrinks so the buttons always show. Refresh starts a new scan, or joins one already running on the server. Leaving the panel stops the reading. Failures are reported and keep the rows already drawn.
 
 ### Backup wizard
 
@@ -518,7 +518,7 @@ The repo holds no built icons, so a page served from `html/` shows them blank. T
 
 ```bash
 python3 -m venv /tmp/fa && /tmp/fa/bin/pip install fonttools brotli
-/tmp/fa/bin/python shared/fontawesome/build-icons.py --out <scratchpad>/icons
+/tmp/fa/bin/python www/fontawesome/build-icons.py --out <scratchpad>/icons
 ```
 
 The test server then answers `styles/icons.min.css` and `fonts/fa-*.woff2` from `<scratchpad>/icons/` and everything else from `html/`. Rebuild after a page names a new icon (`--check` with the same `--out` says whether that is needed).

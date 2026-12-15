@@ -3,9 +3,10 @@
    Online, Offline and Tracked, then the list in a Pico log box's black and grey edge,
    one row per host as a Disks row (indicator, device icon, name over maker, and on the
    right the address over the MAC), then the Close / Back / Refresh row. Every space is
-   --lanscan-gap, and no text or icon is smaller than --lanscan-text-size (16px), a
-   row's name, the site's font as in the Disks window, but the SSH in the indicator. Rules resizing shared classes win by loading
-   after them. */
+   --lanscan-gap, a row's text is --lanscan-row-text-size (17px), and no text or icon
+   is smaller than --lanscan-text-size (16px), the site's font as in the Disks window,
+   but the SSH in the indicator. Rules resizing shared classes win by loading after
+   them. */
 
 /* The panel, the size of the Disks window: at least the page's width on a phone held
    upright, as wide as its widest row (a long name or maker) up to 96% of the screen,
@@ -20,8 +21,10 @@
   --lanscan-sub-color: #a6a9ad;
   --lanscan-muted-color: #8d8e94;
   --lanscan-off-color: #6f7075;
-  /* every text's size: a row's name, and the least any text or icon has */
+  /* the least any text or icon has: the chips' names and icons, the list's messages */
   --lanscan-text-size: 16px;
+  /* a row's name, maker, address and MAC, and the tracked pin */
+  --lanscan-row-text-size: 17px;
   --lanscan-logo-height: 10px;   /* a maker's logo in a row (ASUS 47 px, GIGABYTE 74 px wide) */
   display: flex;
   flex-direction: column;
@@ -190,7 +193,7 @@
 }
 
 .lanscan__row > span {
-  font-size: var(--lanscan-text-size);
+  font-size: var(--lanscan-row-text-size);
   line-height: 1.2;
 }
 
@@ -318,7 +321,7 @@
 /* the tracked pin before the name */
 .lanscan__host i {
   padding-right: 5px;
-  font-size: var(--lanscan-text-size);
+  font-size: var(--lanscan-row-text-size);
   color: var(--main-40-white);
 }
 
