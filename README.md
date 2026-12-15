@@ -238,7 +238,7 @@ Each job begins `ram/store/bkplog.txt` afresh (a new file, so the API can tell a
 | `@FILE_MORE\|<count>` | At the end of a step that changed more: how many were not listed |
 | `@POOL\|<pool>\|<outcome>` | `attached`, `already`, `wrongpass`, `failed`, `done`, `incomplete`, `skipped`, `detached`, `busy` |
 | `@CANCEL\|<epoch ms>` · `@REFUSED\|<job>\|<running>` | Cancel asked for; a job refused |
-| `@DONE\|<job>\|<ok, failed or cancelled>\|<summary>` | The last line (`failed`, `interrupted` when the job was killed) |
+| `@DONE\|<job>\|<ok, failed or cancelled>\|<summary>\|<epoch ms>` | The last line (`failed`, `interrupted` when the job was killed), with when the job ended |
 
 ### VMs window jobs (`vm-control.sh`)
 

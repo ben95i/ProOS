@@ -1393,7 +1393,8 @@ function unlockState(wizard, runningJob, attachedCount, lockedCount, pastUnlock)
   if (runningJob === 'attach') {
     return { state: 'working', text: '' };
   }
-  if (drivesUnknown(flow)) {
+  // a drive check under way may change which drives there are to unlock
+  if (drivesUnknown(flow) || flow.rescan !== null) {
     return { state: 'waiting', text: '' };
   }
   if (pastUnlock) {
