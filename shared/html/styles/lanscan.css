@@ -97,8 +97,12 @@
   background-color: var(--main-20-black);
 }
 
-/* the count over the icon and name */
+/* the count over the icon and name, white and unshadowed as the rows' text on every theme:
+   set here rather than on the chip, so the light theme's black button text
+   (main.css html.theme-light .button) never reaches it on the chip's black */
 .lanscan__stat .button__text {
+  color: #fff;
+  text-shadow: none;
   display: grid;
   grid-template-columns: auto auto;
   grid-template-areas:
