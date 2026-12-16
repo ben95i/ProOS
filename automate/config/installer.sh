@@ -96,20 +96,7 @@ setcap cap_net_raw+p /usr/bin/ping
 cp -f $TMPDIR/nodeapi.service /etc/systemd/system/
 chmod 644 /etc/systemd/system/nodeapi.service
 chown root:root /etc/systemd/system/nodeapi.service
-## copies new and changed files, deletes ones no longer deployed, and reports each
-mkdir -p $API_PATH
-bash $TMPDIR/nodeapi/api-install.sh "$TMPDIR/nodeapi" "$API_PATH"
-chown -R root:root $API_PATH
-cd $API_PATH
-API_PKG_CHKSUM=$(cat package.json package-lock.json 2>/dev/null | sha256sum | cut -d' ' -f1)
-if [ ! -d node_modules ] || [ "$API_PKG_CHKSUM" != "$(cat "$API_PATH/.deps.hash" 2>/dev/null)" ]; then
-  echo "API dependencies changed, installing..."
-  npm install
-  echo "$API_PKG_CHKSUM" > "$API_PATH/.deps.hash"
-else
-  echo "API dependencies unchanged, skipping npm install"
-fi
-cd $TMPDIR
+## its files are installed with the website below, by www-install.sh
 
 ## Light Web Server
 apt-get install -y --no-upgrade lighttpd
@@ -139,8 +126,11 @@ mkdir -p /var/www/uploads
 chmod -R g+rx /var/www/uploads
 chown -R "$WWW_NAME":"$WWW_GROUP" /var/www/uploads
 
-## Minify JS/CSS
-bash $API_PATH/www-minify.sh
+## Install the node API and minify the website
+## www-install.sh (www/install.sh) copies the API's new and changed files, deletes ones no
+## longer deployed, runs npm install when its packages changed, and minifies the site
+bash $TMPDIR/www-install.sh "$TMPDIR/nodeapi" "$API_PATH" "$WWWPATH"
+chown -R root:root $API_PATH
 
 ## Website permissions
 rm -f /etc/sudoers.d/www-perms

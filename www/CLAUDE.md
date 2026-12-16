@@ -8,8 +8,7 @@ How the Automate website (`html/`) and its node API (`nodeapi/`) are built and w
 | --- | --- | --- |
 | `html/` | The UI: `index.html`, one ES module per feature, `styles/`, `img/`, `fonts/` | `/var/www/html` (staged via `/opt/rpi/config/html/` on a Pi) |
 | `nodeapi/` | The node API (Express 5, CommonJS): `server.js` entry, `controller.js` dispatch, one module per service, `opts.json` (see *API lists*) | `/opt/nodeapi`, run by `nodeapi.service` |
-| `nodeapi/api-install.sh` | Installs the staged API into `/opt/nodeapi`: copies new and changed files, deletes ones no longer deployed (keeping `node_modules`, dotfiles and `package-lock.json`), runs `npm install` only when `package.json` changed. Refuses a staged folder without `server.js` | `/opt/nodeapi/api-install.sh` |
-| `nodeapi/www-minify.sh` | Minifies the deployed site in place and combines its stylesheets | `/opt/nodeapi/www-minify.sh` |
+| `install.sh` | Run by the server's and every Pi's installer after the site is copied in (`bash www-install.sh <staged API> /opt/nodeapi /var/www/html`). Installs the staged API into `/opt/nodeapi`: copies new and changed files, deletes ones no longer deployed (keeping `node_modules`, dotfiles and `package-lock.json`), runs `npm install` only when `package.json` or `package-lock.json` changed; refuses a staged folder without `server.js`. Then minifies the deployed site in place and combines its stylesheets. Prints a table of each | Staged beside the installer as `www-install.sh`, not kept |
 | `mockups/` | Design mock-ups of the site's windows, one self-contained HTML file each (`<feature>-mockups.html`, styles, fonts and icons inlined), drawn with the site's real templates and sheets before a window is built | Not deployed |
 | `fontawesome/` | The Font Awesome Pro 5.15 kit (`.woff2` only) and `build-icons.py`, which builds only the icons the site names into the folder given with `--out` (never inside `html/`). The output is git-ignored | Not deployed |
 | `../automate/config/` | Host config: `installer.sh`, `lighttpd.conf`, `lighttpd.service`, `nodeapi.service` | The automate LXC |
@@ -491,7 +490,7 @@ One sheet per component under `styles/`. The `<link>` order in `index.html` matt
 4. The components: `stars`, `roomstate`, `roomswipe`, `weather`, `switch`, `upload`, `camera`, `colorprompt`, `pixels`, `thermo` (it resizes `.btn-group`, so after `groups.css`), `lanscan`, `wifisel`, `backup`, `loadgauge` (before the windows that use it), `vms`, `disks`, `ups`, `pvestatus` (after `ups.css`, whose classes it uses), `about`, `bookmarks`.
 5. `lists.css` last: its drag-handle and search-row rules are shared with bookmarks.
 
-On the host, `www-minify.sh` combines them, in this order, into `styles/site.css`.
+On the host, `install.sh` combines them, in this order, into `styles/site.css`.
 
 **Palette.** Everything derives from `--main-color` (the theme picker), mixed on `:root` into the rest of the palette. When the colour's BT.601 brightness passes 135 (`MainMenu.LIGHT_LUMA`), the page takes `.theme-light` and button text turns black.
 
@@ -528,7 +527,7 @@ The test server then answers `styles/icons.min.css` and `fonts/fa-*.woff2` from 
 
 `../login.sh` copies the site and API to the host. Before every deploy of the site (`automate` and every Pi) it brings the icon cache on `mgmt` (`/tmp/proos-fontcache`) up to date with `build-icons.py --check` / `--out`, and adds the cached sheet and fonts to the copy it sends. A failed build sends the older cached build, or blank icons if there is none, with a warning. So naming a new icon in a page needs no build step of its own.
 
-On the host, `installer.sh` copies the staged site into `/var/www/html` (leaving `ram/` alone), installs the API with `api-install.sh`, and runs `www-minify.sh`: yui-compressor for `styles/*.css`, and `uglifyjs --compress --mangle` (local names only) for the root `*.js` except `opts.js`. Unchanged files are served from a cache under `/opt/www-mincache`, and a change to `JS_MIN_OPTIONS` drops the cache. lighttpd sends the page, `.js` and `.css` with `max-age=0`, so browsers revalidate every load: one stale cached ES module can fail to link against new ones and leave the page black.
+On the host, `installer.sh` copies the staged site into `/var/www/html` (leaving `ram/` alone), and runs `install.sh`, which installs the API and minifies the site: yui-compressor for `styles/*.css`, and `uglifyjs --compress --mangle` (local names only) for the root `*.js` except `opts.js`. Unchanged files are served from a cache under `/opt/www-mincache`, and a change to `JS_MIN_OPTIONS` drops the cache. lighttpd sends the page, `.js` and `.css` with `max-age=0`, so browsers revalidate every load: one stale cached ES module can fail to link against new ones and leave the page black.
 
 Where new work goes (code style, including buttons, listeners and helpers, is in `../CODESTYLE.md`):
 

@@ -138,15 +138,25 @@
   width: 5px;
 }
 
-/* The search row as a menu row; the id beats the menu's two-part selector. 8px
-   sides, as in the lists window; top and bottom come from the menu, to match the
-   rows' height. */
+/* The search row as a menu row; the id beats the menu's two-part selector. 10px
+   sides; top and bottom come from the menu. */
 #bookmark__search {
   width: 100%;
   display: flex;
   padding-left: 10px;
   padding-right: 10px;
   margin: 0;
+}
+
+/* no bottom while a bookmark row shows under it: that row's own top padding sets
+   the box as far from it as the menu's top */
+#bookmark__search:has(~ .bookmarked__item:not(.bookmarked__item--hide)) {
+  padding-bottom: 0;
+}
+
+/* a row the search hides; two classes beat .dd-content a's display */
+.bookmarked__item.bookmarked__item--hide {
+  display: none;
 }
 
 #bookmark__search .search-row__box {

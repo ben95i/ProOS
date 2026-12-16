@@ -49,7 +49,7 @@ const LOAD_SLOW_MS = 10000;
 // each loading state's icon, word, line under the bar and tone; <count> is the drives'
 // count
 const LOAD_STATES = {
-  asking:  { icon: WINDOW_ICON, word: 'Loading', line: 'Reading the pools and drives' },
+  asking:  { icon: WINDOW_ICON, word: 'Loading', line: 'Submitted request to read the drives' },
   slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'The drives are slow to answer' },
   drawing: { icon: WINDOW_ICON, word: 'Loading', line: 'Loading <count> drives' },
   offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press Refresh to try again', tone: 'failed' }

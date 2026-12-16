@@ -272,28 +272,16 @@ fi
 ## API server
 ## The staged API (sent beside the site by login.sh) takes the Pi's own controller.js,
 ## ledparser.js and custom.js (the module's custom.js when it ships one) first, so the
-## install report shows only what this deploy really changes. api-install.sh copies new
-## and changed files, deletes ones no longer deployed, and reports each.
+## install report shows only what this deploy really changes. It is installed with the
+## website below, by www-install.sh.
 API_PATH="/opt/nodeapi"
 apiStagedDir="$TMPDIR/nodeapi"
-mkdir -p $API_PATH
 mv -f /opt/rpi/custom.js "$apiStagedDir/"
 mv -f /opt/rpi/ledparser.js "$apiStagedDir/"
 mv -f /opt/rpi/controller.js "$apiStagedDir/"
 if [ -f "$MODDIR/custom.js" ]; then
   cp -f "$MODDIR/custom.js" "$apiStagedDir/"
 fi
-bash "$apiStagedDir/api-install.sh" "$apiStagedDir" "$API_PATH"
-cd $API_PATH
-API_PKG_CHKSUM=$(cat package.json package-lock.json 2>/dev/null | sha256sum | cut -d' ' -f1)
-if [ ! -d node_modules ] || [ "$API_PKG_CHKSUM" != "$(cat "$API_PATH/.deps.hash" 2>/dev/null)" ]; then
-  echo "API dependencies changed, installing..."
-  npm install
-  echo "$API_PKG_CHKSUM" > "$API_PATH/.deps.hash"
-else
-  echo "API dependencies unchanged, skipping npm install"
-fi
-cd $TMPDIR
 
 ## Light web server configuration
 rm -rf /etc/lighttpd/conf-enabled/*
@@ -336,8 +324,10 @@ if ! grep -q "^export const PAGE_NAME = '" "$WWWPATH/opts.js"; then
   echo "Module name not set: no PAGE_NAME line in $WWWPATH/opts.js"
 fi
 
-## Minify JS/CSS
-bash $API_PATH/www-minify.sh
+## Install the node API and minify the website
+## www-install.sh (www/install.sh) copies the API's new and changed files, deletes ones no
+## longer deployed, runs npm install when its packages changed, and minifies the site
+bash "$TMPDIR/www-install.sh" "$apiStagedDir" "$API_PATH" "$WWWPATH"
 
 ## WWW Permissions
 usermod -aG audio "$WWW_NAME"

@@ -23,6 +23,8 @@ const LOADING_ID = 'bookmark__loading';
 const SEARCH_BOX_ID = 'bookmark__search_txt';
 const PROMPT_ID = 'editFav__prompt';
 const ITEM_CLASS = 'bookmarked__item';
+// a row the search hides; a class, so the stylesheet can tell when no row shows
+const ITEM_HIDE_CLASS = 'bookmarked__item--hide';
 const LABEL_CLASS = 'bookmarked__label';
 const EDIT_ICON_CLASS = 'bookmarked__edit';
 const FAV_ICON_CLASS = 'bookmarked__favicon';
@@ -489,11 +491,8 @@ export default class Bookmarks {
   filterItems(termIn) {
     const term = searchTerm(termIn);
     this.items().forEach(item => {
-      let rowDisplay = "none";
-      if (searchMatches(item.findText, term)) {
-        rowDisplay = "";
-      }
-      item.style.display = rowDisplay;
+      const rowMatches = searchMatches(item.findText, term);
+      item.classList.toggle(ITEM_HIDE_CLASS, !rowMatches);
     });
   }
 

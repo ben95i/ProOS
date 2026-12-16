@@ -37,10 +37,10 @@ const LOAD_EXPECTED_MS = 1500;
 const LOAD_SLOW_MS = 5000;
 // each loading state's icon, word, line under the bar and tone
 const LOAD_STATES = {
-  asking:  { icon: WINDOW_ICON, word: 'Loading', line: 'Asking Proxmox for its status' },
-  slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'Proxmox is slow to answer' },
-  drawing: { icon: WINDOW_ICON, word: 'Loading', line: 'Drawing the status' },
-  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press Refresh to try again', tone: 'failed' }
+  asking:  { icon: WINDOW_ICON, word: 'Loading', line: 'Submitted status request to server' },
+  slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'Server is slow to answer' },
+  drawing: { icon: WINDOW_ICON, word: 'Loading', line: 'Processing the status request' },
+  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press refresh to try again', tone: 'failed' }
 };
 
 // how long a tile takes to grow into the tiles' area, or shrink back into its place

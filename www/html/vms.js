@@ -53,9 +53,9 @@ const LOAD_SLOW_MS = 5000;
 // each loading state's icon, word, line under the bar and tone; <count> is the guests'
 // count and <seconds> the time to the next read
 const LOAD_STATES = {
-  asking:  { icon: 'fad fa-cubes', word: 'Loading', line: 'Requesting the VMs list' },
-  slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'System is slow to answer' },
-  drawing: { icon: 'fad fa-cubes', word: 'Loading', line: 'Loading <count> VMs' },
+  asking:  { icon: 'fad fa-cubes', word: 'Loading', line: 'Submitted VMs status request to server' },
+  slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'Server is slow to answer' },
+  drawing: { icon: 'fad fa-cubes', word: 'Loading', line: 'Processing <count> VMs' },
   empty:   { icon: 'fad fa-ban', word: 'No guests', line: 'The server exposes no VMs', tone: 'warn' },
   offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Trying again every <seconds> s', tone: 'failed' }
 };

@@ -30,10 +30,10 @@ const LOAD_EXPECTED_MS = 1500;
 const LOAD_SLOW_MS = 5000;
 // each loading state's icon, word, line under the bar and tone
 const LOAD_STATES = {
-  asking:  { icon: WINDOW_ICON, word: 'Loading', line: 'Asking apcupsd for the readings' },
-  slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'The UPS is slow to answer' },
-  drawing: { icon: WINDOW_ICON, word: 'Loading', line: 'Drawing the readings' },
-  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press Refresh to try again', tone: 'failed' }
+  asking:  { icon: WINDOW_ICON, word: 'Loading', line: 'Submitted request to APC daemon' },
+  slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'APC daemon is slow to answer' },
+  drawing: { icon: WINDOW_ICON, word: 'Loading', line: 'Processing the APC request' },
+  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press refresh to try again', tone: 'failed' }
 };
 
 // The UPS's power in watts when it does not report NOMPOWER, for the load in watts: the

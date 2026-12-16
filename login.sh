@@ -844,8 +844,9 @@ DEPLOY_PI(){
   PREPARE_PI_SITE
   echo "Downloading website software..."
   RSYNC_TO_HOST "$siteSource/" "/opt/rpi/config/html/" --mkpath
-  ## staged beside the site; the Pi installer installs it into /opt/nodeapi with api-install.sh
+  ## staged beside the site; the Pi installer installs both with www-install.sh (www/install.sh)
   RSYNC_TO_HOST "$ROOT_DIR/www/nodeapi/" "/opt/rpi/config/nodeapi/" --mkpath --delete
+  RSYNC_TO_HOST "$ROOT_DIR/www/install.sh" "/opt/rpi/config/www-install.sh"
   echo "Downloading module-specific software..."
   RSYNC_TO_HOST "$ROOT_DIR/$MODULE/" "/opt/rpi/" "${RSYNC_EXCLUDES[@]}" --exclude=/config
   ## the module's config folder goes beside the base's, so its installer.sh and configs
@@ -871,6 +872,7 @@ DEPLOY_SERVER(){
     echo "Copying website software..."
     cp -rf "$SITE_DIR" "$workFolder/config/"
     cp -rf "$ROOT_DIR/www/nodeapi" "$workFolder/config/"
+    cp -f "$ROOT_DIR/www/install.sh" "$workFolder/config/www-install.sh"
     ICONS_INTO_SITE "$workFolder/config/html"
   fi
   echo "Compressing files..."

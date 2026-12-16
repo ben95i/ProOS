@@ -1,5 +1,5 @@
 // Automate - site options: the names and switches a deploy may change, and the page's fixed
-// menu lists, in one file that imports nothing, so any module can read them. www-minify.sh
+// menu lists, in one file that imports nothing, so any module can read them. www/install.sh
 // leaves it as written, so an installer can rewrite one of its lines with sed.
 // by Ben Provenzano III
 
