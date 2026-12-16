@@ -12,10 +12,11 @@
 //   {"type":"done","code":0}                         the run ended, its exit code
 //   {"type":"error","message":"..."}                 it did not start, or its
 //                                                    output was lost
-// The command is started as every server command is, through executeMain():
-// on the Proxmox host 'server' drops a trigger file that file-monitor.sh runs,
-// and on a Pi it runs servercmds.sh ('wifijoin' with its argument, the Pi's
-// Wi-Fi selector joining a network). Both write the run's output between two marker lines:
+// The command is started through the controller's runServerCommand(): on the
+// Proxmox host it drops a trigger file that file-monitor.sh runs, and on a Pi
+// (rpi/controller.js) it runs the Wi-Fi selector's command itself ('wifijoin' with
+// its argument, the Pi joining a network). Both write the run's output between two
+// marker lines:
 //   @START|<command>|<epoch ms>
 //   @END|<command>|<exit code>|<epoch ms>
 // A run is the one asked for when its @START names the command and is no older
@@ -39,24 +40,22 @@
 const fsPromises = require('fs/promises');
 const path = require('path');
 const { query, validationResult } = require('express-validator');
-const { executeMain } = require('./controller');
+const { runServerCommand } = require('./controller');
+const { API_TEXT_PATTERN } = require('./apiroutes');
 const { STORE_DIR } = require('./ramdisk');
 
 //// settings ////
 
 const ROUTE = '/api/svrcmd';
-const BASE_WWW = '/var/www/html';
 // a command, as its trigger file is named: mnt_arch_region
 const COMMAND_PATTERN = /^[A-Za-z0-9_]+$/;
 // The files in ram/store/ a server command's run is written to, and nothing else there
 // (the saved state and passfiles share the folder): the Archive's on the server
-// (file-monitor.sh outputRoutes), the Wi-Fi selector's on a Pi (servercmds.sh)
+// (file-monitor.sh outputRoutes), the Wi-Fi selector's on a Pi (rpi/controller.js)
 const OUTPUT_FILES = ['regions', 'wifilist', 'wifistatus', 'wifijoin', 'apd'];
-// the API's character set for a query value (server.js); free text comes as
+// the API's character set for a query value (apiroutes.js); free text comes as
 // URL-safe base64
-const ARG_PATTERN = /^[A-Za-z0-9_.#%@&-]*$/;
-// the Pi's Wi-Fi join (the Wi-Fi selector), the one command that takes an argument
-const WIFI_JOIN_COMMAND = 'wifijoin';
+const ARG_PATTERN = API_TEXT_PATTERN;
 // how often the output file is read while following a run
 const POLL_MS = 250;
 // how long the run may take to begin once started (the host's own lock on the
@@ -81,10 +80,7 @@ function sleep(ms) {
 // controller does: "OK" from the server's trigger, the Pi's own answer, or a
 // failure's text. startServerCommand('mnt_arch_region', '') -> "OK"
 function startServerCommand(command, commandArg) {
-    if (command === WIFI_JOIN_COMMAND) {
-        return executeMain(BASE_WWW, WIFI_JOIN_COMMAND, commandArg);
-    }
-    return executeMain(BASE_WWW, 'server', command);
+    return runServerCommand(command, commandArg);
 }
 
 // the bytes kept from just before the read offset, read again on the next read

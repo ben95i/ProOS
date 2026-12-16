@@ -154,7 +154,7 @@ export function logError(what, error) {
 }
 
 // Reports a caught failure as Not connected or an exception, whichever the error is.
-// reportError('sending lrxmit wl1_dual', error)
+// reportError('sending livingrm/lamp wl1_dual', error)
 export function reportError(what, error) {
   if (isConnectionError(error)) {
     reportNotConnected(what, connectionSentence(error), error);
@@ -226,7 +226,7 @@ function presentError(kind, what, sentence, error) {
 }
 
 // The rows under the sentence: what the page was doing, the error, the server's answer,
-// and where it was thrown. [{ label: 'While', value: 'sending lrxmit wl1_dual' }]
+// and where it was thrown. [{ label: 'While', value: 'sending livingrm/lamp wl1_dual' }]
 function errorRows(what, error) {
   const rows = [{ label: 'While', value: what }];
   if (!(error instanceof Error)) {
@@ -313,16 +313,22 @@ function popupElement(tag, className, text = '') {
 
 //// commands ////
 
-// A command as the popup names it, 'main' left out and a long value shortened.
-// ('main', 'brxmit', 'brtvon') -> 'brxmit brtvon'
-export function describeCommand(action, arg, value) {
-  const parts = [];
-  if (action !== 'main') {
-    parts.push(action);
+// A command as the popup names it: its route, command and value, a long value shortened
+// and query values joined as name=value.
+// ('bedrm/hub', 'brtvon', '') -> 'bedrm/hub brtvon'; ('leds', 'brightness', '120') -> 'leds brightness 120'
+export function describeCommand(route, command, value) {
+  const parts = [route];
+  if (command) {
+    parts.push(command);
   }
-  parts.push(arg);
-  if (value) {
-    parts.push(shortenText(String(value), COMMAND_MAX_CHARS));
+  let valueText = '';
+  if (value !== null && typeof value === 'object') {
+    valueText = Object.entries(value).map(([name, text]) => `${name}=${text}`).join(' ');
+  } else if (value) {
+    valueText = String(value);
+  }
+  if (valueText) {
+    parts.push(shortenText(valueText, COMMAND_MAX_CHARS));
   }
   return parts.join(' ');
 }

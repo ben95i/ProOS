@@ -2,39 +2,40 @@
 
 Nov 15, 2026 · @Ben
 
-The bathroom is its own room in `controller.js`, with one device, `bthr-light1` (the BathroomLight Pico W at `bathroomlight.home`, port 4000), which drives two lights:
+The bathroom is its own room in the Automate API, `www/nodeapi/bathrm.js`, with one device, `bthr-light1` (the BathroomLight Pico W at `bathroomlight.home`, port 4000), which drives two lights:
 
 - **accent**: the Pico's LED0, dimmable (0–255).
 - **main**: the Pico's LED1, on or off only.
 
-Each light has its own mode, trigger distance and off delay; presence hold is always on (anyone within the farther of the two distances, moving or still, keeps every light that is on lit) and has no command. Every command below goes through the existing `GET /api` route and comes back as JSON. The firmware's own commands are in `BathroomLight API Command Reference.md` alongside.
+Each light has its own mode, trigger distance and off delay; presence hold is always on (anyone within the farther of the two distances, moving or still, keeps every light that is on lit) and has no command. Every command below is a `GET` route of the Automate API and comes back as JSON. The firmware's own commands are in `BathroomLight API Command Reference.md` alongside.
 
 ## Calling the API
 
-Room commands go in `arg`; device commands go in `var`, with `arg=bthrxmit`, the same way `lrxmit` and `brxmit` work.
+The room's status and scenes have routes of their own; the light's commands go below `/api/bathrm/light/`, the same way the living room's and bedroom's devices sit below `/api/livingrm/` and `/api/bedrm/`.
 
 | Kind | Request | Example |
 | --- | --- | --- |
-| Room command | `/api?action=main&arg=<command>` | `/api?action=main&arg=bthrstatus` |
-| Device command | `/api?action=main&arg=bthrxmit&var=<command>` | `/api?action=main&arg=bthrxmit&var=bthr-light1_mainon` |
-| Device command with a value | `/api?action=main&arg=bthrxmit&var=<command>_<value>` | `/api?action=main&arg=bthrxmit&var=bthr-light1_accent_set_128` |
+| Room status | `/api/bathrm/status` | `/api/bathrm/status` |
+| Room scene | `/api/bathrm/scenes/<scene>` | `/api/bathrm/scenes/on` |
+| Light command | `/api/bathrm/light/<command>` | `/api/bathrm/light/bthr-light1_mainon` |
+| Light command with a value | `/api/bathrm/light/<command>?value=<value>` | `/api/bathrm/light/bthr-light1_accent_set?value=128` |
 
-- Commands ending in `_set` take a value, appended after one more underscore. `parseInputData()` splits `bthr-light1_accent_set_128` into `bthr-light1_accent_set` + `128`. No command name holds `_set` anywhere else, which is why the settings are called `range` and `delay`.
+- Commands ending in `_set` take a value, sent as `?value=`.
 - A value must be a whole number from 0 to 9999; leading zeros are dropped (`0128` sends `128`). Anything else returns `bthrXmit: non-numeric value` or `bthrXmit: out-of-range value` without contacting the light.
-- Every reply is a JSON string (the response body is `"128"`), except `bthrstatus`, which returns an object. Numbers arrive as strings, so compare against `"0"` or convert with `Number()`.
+- Every reply is a JSON string (the response body is `"128"`), except the room status, which is an object. Numbers arrive as strings, so compare against `"0"` or convert with `Number()`.
 - The light can take up to 3 s to answer before the API gives up (`PROCESS_TIMEOUT`); most replies are immediate, and `bthr-light1_sensor` takes about 1 s.
 
-## Room commands
+## Room routes
 
-These go in `arg`, like `lrstatus`, `lron` and `lroff` for the living room. The bathroom is not part of `lightson`; `lightsoff` and `alloff` send both lights their off command (`bthr-light1off`) as `bthroff` does, which switches a light in Stay On to Keep Off and turns a light in Automatic off while leaving it in Automatic, and `allon` sets both to Stay On as `bthron` does.
+These match the living room's and bedroom's (`/api/livingrm/status`, `/api/livingrm/scenes/on`). The bathroom's `lights-on` and `lights-off` scenes are its `on` and `off`; the living room's `lights-on` leaves the bathroom out. `/api/scenes/all-off` sends both lights their off command (`bthr-light1off`) as `off` does, which switches a light in Stay On to Keep Off and turns a light in Automatic off while leaving it in Automatic, and `/api/scenes/all-on` sets both to Stay On as `on` does.
 
-| Command | What it does | Reply |
+| Route | What it does | Reply |
 | --- | --- | --- |
-| `bthrstatus` | Reads both lights' on / off states in one request and builds the room status | Room status object (below) |
-| `bthron` | Sets both lights to Stay On (`bthr-light1_accent_mode_set` then `bthr-light1_main_mode_set`, both 2), which lights each at once whoever is in the room | `"OK"` straight away, without waiting for the light |
-| `bthroff` | Sends both lights their off command (`bthr-light1off`): a light in Stay On switches to Keep Off, a light in Automatic turns off with its zone cleared and stays in Automatic | `"OK"` straight away, without waiting for the light |
+| `/api/bathrm/status` | Reads both lights' on / off states in one request and builds the room status | Room status object (below) |
+| `/api/bathrm/scenes/on` | Sets both lights to Stay On (`bthr-light1_accent_mode_set` then `bthr-light1_main_mode_set`, both 2), which lights each at once whoever is in the room | `"OK"` straight away, without waiting for the light |
+| `/api/bathrm/scenes/off` | Sends both lights their off command (`bthr-light1off`): a light in Stay On switches to Keep Off, a light in Automatic turns off with its zone cleared and stays in Automatic | `"OK"` straight away, without waiting for the light |
 
-`bthrstatus` returns the same `{ roomState, devices }` shape as `lrstatus` and `brstatus`, with two devices:
+`/api/bathrm/status` returns the same `{ roomState, devices }` shape as the living room's and bedroom's status, with two devices:
 
 ```json
 {
@@ -54,7 +55,7 @@ These go in `arg`, like `lrstatus`, `lron` and `lroff` for the living room. The 
 
 ## Light commands
 
-Send these as `arg=bthrxmit&var=<command>`. Accent levels run from 0 (off) to 255 (full) and are perceptual: 128 looks about half as bright as 255.
+Send these as `/api/bathrm/light/<command>`, a value as `?value=<N>`. Accent levels run from 0 (off) to 255 (full) and are perceptual: 128 looks about half as bright as 255.
 
 | Command | Value | What it does | Reply |
 | --- | --- | --- | --- |
@@ -88,17 +89,17 @@ Each light has its own mode, saved on the light, so it survives a power cut.
 | `1` | Automatic | On when someone comes within its trigger distance, off after its off delay with nobody there | On works only while someone is within its distance (or it is already on); off works: the accent fades off, the main light switches off, and its off delay countdown is cleared, so the next movement within its distance turns it on again |
 | `0` | Keep Off | Off and stays off | On is ignored; an accent level is kept for later |
 
-So in Automatic, `bthr-light1on` from across the room lights the accent (5 ft reach by default) but leaves the main light (12 in) off. `bthron` and `allon` set both lights to Stay On instead, so they light both wherever you are, and after `bthron` or `allon`, `bthroff`, `lightsoff` and `alloff` turn the lights off by switching them to Keep Off, where motion leaves them off until a mode is changed.
+So in Automatic, `bthr-light1on` from across the room lights the accent (5 ft reach by default) but leaves the main light (12 in) off. The bathroom's `on` scene and `/api/scenes/all-on` set both lights to Stay On instead, so they light both wherever you are, and after either, the bathroom's `off` and `lights-off` scenes and `/api/scenes/all-off` turn the lights off by switching them to Keep Off, where motion leaves them off until a mode is changed.
 
 ## Motion sensor settings
 
 | Setting | Read | Set | Range | Default | Effect |
 | --- | --- | --- | --- | --- | --- |
-| Accent trigger distance (cm) | `bthr-light1_accent_range` | `bthr-light1_accent_range_set_<N>` | 1–490 | 150 | Motion this close turns the accent on |
-| Accent off delay (s) | `bthr-light1_accent_delay` | `bthr-light1_accent_delay_set_<N>` | 1–9999 | 30 | Time with nobody within the accent's distance before it turns off |
-| Accent fade time | `bthr-light1_accent_fade` | `bthr-light1_accent_fade_set_<N>` | 1–5 | 3 | How long every accent fade takes: about 1, 2, 3, 5 or 15 s from off to full (Short, Medium, Long, Very Long and Extra Long in the Settings window). Setting it (even to the time already set) shows the fade: the accent fades off if on, or in to its on level if off, holds 0.6 s, then fades back |
-| Main trigger distance (cm) | `bthr-light1_main_range` | `bthr-light1_main_range_set_<N>` | 1–490 | 30 | Motion this close turns the main light on |
-| Main off delay (s) | `bthr-light1_main_delay` | `bthr-light1_main_delay_set_<N>` | 1–9999 | 15 | Time with nobody within the main light's distance before it turns off |
+| Accent trigger distance (cm) | `bthr-light1_accent_range` | `bthr-light1_accent_range_set?value=<N>` | 1–490 | 150 | Motion this close turns the accent on |
+| Accent off delay (s) | `bthr-light1_accent_delay` | `bthr-light1_accent_delay_set?value=<N>` | 1–9999 | 30 | Time with nobody within the accent's distance before it turns off |
+| Accent fade time | `bthr-light1_accent_fade` | `bthr-light1_accent_fade_set?value=<N>` | 1–5 | 3 | How long every accent fade takes: about 1, 2, 3, 5 or 15 s from off to full (Short, Medium, Long, Very Long and Extra Long in the Settings window). Setting it (even to the time already set) shows the fade: the accent fades off if on, or in to its on level if off, holds 0.6 s, then fades back |
+| Main trigger distance (cm) | `bthr-light1_main_range` | `bthr-light1_main_range_set?value=<N>` | 1–490 | 30 | Motion this close turns the main light on |
+| Main off delay (s) | `bthr-light1_main_delay` | `bthr-light1_main_delay_set?value=<N>` | 1–9999 | 15 | Time with nobody within the main light's distance before it turns off |
 
 | Command | What it does | Reply |
 | --- | --- | --- |
@@ -117,13 +118,13 @@ These return several lines of plain text with their line breaks kept (`\n` in th
 | Command | Value | What it returns |
 | --- | --- | --- |
 | `bthr-light1_log` | — | The whole rolling log, up to 60 lines, oldest first |
-| `bthr-light1_log_set_<N>` | 1–60 (0 = all) | The newest N log lines |
+| `bthr-light1_log_set?value=<N>` | 1–60 (0 = all) | The newest N log lines |
 | `bthr-light1_status` | — | Live sensor, zones, both lights and settings |
 | `bthr-light1_sensor` | — | As `bthr-light1_status`, plus what the sensor itself holds; takes about 1 s |
 
 ## Errors
 
-Errors come back as ordinary JSON strings with HTTP 200, so check the reply text rather than the status code.
+Errors from the light and its commands come back as ordinary JSON strings with HTTP 200, so check the reply text rather than the status code; only a wrong route answers 404.
 
 | Reply | Meaning |
 | --- | --- |
@@ -131,11 +132,11 @@ Errors come back as ordinary JSON strings with HTTP 200, so check the reply text
 | `bthrXmit: invalid command` | The command name is not in the table (the old `bthr-light1_rangemin`, `_timeout` and the like are gone) |
 | `commonAPIRequest: invalid response` | The light refused the request: a value out of range; nothing changed |
 | `commonAPIRequest exception: <reason>` | The light did not answer within 3 s: off Wi-Fi, powered off or rebooting |
-| `executeMain: invalid command` | The `arg` value is wrong |
+| HTTP 404 | The route is wrong (an unknown room, device or scene) |
 
 ## Building the UI
 
-- **The lights change by themselves.** Read their state (`bthrstatus`, `bthr-light1_states`) rather than remembering what was sent.
+- **The lights change by themselves.** Read their state (`/api/bathrm/status`, `bthr-light1_states`) rather than remembering what was sent.
 - **The mode can refuse a command,** and the reply still comes back normally, so read the state back.
 - **One request at a time.** The light serves a single client at a time, so send settings one after another (await each).
 - **Settings save to the light's flash after a delay** of up to 7 minutes, the accent's on level (the last non-zero `bthr-light1_accent_set`) included; a power cut before then reverts them. `bthr-light1_status` shows `EEPROM: pending, writes in Ns` until they are stored.

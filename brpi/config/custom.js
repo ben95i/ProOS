@@ -1,8 +1,16 @@
+//// Automate Pi API - Bedroom Pi (brpi) ////
+//
+// The Bedroom Pi's routes (registerCustomRoutes, at the end): the amp on /dev/ttyUSB0,
+// the bedroom hub on /dev/ttyAMA0 (both through ztermcom, one FIFO queue), the relax
+// sounds (relaxrun.sh) and the activity LED, flashed on every request. The installer
+// copies this file over rpi/custom.js.
+
 const { execFile } = require('child_process');
 const util = require('util');
 const execFileAsync = util.promisify(execFile);
 // the relax sounds, as opts.json lists them: [{ command, name }]
 const { RELAX_SOUNDS } = require('./options');
+const { registerCommandRoute, queryText } = require('./apiroutes');
 
 const PROCESS_TIMEOUT = 4500;
 const MAX_QUEUE_SIZE = 8;
@@ -168,7 +176,6 @@ function relaxDisplayMenu() {
 // ---------------------------------------------------------------------------
 
 const optAMode = async () => await ztermCom(USB_SERIAL, "02002");
-const optBMode = async () => await ztermCom(USB_SERIAL, "02001");
 const coaxMode = async () => await ztermCom(USB_SERIAL, "02003");
 const powerStatus = async () => await decodeComResp(USB_SERIAL, "01005");
 const onLastInput = async () => await ztermCom(USB_SERIAL, "01001");
@@ -184,70 +191,127 @@ async function decodeComResp(port, cmd) {
     return "invalid response: " + ttyRaw;
 }
 
-async function exeCustom(ramDisk, arg1, arg2 = "") {
-    flashLED();
-    switch (arg1) {
-        case "bed_leds_hex_set": {
-            const color = hexToRgb(arg2);
-            await ztermCom(HW_SERIAL, `12${padOctet(color.red)}`);
-            await ztermCom(HW_SERIAL, `13${padOctet(color.green)}`);
-            await ztermCom(HW_SERIAL, `14${padOctet(color.blue)}`);
-            return;
-        }
-        case "relax": {
-            const requested = String(arg2 || "").trim();
-            if (!requested)  return "relax: no sound specified";
-            if (!isKnownRelaxCommand(requested)) {
-                return `relax: unknown sound "${requested}"`;
-            }
-            if (await powerStatus() === "1") {
-                await coaxMode();
-            } else {
-                await ztermCom(USB_SERIAL, "01003");
-            }
-            return await startRelax(requested);
-        }
-        case "relaxmenu":    return relaxDisplayMenu();
-        case "relaxstop": {
-            const stopped = await stopRelax();
-            if (!stopped.ok) return `Failed to stop relaxrun: ${stopped.error}`;
-            await optAMode();
-            return "OK";
-        }
-        case "opt-a":        return await optAMode();
-        case "opt-b":        return await optBMode();
-        case "coaxial":      return await coaxMode();
-        case "aux":          return await ztermCom(USB_SERIAL, "02004");
-        case "volup":        return await ztermCom(USB_SERIAL, "03002");
-        case "voldwn":       return await ztermCom(USB_SERIAL, "03003");
-        case "volmute":      return await ztermCom(USB_SERIAL, "03001");
-        case "ampon-lastin": return await onLastInput();
-        case "inputstate":   return await ztermCom(USB_SERIAL, "01006");
-        case "volstate":     return await ztermCom(USB_SERIAL, "01007");
-        case "ampstate":     return await powerStatus();        
-        case "ampstateon":   return await ztermCom(USB_SERIAL, "01004");
-        case "ampstateoff": {
-            await ztermCom(USB_SERIAL, "01002");
-            const stopped = await stopRelax();
-            if (!stopped.ok) return `Failed to stop relaxrun: ${stopped.error}`;
-            return "OK";
-        }
-        case "amptogglepwr": {
-            if (await powerStatus() === "1") {
-                await ztermCom(USB_SERIAL, "01002");
-                await stopRelax();
-            } else {
-                await onLastInput();
-            }
-            return "OK";
-        }
-        case "hwcom":
-            return await ztermCom(HW_SERIAL, arg2);
-        case "usbcom":
-            return await ztermCom(USB_SERIAL, arg2);
-        default:
-            return "Bedroom Pi - Enter valid command.";
+//// routes ////
+
+// the amp's inputs: route name -> its serial code
+const AMP_INPUT_CODES = {
+    'opt-a': '02002',
+    'opt-b': '02001',
+    'coaxial': '02003',
+    'aux': '02004'
+};
+
+// the amp's volume: route name -> its serial code
+const AMP_VOLUME_CODES = {
+    'up': '03002',
+    'down': '03003',
+    'mute': '03001'
+};
+
+// Turns the amp off and stops the relax sound: "OK", or why the sound did not stop
+async function ampPowerOff() {
+    await ztermCom(USB_SERIAL, "01002");
+    const stopped = await stopRelax();
+    if (!stopped.ok) {
+        return `Failed to stop relaxrun: ${stopped.error}`;
     }
+    return "OK";
 }
 
-module.exports = { exeCustom };
+// Turns the amp off (stopping the relax sound) when it is on, or on at its last
+// input when it is off: "OK"
+async function ampPowerToggle() {
+    if (await powerStatus() === "1") {
+        await ztermCom(USB_SERIAL, "01002");
+        await stopRelax();
+    } else {
+        await onLastInput();
+    }
+    return "OK";
+}
+
+// Sets the bed strip's colour on the bedroom hub, one channel at a time:
+// setBedColor('ff8800'); answers nothing
+async function setBedColor(hexColor) {
+    const color = hexToRgb(hexColor);
+    await ztermCom(HW_SERIAL, `12${padOctet(color.red)}`);
+    await ztermCom(HW_SERIAL, `13${padOctet(color.green)}`);
+    await ztermCom(HW_SERIAL, `14${padOctet(color.blue)}`);
+}
+
+// Plays a relax sound from opts.json, switching the amp to the coaxial input (or on
+// at it): playRelax('rain') -> relaxrun.sh's answer
+async function playRelax(sound) {
+    const requested = String(sound || "").trim();
+    if (!requested) {
+        return "relax: no sound specified";
+    }
+    if (!isKnownRelaxCommand(requested)) {
+        return `relax: unknown sound "${requested}"`;
+    }
+    if (await powerStatus() === "1") {
+        await coaxMode();
+    } else {
+        await ztermCom(USB_SERIAL, "01003");
+    }
+    return await startRelax(requested);
+}
+
+// Stops the relax sound and goes back to the first optical input: "OK"
+async function stopRelaxSound() {
+    const stopped = await stopRelax();
+    if (!stopped.ok) {
+        return `Failed to stop relaxrun: ${stopped.error}`;
+    }
+    await optAMode();
+    return "OK";
+}
+
+// Adds a route of this Pi; every request flashes the activity LED first:
+// registerBedroomPiRoute(app, '/api/amp/power', () => powerStatus())
+function registerBedroomPiRoute(app, routePath, answerRequest) {
+    registerCommandRoute(app, routePath, request => {
+        flashLED();
+        return answerRequest(request);
+    });
+}
+
+/**
+ * Adds the Bedroom Pi's routes to the app, every one a GET answered as JSON:
+ *   /api/amp/power                       "1" on, "0" off
+ *   /api/amp/power/on · /off · /toggle · /on-last-input
+ *   /api/amp/input                       the live input's code
+ *   /api/amp/input/<opt-a|opt-b|coaxial|aux>
+ *   /api/amp/volume                      the volume
+ *   /api/amp/volume/<up|down|mute>       the volume after
+ *   /api/bed/leds/color?value=<RRGGBB>   the bed strip's colour, on the bedroom hub
+ *   /api/relax/menu                      the sounds as menu rows
+ *   /api/relax/play?sound=<sound>        plays one
+ *   /api/relax/stop                      stops it
+ *   /api/serial/hub?code=<code>          a code to the bedroom hub (/dev/ttyAMA0)
+ *   /api/serial/amp?code=<code>          a code to the amp (/dev/ttyUSB0)
+ * @param {object} app - the express app
+ */
+function registerCustomRoutes(app) {
+    registerBedroomPiRoute(app, '/api/amp/power', () => powerStatus());
+    registerBedroomPiRoute(app, '/api/amp/power/on', () => ztermCom(USB_SERIAL, "01004"));
+    registerBedroomPiRoute(app, '/api/amp/power/off', () => ampPowerOff());
+    registerBedroomPiRoute(app, '/api/amp/power/toggle', () => ampPowerToggle());
+    registerBedroomPiRoute(app, '/api/amp/power/on-last-input', () => onLastInput());
+    registerBedroomPiRoute(app, '/api/amp/input', () => ztermCom(USB_SERIAL, "01006"));
+    Object.entries(AMP_INPUT_CODES).forEach(([input, code]) => {
+        registerBedroomPiRoute(app, `/api/amp/input/${input}`, () => ztermCom(USB_SERIAL, code));
+    });
+    registerBedroomPiRoute(app, '/api/amp/volume', () => ztermCom(USB_SERIAL, "01007"));
+    Object.entries(AMP_VOLUME_CODES).forEach(([step, code]) => {
+        registerBedroomPiRoute(app, `/api/amp/volume/${step}`, () => ztermCom(USB_SERIAL, code));
+    });
+    registerBedroomPiRoute(app, '/api/bed/leds/color', request => setBedColor(queryText(request, 'value')));
+    registerBedroomPiRoute(app, '/api/relax/menu', () => relaxDisplayMenu());
+    registerBedroomPiRoute(app, '/api/relax/play', request => playRelax(queryText(request, 'sound')));
+    registerBedroomPiRoute(app, '/api/relax/stop', () => stopRelaxSound());
+    registerBedroomPiRoute(app, '/api/serial/hub', request => ztermCom(HW_SERIAL, queryText(request, 'code')));
+    registerBedroomPiRoute(app, '/api/serial/amp', request => ztermCom(USB_SERIAL, queryText(request, 'code')));
+}
+
+module.exports = { registerCustomRoutes };

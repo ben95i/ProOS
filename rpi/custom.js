@@ -1,14 +1,15 @@
-const { execFile, exec } = require('child_process');
-const fsPromises = require('fs/promises');
-const util = require('util');
+//// Automate Pi API - Module Routes (none) ////
+//
+// The base Pi has no commands of its own. A module with commands ships its own
+// config/custom.js (brpi, ledwall), which its installer copies over this one, with
+// the same export: registerCustomRoutes(app), adding the module's routes through
+// registerCommandRoute() (apiroutes.js).
 
-const execFileAsync = util.promisify(execFile);
-const execAsync = util.promisify(exec);
-
-async function exeCustom(ramDisk, arg1, arg2) {
-    const firstArg = arg1.replace(/\n/g, "");
-    const secondArg = arg2.replace(/\n/g, "");
-    return "Pi Custom Script: " + firstArg + '|' + secondArg;
+/**
+ * Adds the module's routes to the app: none on a Pi without commands.
+ * @param {object} app - the express app
+ */
+function registerCustomRoutes(app) {
 }
 
-module.exports = { exeCustom };
+module.exports = { registerCustomRoutes };

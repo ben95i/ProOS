@@ -1,75 +1,101 @@
-// The LED hosts, and the effects Shuffle picks from, as opts.json lists them.
-// The Pis pick from the same list in their own copy (rpi/ledparser.js).
+//// Automate API - LED Pixels (server) ////
+//
+// The server's LED routes, every one a GET answered as JSON (apiroutes.js). Each
+// sends to every LED host in opts.json (ledHosts), which answers the same route
+// (rpi/ledparser.js), or reads the hosts:
+//   /api/leds/play/<effect>[?value=]   plays an effect or video (textscroll's settings
+//                                      as URL-safe base64 in value); answers "OK" or
+//                                      "No answer from <names>"
+//   /api/leds/shuffle                  plays one effect from ledShuffle on every host
+//   /api/leds/stop · /api/leds/pause   stops or pauses the pixels
+//   /api/leds/color?value=<RRGGBB>     shows a colour; answers "OK" at once
+//   /api/leds/brightness?value=<0-255> the brightness; answers "OK" at once
+//   /api/leds/speed?value=<0-255>      the effect speed, 255 real speed; "OK" at once
+//   /api/leds/levels                   the first host's "<brightness>~<speed>": "175~255"
+// and, for the Pixels window, the hosts one at a time:
+//   /api/leds/hosts                    [{ url: 'http://192.168.1.12:80', name: 'LEDwall' }]
+//   /api/leds/hosts/<name>/status      { effect, state, color, brightness, speed }, or
+//                                      "No answer from <name>"
+//   /api/leds/hosts/<name>/brightness?value=<0-255> · /speed?value=<0-255>   "OK"
+// The Pis install rpi/ledparser.js over this file, with the same routes for their own
+// pixels. The Shuffle list is the same one the Pis pick from.
 const { LED_HOSTS, LED_SHUFFLE } = require('./options');
+const { registerCommandRoute, queryText } = require('./apiroutes');
 
 // Every other device call in the API gives up after 3 s as well.
 const SEND_TIMEOUT = 3000; // in (ms)
 // How long the Control menu waits for the first host to report its level.
 const LEVEL_READ_TIMEOUT = 1500; // in (ms)
-// How long a command waits on the hosts before the page is answered. A host
-// still busy after it is reported as not answering, and its command carries
-// on in the background.
+// How long a command waits on the hosts before the page is answered. A host still
+// busy after it is reported as not answering, and its command carries on in the
+// background.
 const ANSWER_WAIT = 1500; // in (ms)
 
-// The page reads this prefix as "some hosts did not answer" and shows the
-// message (LED_NO_ANSWER in dropdowns.js). The Pis' own replies never start
-// with it.
+// The page reads this prefix as "some hosts did not answer" and shows the message
+// (LED_NO_ANSWER in dropdowns.js). The Pis' own replies never start with it.
 const NO_ANSWER_PREFIX = "No answer from";
 
-// The Pixels window's host list, and its commands for one host, which is
-// named in the second argument as its name in opts.json: its status, and
-// setting its brightness or its speed.
-const HOST_LIST_COMMAND = "fc_host_list";
-const HOST_STATUS_COMMAND = "fc_host_status";
-const HOST_SET_PREFIX = "fc_host_set_"; // followed by the brightness, 0-255
-const HOST_SPEED_SET_PREFIX = "fc_host_speed_set_"; // followed by the speed, 0-255
-
-// What the hosts are sent for the brightness and the speed, followed by _<0-255>.
+// A host's LED routes, below its URL: /api/leds/<route>
+const HOST_LED_PATH = '/api/leds/';
+// The routes sent to the hosts for the brightness and the speed, with ?value=<0-255>.
 // The speed's 255 is real speed and 0 the slowest (rpi/effects/effectspeed.h).
-const LEVEL_SET_COMMAND = "fc_set";
-const SPEED_SET_COMMAND = "fc_speed_set";
+const BRIGHTNESS_ROUTE = "brightness";
+const SPEED_ROUTE = "speed";
+// the route that shows a colour, which is answered at once like the levels
+const COLOR_ROUTE = "color";
 
-// what a host's fc_status (rpi/ledparser.js) may answer
+// what a host's /api/leds/status (rpi/ledparser.js) may answer
 const HOST_STATES = ["off", "active", "paused", "color"];
 const HOST_EFFECT_PATTERN = /^[A-Za-z0-9_-]+$/; // an effect name, as in LED_EFFECTS in html/opts.js
 const HOST_COLOR_PATTERN = /^[0-9A-F]{6}$/;
 const LEVEL_MAX = 255;
+const LEVEL_PATTERN = /^\d+$/;
 // the Control menu's levels from one host: "175~255" (brightness~speed), or "175"
-// from a Pi deployed before the speed
+// from a Pi that gives no speed
 const CONTROL_LEVELS_PATTERN = /^\d+(~\d*)?$/;
 
 // One send queue per host, kept for the life of the API, by host URL.
 const hostLanes = new Map();
 
+// The address of one of a host's LED routes:
+// hostRouteURL(host, 'brightness', '120') -> "http://192.168.1.12:80/api/leds/brightness?value=120"
+function hostRouteURL(host, route, value = '') {
+    const routeURL = `${host.url}${HOST_LED_PATH}${route}`;
+    if (value === '') {
+        return routeURL;
+    }
+    const queryString = new URLSearchParams({ value: value }).toString();
+    return `${routeURL}?${queryString}`;
+}
+
 /**
- * The commands for one host. At most one request is in flight to the host,
- * and at most one command of each kind waits behind it: 'level' for the
- * brightness, 'speed' for the speed, 'scene' for everything else. A newer
- * command replaces the one of its kind that is waiting, so a dragged slider or
- * colour map never builds a queue, the host gets its commands in order, and
- * the last value always lands. A host that is slow or off only holds up its
- * own queue.
+ * The commands for one host. At most one request is in flight to the host, and at
+ * most one command of each kind waits behind it: 'level' for the brightness,
+ * 'speed' for the speed, 'scene' for everything else. A newer command replaces the
+ * one of its kind that is waiting, so a dragged slider or colour map never builds a
+ * queue, the host gets its commands in order, and the last value always lands. A
+ * host that is slow or off only holds up its own queue.
  */
 class HostLane {
     constructor(host) {
         this.host = host;
         this.busy = false;
-        // kind -> { command, value, resolvers }
+        // kind -> { route, value, resolvers }
         this.waiting = new Map();
     }
 
-    // Resolves true once the host has answered the command, or the newer
-    // command that replaced it, and false when it did not answer.
-    send(kind, command, value) {
+    // Resolves true once the host has answered the command, or the newer command
+    // that replaced it, and false when it did not answer.
+    send(kind, route, value) {
         return new Promise(resolve => {
             let resolvers = [resolve];
             const replaced = this.waiting.get(kind);
             if (replaced) {
-                // the replaced command is never sent, so whoever was waiting
-                // on it hears how its replacement went
+                // the replaced command is never sent, so whoever was waiting on it
+                // hears how its replacement went
                 resolvers = replaced.resolvers.concat(resolvers);
             }
-            this.waiting.set(kind, { command, value, resolvers });
+            this.waiting.set(kind, { route, value, resolvers });
             this.drain();
         });
     }
@@ -82,7 +108,7 @@ class HostLane {
         while (this.waiting.size > 0) {
             const [kind, next] = this.waiting.entries().next().value;
             this.waiting.delete(kind);
-            const answered = await this.request(next.command, next.value);
+            const answered = await this.request(next.route, next.value);
             for (const resolve of next.resolvers) {
                 resolve(answered);
             }
@@ -90,9 +116,8 @@ class HostLane {
         this.busy = false;
     }
 
-    async request(command, value) {
-        const query = new URLSearchParams({ var: value, arg: command, action: 'leds' });
-        const url = `${this.host.url}/api?${query}`;
+    async request(route, value) {
+        const url = hostRouteURL(this.host, route, value);
         for (let attempt = 1; attempt <= 2; attempt++) {
             try {
                 const response = await fetch(url, { signal: AbortSignal.timeout(SEND_TIMEOUT) });
@@ -100,9 +125,9 @@ class HostLane {
                 await response.text();
                 return response.ok;
             } catch (error) {
-                // A failure that comes at once, such as a kept-alive
-                // connection the Pi has since closed, is worth one more try.
-                // A host that timed out would only time out again.
+                // A failure that comes at once, such as a kept-alive connection the
+                // Pi has since closed, is worth one more try. A host that timed out
+                // would only time out again.
                 if (error.name === 'TimeoutError') {
                     return false;
                 }
@@ -112,6 +137,7 @@ class HostLane {
     }
 }
 
+// The host's send queue, made on first use: laneFor(host).send('scene', 'stop', '')
 function laneFor(host) {
     let lane = hostLanes.get(host.url);
     if (!lane) {
@@ -122,26 +148,27 @@ function laneFor(host) {
     return lane;
 }
 
-// The queue kind a command waits in: commandKind('fc_set_120') -> 'level',
-// commandKind('fc_speed_set_64') -> 'speed', commandKind('maze') -> 'scene'
-function commandKind(command) {
-    if (command.startsWith(LEVEL_SET_COMMAND)) {
+// The queue kind a route waits in: routeKind('brightness') -> 'level',
+// routeKind('speed') -> 'speed', routeKind('play/maze') -> 'scene'
+function routeKind(route) {
+    if (route === BRIGHTNESS_ROUTE) {
         return "level";
     }
-    if (command.startsWith(SPEED_SET_COMMAND)) {
+    if (route === SPEED_ROUTE) {
         return "speed";
     }
     return "scene";
 }
 
-// Sends one command to every host at once. The brightness, the speed and
-// colours are sent many times a second while they are dragged, so the page is
-// answered at once for those; anything else waits up to ANSWER_WAIT and names
-// the hosts that did not answer.
-async function sendToAllHosts(hosts, command, value) {
-    const kind = commandKind(command);
-    const sends = hosts.map(host => laneFor(host).send(kind, command, value));
-    if (kind !== "scene" || command === "hex") {
+// Sends one route to every host at once. The brightness, the speed and colours are
+// sent many times a second while they are dragged, so the page is answered at once
+// for those; anything else waits up to ANSWER_WAIT and names the hosts that did not
+// answer.
+async function sendToAllHosts(hosts, route, value) {
+    const kind = routeKind(route);
+    const sends = hosts.map(host => laneFor(host).send(kind, route, value));
+    const answeredAtOnce = kind !== "scene" || route === COLOR_ROUTE;
+    if (answeredAtOnce) {
         return "OK";
     }
     let deadline;
@@ -154,15 +181,15 @@ async function sendToAllHosts(hosts, command, value) {
     if (silentHosts.length === 0) {
         return "OK";
     }
-    return `${NO_ANSWER_PREFIX} ${silentHosts.map(host => host.name).join(", ")}`;
+    const silentNames = silentHosts.map(host => host.name).join(", ");
+    return `${NO_ANSWER_PREFIX} ${silentNames}`;
 }
 
 // Asks one host for its brightness and speed and answers them as text,
-// "<brightness>~<speed>", each "0" to "255": "175~255". A Pi deployed before
-// the speed answers the brightness alone, "175". Throws when the host does not
-// answer with a brightness within LEVEL_READ_TIMEOUT.
+// "<brightness>~<speed>", each "0" to "255": "175~255". Throws when the host does
+// not answer with a brightness within LEVEL_READ_TIMEOUT.
 async function readHostLevel(host) {
-    const url = `${host.url}/api?var=&arg=fc_leds&action=leds`;
+    const url = hostRouteURL(host, 'levels');
     const response = await fetch(url, { signal: AbortSignal.timeout(LEVEL_READ_TIMEOUT) });
     const levels = (await response.text()).replace(/[\\"]/g, "").trim();
     if (!response.ok || !CONTROL_LEVELS_PATTERN.test(levels)) {
@@ -183,11 +210,11 @@ function hostLevel(level) {
 // Asks one host what it is showing, how bright and how fast, and answers it
 // checked, so only these values ever reach the page:
 //   { effect: "maze", state: "active", color: null, brightness: 128, speed: 255 }
-// effect and color are null where they do not apply, and speed is null from a
-// Pi that gives none. Throws when the host does not answer with a status and a
+// effect and color are null where they do not apply, and speed is null from a Pi
+// that gives none. Throws when the host does not answer with a status and a
 // brightness within LEVEL_READ_TIMEOUT.
 async function readHostStatus(host) {
-    const url = `${host.url}/api?var=&arg=fc_status&action=leds`;
+    const url = hostRouteURL(host, 'status');
     const response = await fetch(url, { signal: AbortSignal.timeout(LEVEL_READ_TIMEOUT) });
     const status = await response.json();
     if (!response.ok || status === null || typeof status !== 'object') {
@@ -209,9 +236,8 @@ async function readHostStatus(host) {
     return { effect, state: status.state, color, brightness, speed };
 }
 
-// Asks every host for the brightness and speed at once and answers with the
-// first levels that come back, "175~255", so one host that is off does not
-// hold up the menu.
+// Asks every host for the brightness and speed at once and answers with the first
+// levels that come back, "175~255", so one host that is off does not hold up the menu.
 async function readLevel(hosts) {
     const reads = hosts.map(host => readHostLevel(host));
     try {
@@ -221,102 +247,124 @@ async function readLevel(hosts) {
     }
 }
 
-// Reads the status of, or sets the brightness or speed of, the one host named
-// hostName, for the Pixels window, which asks each host on its own so a host
-// that is off only leaves its own box empty.
-//
-// hostCommand(hosts, 'fc_host_status', 'LEDwall')       -> readHostStatus()'s object,
-//                                                          or "No answer from LEDwall"
-// hostCommand(hosts, 'fc_host_set_120', 'LEDwall')      -> "OK" once LEDwall has taken it
-// hostCommand(hosts, 'fc_host_speed_set_64', 'LEDwall') -> "OK" once LEDwall has taken it
-async function hostCommand(hosts, command, hostName) {
+// The host named hostName, or null: findHost(hosts, 'LEDwall')
+function findHost(hosts, hostName) {
     const host = hosts.find(candidate => candidate.name === hostName);
     if (!host) {
+        return null;
+    }
+    return host;
+}
+
+// Reads the status of the one host named hostName, for the Pixels window, which
+// asks each host on its own so a host that is off only leaves its own box empty.
+// readNamedHostStatus(hosts, 'LEDwall') -> readHostStatus()'s object, or "No answer from LEDwall"
+async function readNamedHostStatus(hosts, hostName) {
+    const host = findHost(hosts, hostName);
+    if (host === null) {
         return `no LED host named ${hostName}`;
     }
-    const noAnswer = `${NO_ANSWER_PREFIX} ${host.name}`;
-    if (command === HOST_STATUS_COMMAND) {
-        try {
-            return await readHostStatus(host);
-        } catch (error) {
-            return noAnswer;
-        }
+    try {
+        return await readHostStatus(host);
+    } catch (error) {
+        return `${NO_ANSWER_PREFIX} ${host.name}`;
     }
-    let setPrefix = HOST_SET_PREFIX;
-    let setCommand = LEVEL_SET_COMMAND;
-    if (command.startsWith(HOST_SPEED_SET_PREFIX)) {
-        setPrefix = HOST_SPEED_SET_PREFIX;
-        setCommand = SPEED_SET_COMMAND;
+}
+
+// Sets the brightness or the speed of the one host named hostName, through the
+// host's own queue as the same kind the Control menu's slider sends, so the two
+// never race on one host.
+// setNamedHostLevel(hosts, 'LEDwall', 'brightness', '120') -> "OK" once LEDwall has taken it
+async function setNamedHostLevel(hosts, hostName, levelRoute, level) {
+    const host = findHost(hosts, hostName);
+    if (host === null) {
+        return `no LED host named ${hostName}`;
     }
-    const level = command.slice(setPrefix.length);
-    if (!/^\d+$/.test(level)) {
+    if (!LEVEL_PATTERN.test(level)) {
         return `invalid level ${level}`;
     }
-    // through the host's own queue as the same kind the Control menu's slider
-    // sends, so the two never race on one host
-    const hostSetCommand = `${setCommand}_${level}`;
-    const answered = await laneFor(host).send(commandKind(hostSetCommand), hostSetCommand, "");
+    const kind = routeKind(levelRoute);
+    const answered = await laneFor(host).send(kind, levelRoute, level);
     if (answered) {
         return "OK";
     }
-    return noAnswer;
+    return `${NO_ANSWER_PREFIX} ${host.name}`;
 }
 
-// Picks the Shuffle effect here, so every host plays the same one. Without
-// the list, each host is sent "shuffle" and picks its own.
-function pickShuffleEffect() {
+// Picks the Shuffle effect here, so every host plays the same one, as its play
+// route. Without the list, each host is sent "shuffle" and picks its own.
+function pickShuffleRoute() {
     if (LED_SHUFFLE.length === 0) {
         return "shuffle";
     }
     const randomIndex = Math.floor(Math.random() * LED_SHUFFLE.length);
-    return LED_SHUFFLE[randomIndex];
+    const effect = LED_SHUFFLE[randomIndex];
+    return `play/${effect}`;
 }
 
-/**
- * Sends an LED command to every host in opts.json, or reads the brightness
- * and speed back when varA is "fc_leds". fc_host_list answers the hosts themselves; the
- * other fc_host_ commands reach one host only, named in varB.
- *
- * OPCLEDparser(baseWWW, 'abstract')      -> "OK", or "No answer from LEDwall"
- * OPCLEDparser(baseWWW, 'fc_set_120')    -> "OK" at once
- * OPCLEDparser(baseWWW, 'fc_speed_set_64') -> "OK" at once
- * OPCLEDparser(baseWWW, 'fc_leds')       -> brightness~speed, e.g. "175~255"
- * OPCLEDparser(baseWWW, 'fc_host_list')  -> [{ url: 'http://192.168.1.12:80', name: 'LEDwall' }]
- * OPCLEDparser(baseWWW, 'fc_host_status', 'LEDwall')  -> LEDwall's status object
- * OPCLEDparser(baseWWW, 'fc_host_set_120', 'LEDwall') -> "OK"
- * OPCLEDparser(baseWWW, 'fc_host_speed_set_64', 'LEDwall') -> "OK"
- *
- * @param {string} baseWWW - the web root; not used here, and kept so the call
- *   matches the Pis' rpi/ledparser.js
- * @param {string} varA - the command, or 'fc_leds' to read the level
- * @param {string} varB - the secondary argument, or the host's name
- * @returns {Promise<string|object>}
- */
-async function OPCLEDparser(baseWWW, varA, varB = "") {
+// Runs useHosts(hosts) with the LED hosts, answering when there are none, and any
+// failure, as text:
+// withLedHosts(hosts => readLevel(hosts)) -> "175~255", or "no LED hosts in opts.json"
+async function withLedHosts(useHosts) {
     try {
         const hosts = LED_HOSTS;
-        if (varA === HOST_LIST_COMMAND) {
-            return hosts;
-        }
         if (hosts.length === 0) {
             return "no LED hosts in opts.json";
         }
-        if (varA === "fc_leds") {
-            return await readLevel(hosts);
-        }
-        const isHostCommand = varA === HOST_STATUS_COMMAND || varA.startsWith(HOST_SET_PREFIX)
-            || varA.startsWith(HOST_SPEED_SET_PREFIX);
-        if (isHostCommand) {
-            return await hostCommand(hosts, varA, varB);
-        }
-        let command = varA;
-        if (command === "shuffle") {
-            command = pickShuffleEffect();
-        }
-        return await sendToAllHosts(hosts, command, varB);
+        return await useHosts(hosts);
     } catch (error) {
         return `An error occurred while parsing LED configuration: ${error.message}`;
     }
 }
 
-module.exports = { OPCLEDparser };
+/**
+ * Sends one LED route to every host, as the rooms' scenes do:
+ * sendLedCommand('play/abstract') -> "OK", or "No answer from LEDwall"
+ * sendLedCommand('stop')
+ * @param {string} route - the hosts' route below /api/leds/
+ * @param {string} value - its ?value=, '' for none
+ * @returns {Promise<string>}
+ */
+function sendLedCommand(route, value = '') {
+    return withLedHosts(hosts => sendToAllHosts(hosts, route, value));
+}
+
+// Adds a route below /api/leds/ whose answer uses the hosts (withLedHosts()):
+// registerHostsRoute(app, 'stop', (hosts) => sendToAllHosts(hosts, 'stop', ''))
+function registerHostsRoute(app, route, useHosts) {
+    registerCommandRoute(app, `/api/leds/${route}`, request => {
+        return withLedHosts(hosts => useHosts(hosts, request));
+    });
+}
+
+/**
+ * Adds the LED routes (listed at the top of the file) to the app.
+ * @param {object} app - the express app
+ */
+function registerLedRoutes(app) {
+    registerHostsRoute(app, 'play/:effect', (hosts, request) => {
+        const route = `play/${request.params.effect}`;
+        return sendToAllHosts(hosts, route, queryText(request, 'value'));
+    });
+    registerHostsRoute(app, 'shuffle', (hosts, request) => {
+        return sendToAllHosts(hosts, pickShuffleRoute(), queryText(request, 'value'));
+    });
+    ['stop', 'pause', COLOR_ROUTE, BRIGHTNESS_ROUTE, SPEED_ROUTE].forEach(route => {
+        registerHostsRoute(app, route, (hosts, request) => {
+            return sendToAllHosts(hosts, route, queryText(request, 'value'));
+        });
+    });
+    registerHostsRoute(app, 'levels', hosts => readLevel(hosts));
+    // the host list is answered even when it is empty
+    registerCommandRoute(app, '/api/leds/hosts', () => LED_HOSTS);
+    registerHostsRoute(app, 'hosts/:name/status', (hosts, request) => {
+        return readNamedHostStatus(hosts, request.params.name);
+    });
+    [BRIGHTNESS_ROUTE, SPEED_ROUTE].forEach(levelRoute => {
+        registerHostsRoute(app, `hosts/:name/${levelRoute}`, (hosts, request) => {
+            return setNamedHostLevel(hosts, request.params.name, levelRoute, queryText(request, 'value'));
+        });
+    });
+}
+
+module.exports = { registerLedRoutes, sendLedCommand };

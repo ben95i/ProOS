@@ -1,9 +1,24 @@
-// The LED commands of a LED Pi, passed on to pixelserver (rpi/effects/pixelserver.cpp),
-// which runs the effects and the videos, keeps what the pixels show, and holds the
-// brightness and the speed. Its control API is on 127.0.0.1:7892 (controlserver.h).
-// The effects Shuffle picks from, as opts.json lists them. The server picks
-// from the same list in its own copy, so both pick from one list.
+//// Automate API - LED Pixels (Pi) ////
+//
+// A Pi's LED routes, every one a GET answered as JSON (apiroutes.js), passed on to
+// pixelserver (rpi/effects/pixelserver.cpp), which runs the effects and the videos,
+// keeps what the pixels show, and holds the brightness and the speed. Its control
+// API is on 127.0.0.1:7892 (controlserver.h). The server sends every LED host the
+// same routes (www/nodeapi/ledparser.js), which this file replaces on a Pi:
+//   /api/leds/play/<effect>[?value=]   plays an effect or a video, or with textscroll
+//                                      the text scroller (its settings in value):
+//                                      "Binary Effect: maze"
+//   /api/leds/shuffle                  plays one effect from ledShuffle in opts.json
+//   /api/leds/stop · /api/leds/pause   stops or pauses the pixels
+//   /api/leds/color?value=<RRGGBB>     shows a colour: "Set Color to #: ff8800"
+//   /api/leds/brightness?value=<0-255> · /api/leds/speed?value=<0-255>
+//                                      "fc ok", or "fc error"; the speed's 255 is
+//                                      real speed and 0 the slowest
+//   /api/leds/levels                   "<brightness>~<speed>": "175~255"
+//   /api/leds/status                   { effect, state, color, brightness, speed }
+// The effects Shuffle picks from are the same list the server picks from.
 const { LED_SHUFFLE } = require('./options');
+const { registerCommandRoute, queryText } = require('./apiroutes');
 
 const PIXELSERVER_URL = "http://127.0.0.1:7892";
 // Long enough for a switch, which waits for the effect before to stop.
@@ -11,19 +26,20 @@ const PIXELSERVER_TIMEOUT = 3000; // in (ms)
 const PIXELSERVER_DOWN = "pixelserver not answering";
 const LEVEL_PATTERN = /^\d+$/;
 
-// What fc_status answers while pixelserver does not answer.
+// What the status route answers while pixelserver does not answer.
 const STATUS_UNKNOWN = { effect: null, state: "off", color: null, brightness: null, speed: null };
 
-// pixelserver's levels, each 0-255, set with <parameter>=. The speed's top, 255,
-// is real speed and 0 the slowest (rpi/effects/effectspeed.h).
+// pixelserver's levels, each 0-255, set with <parameter>=. The speed's top, 255, is
+// real speed and 0 the slowest (rpi/effects/effectspeed.h).
 const LEVEL_PARAMETERS = {
     brightness: "b",
     speed: "s"
 };
 
-// the brightness's and the speed's set commands, each followed by _<level>
-const BRIGHTNESS_SET_MARKER = 'fc_set';
-const SPEED_SET_MARKER = 'fc_speed_set';
+// the effect name pixelserver shows a colour under
+const COLOR_EFFECT = "hex";
+// the effect whose value holds the text scroller's settings
+const TEXT_SCROLL_EFFECT = "textscroll";
 
 function logInternalError(functionName, errorMessage, identifier) {
     console.error(`${functionName}: ${errorMessage}, ${identifier}`);
@@ -35,7 +51,8 @@ function logInternalError(functionName, errorMessage, identifier) {
 async function askPixelserver(route, queryValues = null) {
     let requestUrl = `${PIXELSERVER_URL}${route}`;
     if (queryValues !== null) {
-        requestUrl = `${requestUrl}?${new URLSearchParams(queryValues).toString()}`;
+        const queryString = new URLSearchParams(queryValues).toString();
+        requestUrl = `${requestUrl}?${queryString}`;
     }
     try {
         const pixelserverResponse = await fetch(requestUrl, { signal: AbortSignal.timeout(PIXELSERVER_TIMEOUT) });
@@ -44,6 +61,16 @@ async function askPixelserver(route, queryValues = null) {
         logInternalError("askPixelserver", "no answer", route);
         return null;
     }
+}
+
+// Asks pixelserver for a control route and answers its reply, or PIXELSERVER_DOWN:
+// controlPixels("/stop") -> "stopped"
+async function controlPixels(route, queryValues = null) {
+    const controlReply = await askPixelserver(route, queryValues);
+    if (controlReply === null) {
+        return PIXELSERVER_DOWN;
+    }
+    return controlReply;
 }
 
 // Sets one level: setLevel(LEVEL_PARAMETERS.speed, "64") -> "fc ok",
@@ -103,68 +130,58 @@ function textScrollValues(encodedSettings) {
     };
 }
 
-// Splits a command at a marker it keeps:
-// parseInputData('fc_set_120') -> { var1: 'fc_set', var2: '120' }
-// parseInputData('maze')       -> { var1: 'maze', var2: '' }
-function parseInputData(input, marker = BRIGHTNESS_SET_MARKER) {
-  const idx = input.indexOf(marker);
-  if (idx !== -1) {
-    const var1 = input.slice(0, idx + marker.length);       // includes marker
-    const var2 = input.slice(idx + marker.length + 1);      // skip marker + "_"
-    return { var1, var2 };
-  }
-  return { var1: input, var2: '' };
+// Plays an effect, a video of that name, or a colour (COLOR_EFFECT with its colour):
+// pixelserver tells them apart. The text scroller's value is its settings.
+// playEffect("maze") -> "Binary Effect: maze"
+// playEffect("hex", "ff8800") -> "Set Color to #: ff8800"
+async function playEffect(effect, value = "") {
+    if (effect === "") {
+        return "no effect command";
+    }
+    let playValues = { name: effect, color: value };
+    if (effect === TEXT_SCROLL_EFFECT) {
+        playValues = { name: effect, ...textScrollValues(value) };
+    }
+    return await controlPixels("/play", playValues);
 }
 
-// Runs one LED command and answers as the website expects:
-//   OPCLEDparser(baseWWW, "maze")            -> "Binary Effect: maze"
-//   OPCLEDparser(baseWWW, "hex", "ff8800")   -> "Set Color to #: ff8800"
-//   OPCLEDparser(baseWWW, "fc_set_120")      -> "fc ok"
-//   OPCLEDparser(baseWWW, "fc_status")       -> { effect, state, color, brightness, speed }
-async function OPCLEDparser(baseWWW, CommandIn = "", secondaryArgument = "") {
-    const parsedOut = parseInputData(CommandIn);
-    const effectCommand = parsedOut.var1;
-
-    if (effectCommand === "") return "no effect command";
-
-    if (effectCommand === "pause" || effectCommand === "stop") {
-        const controlReply = await askPixelserver(`/${effectCommand}`);
-        return controlReply === null ? PIXELSERVER_DOWN : controlReply;
+/**
+ * Plays one effect from ledShuffle in opts.json, as the LEDwall's front button does:
+ * shuffleLeds() -> "Binary Effect: noise", or "shuffle error" with no list.
+ * @param {string} value - passed on with the effect, '' for none
+ * @returns {Promise<string>}
+ */
+async function shuffleLeds(value = "") {
+    if (LED_SHUFFLE.length === 0) {
+        return "shuffle error";
     }
-
-    if (effectCommand === "fc_status") {
-        return await readLedStatus();
-    }
-
-    // fc_leds -> "175~255" (brightness~speed); fc_set_<0-255> sets the brightness
-    if (effectCommand === "fc_leds") {
-        return await readControlLevels();
-    }
-    if (effectCommand === BRIGHTNESS_SET_MARKER) {
-        return await setLevel(LEVEL_PARAMETERS.brightness, parsedOut.var2);
-    }
-    // fc_speed_set_<0-255> sets the effect speed, 255 real speed
-    const speedCommand = parseInputData(CommandIn, SPEED_SET_MARKER);
-    if (speedCommand.var1 === SPEED_SET_MARKER) {
-        return await setLevel(LEVEL_PARAMETERS.speed, speedCommand.var2);
-    }
-
-    if (effectCommand === "shuffle") {
-        if (LED_SHUFFLE.length === 0) {
-            return "shuffle error";
-        }
-        const randomIndex = Math.floor(Math.random() * LED_SHUFFLE.length);
-        const selectedEffect = LED_SHUFFLE[randomIndex];
-        return await OPCLEDparser(baseWWW, selectedEffect, secondaryArgument);
-    }
-
-    // A video of that name, an effect, or hex with its colour: pixelserver tells them apart.
-    let playValues = { name: effectCommand, color: secondaryArgument };
-    if (effectCommand === "textscroll") {
-        playValues = { name: effectCommand, ...textScrollValues(secondaryArgument) };
-    }
-    const playReply = await askPixelserver("/play", playValues);
-    return playReply === null ? PIXELSERVER_DOWN : playReply;
+    const randomIndex = Math.floor(Math.random() * LED_SHUFFLE.length);
+    const selectedEffect = LED_SHUFFLE[randomIndex];
+    return await playEffect(selectedEffect, value);
 }
 
-module.exports = { OPCLEDparser };
+/**
+ * Adds the LED routes (listed at the top of the file) to the app.
+ * @param {object} app - the express app
+ */
+function registerLedRoutes(app) {
+    registerCommandRoute(app, '/api/leds/play/:effect', request => {
+        return playEffect(request.params.effect, queryText(request, 'value'));
+    });
+    registerCommandRoute(app, '/api/leds/shuffle', request => shuffleLeds(queryText(request, 'value')));
+    registerCommandRoute(app, '/api/leds/stop', () => controlPixels("/stop"));
+    registerCommandRoute(app, '/api/leds/pause', () => controlPixels("/pause"));
+    registerCommandRoute(app, '/api/leds/color', request => {
+        return playEffect(COLOR_EFFECT, queryText(request, 'value'));
+    });
+    registerCommandRoute(app, '/api/leds/brightness', request => {
+        return setLevel(LEVEL_PARAMETERS.brightness, queryText(request, 'value'));
+    });
+    registerCommandRoute(app, '/api/leds/speed', request => {
+        return setLevel(LEVEL_PARAMETERS.speed, queryText(request, 'value'));
+    });
+    registerCommandRoute(app, '/api/leds/levels', () => readControlLevels());
+    registerCommandRoute(app, '/api/leds/status', () => readLedStatus());
+}
+
+module.exports = { registerLedRoutes, shuffleLeds };

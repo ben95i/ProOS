@@ -337,7 +337,11 @@ rm -f /etc/sudoers.d/www-nopasswd
 rm -f /etc/sudoers.d/www-mod-nopasswd
 rm -f /etc/sudoers.d/nobody-perms
 sh -c "touch /etc/sudoers.d/www-perms"
-sh -c "echo \"$WWW_NAME ALL=(root) NOPASSWD:/opt/rpi/servercmds.sh\" >> /etc/sudoers.d/www-perms"
+## the Wi-Fi selector's commands, run by the node API (controller.js), each with its arguments
+sh -c "echo \"$WWW_NAME ALL=(root) NOPASSWD:/etc/netmode.sh wifilist\" >> /etc/sudoers.d/www-perms"
+sh -c "echo \"$WWW_NAME ALL=(root) NOPASSWD:/etc/netmode.sh wifistatus\" >> /etc/sudoers.d/www-perms"
+sh -c "echo \"$WWW_NAME ALL=(root) NOPASSWD:/etc/netmode.sh apd\" >> /etc/sudoers.d/www-perms"
+sh -c "echo \"$WWW_NAME ALL=(root) NOPASSWD:/usr/bin/systemd-cat -t netmode /etc/netmode.sh join\" >> /etc/sudoers.d/www-perms"
 sh -c "echo \"$WWW_NAME ALL=(root) NOPASSWD:/opt/rpi/relaxrun.sh\" >> /etc/sudoers.d/www-perms"
 chown root:root /etc/sudoers.d/www-perms
 chmod u=rwx,g=rx,o=rx /etc/sudoers.d/www-perms
@@ -524,6 +528,10 @@ systemctl start man-db.service
 ## Restart Web Server
 systemctl restart lighttpd
 systemctl restart nodeapi
+
+## Remove programs no longer deployed (rpi/ is copied without deleting): the node
+## API's controller.js now runs the Wi-Fi selector's commands itself
+rm -f /opt/rpi/servercmds.sh
 
 ## Set Permissions
 chmod -R +x /opt/rpi

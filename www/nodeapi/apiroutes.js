@@ -1,0 +1,77 @@
+//// Automate API - Command Routes ////
+//
+// The one way a command route is added, on the server, on every Pi (rpi/controller.js
+// and each module's custom.js) and for the LED routes (ledparser.js):
+//   registerCommandRoute(app, '/api/livingrm/stereo/:command', request => …)
+// Every route is a GET. Its path values and query values must be API text (the
+// characters below; free text comes as URL-safe base64 with @ for =), or the request
+// is answered 400 with the values that failed. The answer is sent as JSON with 200,
+// a command's own failure included (as text), an UnknownCommandError as 404, and
+// any other exception as 500.
+
+// what a path or query value may hold
+const API_TEXT_PATTERN = /^[A-Za-z0-9_.#%@&-]*$/;
+
+// Thrown by a route's answer when its path names nothing the route knows:
+// throw new UnknownCommandError('no scene named party') -> 404 "no scene named party"
+class UnknownCommandError extends Error {}
+
+// The values of one request location that are not API text, as
+// express-validator listed them: invalidValues({ value: 'a b' }, 'query')
+// -> [{ type: 'field', location: 'query', path: 'value', value: 'a b', msg: 'Invalid value' }]
+function invalidValues(values, location) {
+    const failures = [];
+    for (const [name, value] of Object.entries(values)) {
+        let texts = [value];
+        if (Array.isArray(value)) {
+            texts = value;
+        }
+        const allText = texts.every(text => typeof text === 'string' && API_TEXT_PATTERN.test(text));
+        if (!allText) {
+            failures.push({ type: 'field', location: location, path: name, value: value, msg: 'Invalid value' });
+        }
+    }
+    return failures;
+}
+
+// A query value as text, or '' when it is missing or given more than once:
+// queryText(request, 'value') -> '120'
+function queryText(request, name) {
+    const value = request.query[name];
+    if (typeof value !== 'string') {
+        return '';
+    }
+    return value;
+}
+
+/**
+ * Adds GET routePath to the app, answered by answerRequest(request) (a value or a
+ * promise of one), sent as JSON.
+ *
+ * registerCommandRoute(app, '/api/leds/brightness', request => setBrightness(queryText(request, 'value')))
+ *
+ * @param {object} app - the express app
+ * @param {string} routePath - the route, with :name for path values
+ * @param {function} answerRequest - answers the request
+ */
+function registerCommandRoute(app, routePath, answerRequest) {
+    app.get(routePath, async (request, response) => {
+        const pathFailures = invalidValues(request.params, 'params');
+        const queryFailures = invalidValues(request.query, 'query');
+        const failures = pathFailures.concat(queryFailures);
+        if (failures.length > 0) {
+            return response.status(400).json({ errors: failures });
+        }
+        try {
+            const answer = await answerRequest(request);
+            response.status(200).json(answer);
+        } catch (error) {
+            if (error instanceof UnknownCommandError) {
+                return response.status(404).json(error.message);
+            }
+            response.status(500).json(`internal server error: ${error.message}`);
+        }
+    });
+}
+
+module.exports = { registerCommandRoute, queryText, UnknownCommandError, API_TEXT_PATTERN };

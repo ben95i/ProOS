@@ -6,7 +6,7 @@ Conflicts=shutdown.target
 User=www-data
 Type=simple
 Environment="NODE_ENV=production"
-ExecStart=/usr/bin/node server-min.js
+ExecStart=/usr/bin/node controller.js
 WorkingDirectory=/opt/nodeapi
 Restart=always
 RestartSec=10

@@ -219,5 +219,5 @@ export default class ToggleSwitch {
 
 // default action for a menu toggle: sends the command to the device
 export function toggleSwitchCallback(payload) {
-  sendCmd('main', payload.host, payload.cmd);
+  sendCmd(payload.host, payload.cmd);
 }

@@ -124,7 +124,7 @@ export default class WeatherWidget {
     this.lastReadTime = Date.now();
     this._setSpinner(true);
     // a failure is logged by sendCmd() and shown on the icon, with no popup
-    const data = await sendCmd('main', 'weather', '', { quiet: true });
+    const data = await sendCmd('weather', '', '', { quiet: true });
     if (this._stale(gen)) return;
     if (data === null) {
       this._setSpinner(false);

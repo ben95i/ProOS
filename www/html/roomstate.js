@@ -1,5 +1,5 @@
 // Automate - room status light in the title bar and the device list behind it.
-// new RoomStateManager('status_anchor', onHvac); showRoomState() reads the room and re-arms
+// new RoomStateManager('status_anchor', onHvac, roomRoute); showRoomState() reads the room and re-arms
 // every REFRESH_INTERVAL seconds, hideRoomState() stops, destroy() ends the instance. Each
 // read hands onHvac the reply's HVAC field ({ running, sensor, reply }), or null when the
 // read failed.
@@ -15,9 +15,11 @@ const LIGHT_ID = 'trafficLightIcon';
 export default class RoomStateManager {
 
   // draws the light into its container
-  constructor(containerId, onHvac) {
+  constructor(containerId, onHvac, roomRoute) {
     this.container = document.getElementById(containerId);
     this.onHvac = onHvac;
+    // () => the API route of the room on screen ('livingrm'), its status at /api/<room>/status
+    this.roomRoute = roomRoute;
     this.timerID = null;
     this.isRunning = false;
     // set by destroy(); a late response is dropped instead of re-arming the refresh
@@ -95,8 +97,7 @@ export default class RoomStateManager {
     this.setRefreshing(true);
     try {
       // the light turns red on a failure, so no popup as well
-      const resp = await sendCmd('main', App.currentRoom + 'status', '',
-        { quiet: true });
+      const resp = await sendCmd(this.roomRoute(), 'status', '', { quiet: true });
       // isRunning belongs to whoever replaced this request
       if (this.stale(gen)) {
         return;

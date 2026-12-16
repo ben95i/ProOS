@@ -10,18 +10,19 @@ import { removeDropdowns, spinnerIds, SLIDER_MS, PIXELS_SLIDERS,
   PIXELS_SPEED_REAL } from './dropdowns.js';
 import { LED_EFFECTS } from './opts.js';
 
-// The LED hosts, from the API's opts.json, the list every LED command goes to:
-//   fc_host_list -> [{ url: 'http://192.168.1.12:80', name: 'LEDwall' }]
-const PIXELS_LIST_CMD = 'fc_host_list';
+// The LED hosts, from the API's opts.json, the list every LED command goes to, and
+// their routes (nodeapi/ledparser.js):
+//   /api/leds/hosts -> [{ url: 'http://192.168.1.12:80', name: 'LEDwall' }]
+const PIXELS_ROUTE = 'leds';
+const PIXELS_LIST_CMD = 'hosts';
 // effect -> its name in the Animated menu: 'maze' => 'Maze'
 const PIXELS_EFFECT_NAMES = new Map(LED_EFFECTS);
 
-// One host's commands (nodeapi/ledparser.js), with its name as the second argument:
-//   fc_host_status -> { effect: "maze", state: "active", color: null, brightness: 128,
-//                       speed: 255 }
-//   fc_host_set_120 -> "OK" (the brightness), fc_host_speed_set_64 -> "OK" (the speed)
+// One host's routes, below /api/leds/hosts/<name>/:
+//   status -> { effect: "maze", state: "active", color: null, brightness: 128, speed: 255 }
+//   brightness?value=120 -> "OK", speed?value=64 -> "OK"
 // Anything else means the host did not answer. speed is null from a Pi deployed before it.
-const PIXELS_STATUS_CMD = 'fc_host_status';
+const PIXELS_STATUS_CMD = 'status';
 const PIXELS_SET_OK = 'OK';
 
 const PIXELS_PROMPT_ID = 'pixels__prompt';
@@ -62,23 +63,28 @@ const PIXELS_LEVEL_MIN = 0;
 const PIXELS_LEVEL_MAX = 255;
 const PIXELS_LEVEL_STEP = 1;
 
-// Each host's sliders, in box order: the status field it shows, the command that sets it
-// (<setCommand>_<level>), and where it rests while the host gives no level. Labels and
+// Each host's sliders, in box order: the status field it shows, the host's route that
+// sets it (<setCommand>?value=<level>), and where it rests while the host gives no level. Labels and
 // thumb icons are the Control menu's (PIXELS_SLIDERS in dropdowns.js).
 const PIXELS_LEVELS = [
   {
     key: 'brightness',
-    setCommand: 'fc_host_set',
+    setCommand: 'brightness',
     noLevel: PIXELS_LEVEL_MIN,
     slider: PIXELS_SLIDERS.brightness
   },
   {
     key: 'speed',
-    setCommand: 'fc_host_speed_set',
+    setCommand: 'speed',
     noLevel: PIXELS_SPEED_REAL,
     slider: PIXELS_SLIDERS.speed
   }
 ];
+
+// One host's route: pixelsHostRoute('LEDwall') -> 'leds/hosts/LEDwall'
+function pixelsHostRoute(hostName) {
+  return `${PIXELS_ROUTE}/${PIXELS_LIST_CMD}/${encodeURIComponent(hostName)}`;
+}
 
 // Opens the window and asks every host for its status.
 export function openPixelsWindow() {
@@ -115,7 +121,7 @@ export function openPixelsWindow() {
     loadSeq: 0,
     // one throttle serves every slider, as only one can be dragged at a time
     sendLevel: requestThrottle((hostName, setCommand, level) => {
-      sendCmd('leds', `${setCommand}_${level}`, hostName);
+      sendCmd(pixelsHostRoute(hostName), setCommand, level);
     }, SLIDER_MS),
     // set on close; a late reply is dropped
     closed: false
@@ -158,7 +164,7 @@ async function pixelsLoadHosts(pixelsWindow) {
     pixelsShowMessage(pixelsWindow, PIXELS_LOADING, false);
   }
   pixelsShowRefreshing(pixelsWindow, true);
-  const hostList = await sendCmd('leds', PIXELS_LIST_CMD);
+  const hostList = await sendCmd(PIXELS_ROUTE, PIXELS_LIST_CMD);
   if (pixelsWindow.closed === true || sequence !== pixelsWindow.loadSeq) {
     return;
   }
@@ -443,7 +449,7 @@ function pixelsShowState(pixelsWindow, hostControls, status) {
 async function pixelsReadStatus(pixelsWindow, hostControls) {
   hostControls.readSeq += 1;
   const sequence = hostControls.readSeq;
-  const reply = await sendCmd('leds', PIXELS_STATUS_CMD, hostControls.name);
+  const reply = await sendCmd(pixelsHostRoute(hostControls.name), PIXELS_STATUS_CMD);
   // closed, or a later Refresh has asked again
   if (pixelsWindow.closed === true || sequence !== hostControls.readSeq) {
     return;
@@ -462,7 +468,7 @@ async function pixelsSaveLevel(pixelsWindow, hostControls, levelControls, level)
   levelControls.saveSeq += 1;
   const sequence = levelControls.saveSeq;
   const setCommand = levelControls.level.setCommand;
-  const reply = await sendCmd('leds', `${setCommand}_${level}`, hostControls.name);
+  const reply = await sendCmd(pixelsHostRoute(hostControls.name), setCommand, level);
   if (pixelsWindow.closed === true || sequence !== levelControls.saveSeq) {
     return;
   }

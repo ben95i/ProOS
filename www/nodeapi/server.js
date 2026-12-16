@@ -1,14 +1,16 @@
 //// Automate REST API ////
 // by Ben Provenzano III //
 //
-// Main routes:
-//   GET  /api?action=&arg=&var=   device commands, answered as JSON
+// The app, its file routes and the routes of every module, all under /api:
 //   GET  /api/read?file=&folder=  a saved file or a command's output (ram/store/), or one of
 //                                 the page's edit locks (folder=locks), as JSON text
 //   POST /api/write?file=&folder= writes a saved file or an edit lock (text/plain body)
+//   GET  /api/<room>/…, /api/scenes/…, /api/weather, /api/sitelookup
+//                                 the command routes (controller.js; on a Pi, rpi/controller.js)
+//   GET  /api/leds/…              the LED pixels (ledparser.js; on a Pi, rpi/ledparser.js)
 //   GET  /api/camera/<name>       live camera stream (camstream.js)
 //   GET  /api/svrcmd?cmd=&out=    a server command, its output streamed (svrcmd.js)
-//   GET  /api/vms/status           the Proxmox guests, and POST /api/vms/<action>/<id> (vms.js)
+//   GET  /api/vms/status          the Proxmox guests, and POST /api/vms/<action>/<id> (vms.js)
 //   GET  /api/sysinfo             this device's OS, CPU, memory and uptime (sysinfo.js)
 
 const os = require('os');
@@ -16,8 +18,8 @@ const path = require('path');
 const express = require('express');
 const { readFileSync, writeFile } = require('fs');
 const { query, validationResult } = require('express-validator');
-const { executeMain } = require('./controller');
-const { OPCLEDparser } = require('./ledparser');
+const { registerCommandRoutes } = require('./controller');
+const { registerLedRoutes } = require('./ledparser');
 const { registerUploadRoutes } = require('./upload');
 const { registerCameraRoutes } = require('./camstream');
 const { registerNetscanRoutes } = require('./netscan');
@@ -29,6 +31,7 @@ const { registerPveStatusRoutes } = require('./pvestatus');
 const { registerSvrCmdRoutes } = require('./svrcmd');
 const { registerSysinfoRoutes } = require('./sysinfo');
 const { STORE_DIR, LOCKS_DIR } = require('./ramdisk');
+const { API_TEXT_PATTERN } = require('./apiroutes');
 
 const app = express();
 
@@ -37,8 +40,6 @@ app.use(express.json({ limit: '5mb' }));
 const hostname = os.hostname();
 const httpPort = 3000;
 const maxReadSize = 256 * 256;
-const regex = /^[A-Za-z0-9_.#%@&-]*$/;
-const baseWWW = '/var/www/html';
 // files the page writes but /api/read never answers: the passphrases the host's jobs
 // read (the backup drives' key, the Archive's gocryptfs passfile)
 const UNREADABLE_FILES = ['bkppwd', 'fusearch'];
@@ -76,38 +77,9 @@ const badRequest = (req, res) => {
     return res.status(400).json({ errors: errs.array() });
 };
 
-app.get('/api', [
-    query('action').notEmpty().matches(regex),
-    query('arg').optional().matches(regex),
-    query('var').optional().matches(regex)
-], async (req, res) => {
-    const action = req.query.action;
-    const arg1 = req.query.arg || "";
-    const arg2 = req.query.var || "";
-    try {
-        if (badRequest(req, res)) return;
-        let respout;
-        if (action === 'main') {
-            if (arg1 === 'leds') {
-                respout = await OPCLEDparser(baseWWW, arg2);
-            } else {
-                respout = await executeMain(baseWWW, arg1, arg2);
-            }
-            return res.status(200).json(respout);
-        }
-        if (action === 'leds') {
-            respout = await OPCLEDparser(baseWWW, arg1, arg2);
-            return res.status(200).json(respout);
-        }
-        return res.status(400).json(`invalid action`);
-    } catch (err) {
-        res.status(500).json(`internal server error: ${err.message}`);
-    }
-});
-
 app.get('/api/read', [
-    query('file').notEmpty().matches(regex),
-    query('folder').optional().matches(regex)
+    query('file').notEmpty().matches(API_TEXT_PATTERN),
+    query('folder').optional().matches(API_TEXT_PATTERN)
 ], (req, res) => {
     try {
         if (badRequest(req, res)) return;
@@ -126,8 +98,8 @@ app.get('/api/read', [
 });
 
 app.post('/api/write', express.text({ type: '*/*', limit: '5mb' }), [
-    query('file').notEmpty().matches(regex),
-    query('folder').optional().matches(regex)
+    query('file').notEmpty().matches(API_TEXT_PATTERN),
+    query('folder').optional().matches(API_TEXT_PATTERN)
 ], (req, res) => {
     try {
         if (badRequest(req, res)) return;
@@ -149,6 +121,8 @@ app.post('/api/write', express.text({ type: '*/*', limit: '5mb' }), [
 });
 
 app.use(express.json({ limit: '1mb' }));
+registerCommandRoutes(app);
+registerLedRoutes(app);
 registerUploadRoutes(app);
 registerCameraRoutes(app);
 registerNetscanRoutes(app);

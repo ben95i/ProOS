@@ -28,21 +28,13 @@ export function showColorPrompt(startHex, onColorChange, options) {
   App.colorPrompt = colorPrompt;
 }
 
-// Opens the prompt for a device and sends each colour picked: main / command /
-// <argument>_<hex>, or with threeArguments command / argument / <hex>.
-// openColorPrompt('brxmit', 'bed_leds_hex_set', 'Bed Lights')
-// openColorPrompt('leds', 'hex', 'Pixels', true)
-export function openColorPrompt(command, argument, title, threeArguments = false) {
+// Opens the prompt for a device and sends each colour picked, RRGGBB as the value of
+// the command on the device's route (/api/<route>/<command>?value=<RRGGBB>).
+// openColorPrompt('bedrm/bed', 'bed_leds_hex_set', 'Bed Lights')
+// openColorPrompt('leds', 'color', 'Pixels')
+export function openColorPrompt(route, command, title) {
   showColorPrompt('#000000', (strippedHex) => {
-    let action = 'main';
-    let firstArgument = command;
-    let secondArgument = `${argument}_${strippedHex}`;
-    if (threeArguments === true) {
-      action = command;
-      firstArgument = argument;
-      secondArgument = strippedHex;
-    }
-    sendCmd(action, firstArgument, secondArgument);
+    sendCmd(route, command, strippedHex);
   }, {
     name: title
   });

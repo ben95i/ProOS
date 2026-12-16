@@ -11,20 +11,28 @@ import { showPowerMenu, powerButtonTemplate, powerListeners, spinnerIds, showDyn
 // the colour picker, loaded by its first use
 const loadColorPrompt = onDemandModule(() => import('./colorprompt.js'), 'the colour picker');
 
-// the room transmitter, and the Bedroom Pi that drives the amp
-const BEDROOM_TARGET = 'brxmit';
-const BEDROOM_AMP_TARGET = 'brpi';
+// The room's API routes (nodeapi/bedrm.js), one per device below /api/bedrm/: the hub's
+// relays and temperature, the bed's motor and lights, the PC, the amp (on the Bedroom Pi)
+// and the relax sounds
+const ROOM_API_NAME = 'bedrm';
+const HUB_ROUTE = `${ROOM_API_NAME}/hub`;
+const BED_ROUTE = `${ROOM_API_NAME}/bed`;
+const PC_ROUTE = `${ROOM_API_NAME}/pc`;
+const AMP_ROUTE = `${ROOM_API_NAME}/amp`;
+const RELAX_ROUTE = `${ROOM_API_NAME}/relax`;
 
-// The room's config. key names its API commands (brstatus, bron, broff); the amp counts
-// its volume 0-192. climate, set, makes the room a source in the temperature window's
-// Source menu: the hub's temperature~humidity.
+// The room's config. key names the room on the page; apiName its routes (its status at
+// /api/bedrm/status, its scenes below /api/bedrm/scenes/). The amp counts its volume
+// 0-192. climate, set, makes the room a source in the temperature window's Source menu:
+// the hub's temperature~humidity.
 export const BEDROOM_CONFIG = {
   key: 'br',
+  apiName: ROOM_API_NAME,
   name: 'Bedroom',
   icon: 'fad fa-bed',
-  voltarget: BEDROOM_AMP_TARGET,
+  voltarget: AMP_ROUTE,
   volmax: 192,
-  climate: { target: BEDROOM_TARGET, cmd: 'roomth', fields: [0, 1] },
+  climate: { target: HUB_ROUTE, cmd: 'roomth', fields: [0, 1] },
   template: bedroomGridTemplate
 };
 
@@ -91,16 +99,17 @@ function bedroomGridTemplate() {
 </div>`;
 }
 registerListeners({
-  'btn-menu-br-bed':      () => showPowerMenu(BEDROOM_TARGET, BED_LEDS_MENU),
+  'btn-menu-br-bed':      () => showPowerMenu(BED_ROUTE, BED_LEDS_MENU),
   'btn-bed-adjprompt':    () => bedPrompt(),
   'bed_leds-colorprompt': () => openBedColors(),
-  'bed_leds-rainbow':     () => sendCmd('main', BEDROOM_TARGET, 'bed_leds_rb'),
-  'bed_leds-colorcycle':  () => sendCmd('main', BEDROOM_TARGET, 'bed_leds_cy'),
-  'bed_leds-sweep':       () => sendCmd('main', BEDROOM_TARGET, 'bed_leds_sw'),
-  'btn-dyn-relaxmenu':    () => showDynAPIMenu('relaxmenu'),
+  'bed_leds-rainbow':     () => sendCmd(BED_ROUTE, 'bed_leds_rb'),
+  'bed_leds-colorcycle':  () => sendCmd(BED_ROUTE, 'bed_leds_cy'),
+  'bed_leds-sweep':       () => sendCmd(BED_ROUTE, 'bed_leds_sw'),
+  'btn-dyn-relaxmenu':    () => showDynAPIMenu('relaxmenu', RELAX_ROUTE, 'menu'),
   'btn-show-br-amp':      () => showBedroomAmpInput(),
-  ...powerListeners(BEDROOM_TARGET, ['brlamp1', 'brtv', 'brpc', 'brmacs', 'retropi']),
-  ...powerListeners(BEDROOM_AMP_TARGET, ['ampstate'])
+  ...powerListeners(HUB_ROUTE, ['brlamp1', 'brtv', 'brmacs', 'retropi']),
+  ...powerListeners(PC_ROUTE, ['brpc']),
+  ...powerListeners(AMP_ROUTE, ['ampstate'])
 });
 registerListeners(volumeButtonListeners(BEDROOM_CONFIG));
 
@@ -108,7 +117,7 @@ registerListeners(volumeButtonListeners(BEDROOM_CONFIG));
 async function openBedColors() {
   const colorPromptModule = await loadColorPrompt();
   if (colorPromptModule) {
-    colorPromptModule.openColorPrompt(BEDROOM_TARGET, 'bed_leds_hex_set', 'Bed Lights');
+    colorPromptModule.openColorPrompt(BED_ROUTE, 'bed_leds_hex_set', 'Bed Lights');
   }
 }
 
@@ -116,7 +125,7 @@ async function openBedColors() {
 function showBedroomAmpInput() {
   showInputMenu({
     menu: BEDROOM_INPUT_MENU,
-    target: BEDROOM_AMP_TARGET,
+    target: AMP_ROUTE,
     cmd: 'inputstate',
     spinner: BEDROOM_INPUT_SPINNER,
     offCode: BEDROOM_AMP_OFF_CODE,
@@ -132,11 +141,11 @@ const BED_PROMPT_ID = 'bed__prompt';
 
 // separate throttles, so up and down each get their own window
 const throttledBedUp = requestThrottle(() => {
-  sendCmd('main', BEDROOM_TARGET, 'bed_adj_up');
+  sendCmd(BED_ROUTE, 'bed_adj_up');
 }, BED_ADJUST_THROTTLE_MS);
 
 const throttledBedDown = requestThrottle(() => {
-  sendCmd('main', BEDROOM_TARGET, 'bed_adj_dwn');
+  sendCmd(BED_ROUTE, 'bed_adj_dwn');
 }, BED_ADJUST_THROTTLE_MS);
 
 // Opens the bed adjustment window: up, down and Close.

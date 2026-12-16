@@ -7,7 +7,7 @@ How the Automate website (`html/`) and its node API (`nodeapi/`) are built and w
 | Path (this repo) | What | Deployed to |
 | --- | --- | --- |
 | `html/` | The UI: `index.html`, one ES module per feature, `styles/`, `img/`, `fonts/` | `/var/www/html` (staged via `/opt/rpi/config/html/` on a Pi) |
-| `nodeapi/` | The node API (Express 5, CommonJS): `server.js` entry, `controller.js` dispatch, one module per service, `opts.json` (see *API lists*) | `/opt/nodeapi`, run by `nodeapi.service` |
+| `nodeapi/` | The node API (Express 5, CommonJS): `server.js` entry, `controller.js` command routes, one module per room (`livingrm.js`, `bedrm.js`, `bathrm.js`, sharing `rooms.js`) and per service, `opts.json` (see *API lists*) | `/opt/nodeapi`, run by `nodeapi.service` |
 | `install.sh` | Run by the server's and every Pi's installer after the site is copied in (`bash www-install.sh <staged API> /opt/nodeapi /var/www/html`). Installs the staged API into `/opt/nodeapi`: copies new and changed files, deletes ones no longer deployed (keeping `node_modules`, dotfiles and `package-lock.json`), runs `npm install` only when `package.json` or `package-lock.json` changed; refuses a staged folder without `server.js`. Then minifies the deployed site in place and combines its stylesheets. Prints a table of each | Staged beside the installer as `www-install.sh`, not kept |
 | `mockups/` | Design mock-ups of the site's windows, one self-contained HTML file each (`<feature>-mockups.html`, styles, fonts and icons inlined), drawn with the site's real templates and sheets before a window is built | Not deployed |
 | `fontawesome/` | The Font Awesome Pro 5.15 kit (`.woff2` only) and `build-icons.py`, which builds only the icons the site names into the folder given with `--out` (never inside `html/`). The output is git-ignored | Not deployed |
@@ -37,11 +37,11 @@ Automate is a one-page site in plain JavaScript ES modules, no framework. `index
 
 ## Architecture
 
-The browser never talks to a device. lighttpd serves the static files and proxies `/api` to the node API on 127.0.0.1:3000; `executeMain()` in `controller.js` dispatches each command to the room or device it names.
+The browser never talks to a device. lighttpd serves the static files and proxies `/api` to the node API on 127.0.0.1:3000, where each device has a route of its own below its room's (`/api/livingrm/lamp/<command>`), registered by the room's module.
 
-`browser → lighttpd → /api → node API → executeMain() → room transmitter / Pico / Pi`
+`browser → lighttpd → /api/<room>/<device>/<command> → node API → room module → Pi / Pico`
 
-Room transmitters answer the Automate API on port 80 (`callApi`), Pico controllers answer `http://<host>:4000/api?<cmd>,,<value>~` (`callPico`), and every device call gives up after 3 s. Server windows that need the Proxmox host drop a trigger file in the RAM disk and read the file the host writes back (see `../README.md`, *Website → host commands*).
+Pis answer their own Automate API routes on port 80 (`callPiRoute()`), Pico controllers answer `http://<host>:4000/api?<cmd>,,<value>~` (`callPico()`), and every device call gives up after 3 s. Server windows that need the Proxmox host drop a trigger file in the RAM disk and read the file the host writes back (see `../README.md`, *Website → host commands*).
 
 ## How the page is built
 
@@ -57,7 +57,7 @@ Shared state lives on `window.App`: service instances, drawn menu rows, open tog
 
 ### Dynamic menus
 
-All menu code is in `dropdowns.js` (`styles/dropdowns.css`). Menus are filled from text rows `HOST|TYPE|NAME`, one per line; a row that sends a command carries `cmd~<host>~<command>` in its first field. `drawMenu(data, menuId, { MenuScroll })` builds the rows through `createListItem()` and its `ROW_BUILDERS` table. Each request stamps a token (`beginMenuRequest()`), so a reply that lands after another menu opened is dropped.
+All menu code is in `dropdowns.js` (`styles/dropdowns.css`). Menus are filled from text rows `HOST|TYPE|NAME`, one per line; a row that sends a command carries `cmd~<route>~<command>` in its first field, the route the device's (`livingrm/stereo`), plus `~<value>` for a command sent with a value (`cmd~bathrm/light~bthr-light1_main_mode_set~2`). `drawMenu(data, menuId, { MenuScroll })` builds the rows through `createListItem()` and its `ROW_BUILDERS` table. Each request stamps a token (`beginMenuRequest()`), so a reply that lands after another menu opened is dropped.
 
 `openDeviceMenu(config)` is the common device-button path: open the dropdown, show the spinner, send one command, build rows from the reply. `showPowerMenu(target, menu)` draws on/off and slider menus, `showInputMenu(config)` an amp's inputs.
 
@@ -65,7 +65,7 @@ All menu code is in `dropdowns.js` (`styles/dropdowns.css`). Menus are filled fr
 | --- | --- |
 | `grnind` · `ylwind` · `blkind` · `redind` · `noind` | A label with a status indicator (or none); sends the row's command for `cmd~` rows |
 | `toggle` | `ToggleSwitch` from the device's 1 / 0; sends `<command>on` / `<command>off` |
-| `slider` · `slidercust` | 0–255 / 1–255, the bulbs on the thumb (dim on the bottom half, bright from halfway); sends `<command>_set_<n>` while sliding, throttled to `SLIDER_MS` (120 ms), the release value always last |
+| `slider` · `slidercust` | 0–255 / 1–255, the bulbs on the thumb (dim on the bottom half, bright from halfway); sends `<command>_set` with the level as `?value=<n>` while sliding, throttled to `SLIDER_MS` (120 ms), the release value always last |
 | `on` · `off` · `pause` | Sends the row's command |
 | `chk` | A browser-side setting kept in `localStorage`; sends nothing |
 | `room` | Switches room and restarts the room status |
@@ -73,7 +73,7 @@ All menu code is in `dropdowns.js` (`styles/dropdowns.css`). Menus are filled fr
 | `link` | Opens a URL |
 | `ledeffectmenu` · `relaxmenu` · `relaxactive` · `relaxstop` | LED effects, relax sounds |
 | `pixelsmore` | Opens the Pixels window through the `openPixels` hook (server only) |
-| `pixelsbrightness` · `pixelsspeed` | The Pixels Control menu's sliders, drawn as a `slider` row with their own thumb icons (`PIXELS_SLIDERS`); send `fc_set_<n>` / `fc_speed_set_<n>` |
+| `pixelsbrightness` · `pixelsspeed` | The Pixels Control menu's sliders, drawn as a `slider` row with their own thumb icons (`PIXELS_SLIDERS`); send their level to `/api/leds/brightness` / `/api/leds/speed` |
 
 ## Page features
 
@@ -84,8 +84,8 @@ On phones and tablets `viewport.js` rewrites the viewport tag before the page is
 ### Top bar
 
 - **Room selector** (`roomswipe.js`): a tap opens a menu of the other rooms, and a swipe turns to the next or previous room in `ROOM_CONFIGS` order. The room status is read only once the selector rests on a room for 0.6 s, so a run of swipes reads only the last room.
-- **Room status light** (`roomstate.js`, `RoomStateManager`): polls `<room>status` every 10 s (`REFRESH_INTERVAL`). Readings go stale after the 50 s activity timeout, and a failure turns the light red with no popup. Tapping it lists each device's state. Each read's `HVAC` field is handed to the HVAC button.
-- **Weather** (`weather.js`, `WeatherWidget`): reads the `weather` command every 5 minutes.
+- **Room status light** (`roomstate.js`, `RoomStateManager`): polls `/api/<room>/status` every 10 s (`REFRESH_INTERVAL`). Readings go stale after the 50 s activity timeout, and a failure turns the light red with no popup. Tapping it lists each device's state. Each read's `HVAC` field is handed to the HVAC button.
+- **Weather** (`weather.js`, `WeatherWidget`): reads `/api/weather` every 5 minutes.
 - **Network icon** (Pi models only, see *Network icon and Wi-Fi selector*).
 
 Every top bar icon takes the `.nav-icon` class, which sets its size and spacing from `--nav-status-size` / `--nav-icon-gap` on `.topnav`; a new icon needs nothing else.
@@ -97,7 +97,7 @@ Every top bar icon takes the `.nav-icon` class, which sets its size and spacing 
 ### Pixels
 
 - **Colors**: the colour prompt, sending `leds hex …`.
-- **Control**: Off, Pause, a brightness slider (`fc_set_<n>`) and under it a speed slider (`fc_speed_set_<n>`), read together from `fc_leds` (`<brightness>~<speed>`), and on the server More..., which opens the Pixels window (`pixels.js`). Both sliders span the menu, which is its button's width as the Floor lamp's is, and each thumb carries its icon, centred on it: a dim bulb, bright from halfway up, and a turtle, a rabbit from halfway up (`PIXELS_SLIDERS` in `dropdowns.js`, `addThumbIcon()` in `utils.js`). The speed runs from the slowest at the left end up to real speed at the right end, 255 (`PIXELS_SPEED_REAL`), where it starts; nothing runs faster than real speed (`rpi/effects/effectspeed.h`, see `../README.md`, *Effect speed*). A Pi deployed before the speed answers no speed, and its slider is left off. The Pixels window lists every LED host from `fc_host_list` and asks each for `fc_host_status` at once, so one host being down holds up nothing. Each host gets its own Brightness and Speed sliders, told apart by the same thumb icons with no label text (`makeIconSlider()`) (`fc_host_set_<n>`, `fc_host_speed_set_<n>`, throttled); a host that gives no speed shows its Speed greyed at real speed. Refresh re-reads the list and statuses and updates the boxes in place while the host list is unchanged.
+- **Control**: Off, Pause, a brightness slider (`/api/leds/brightness?value=<n>`) and under it a speed slider (`/api/leds/speed?value=<n>`), read together from `/api/leds/levels` (`<brightness>~<speed>`), and on the server More..., which opens the Pixels window (`pixels.js`). Both sliders span the menu, which is its button's width as the Floor lamp's is, and each thumb carries its icon, centred on it: a dim bulb, bright from halfway up, and a turtle, a rabbit from halfway up (`PIXELS_SLIDERS` in `dropdowns.js`, `addThumbIcon()` in `utils.js`). The speed runs from the slowest at the left end up to real speed at the right end, 255 (`PIXELS_SPEED_REAL`), where it starts; nothing runs faster than real speed (`rpi/effects/effectspeed.h`, see `../README.md`, *Effect speed*). A Pi deployed before the speed answers no speed, and its slider is left off. The Pixels window lists every LED host from `/api/leds/hosts` and asks each for `/api/leds/hosts/<name>/status` at once, so one host being down holds up nothing. Each host gets its own Brightness and Speed sliders, told apart by the same thumb icons with no label text (`makeIconSlider()`) (`/api/leds/hosts/<name>/brightness?value=<n>`, `…/speed?value=<n>`, throttled); a host that gives no speed shows its Speed greyed at real speed. Refresh re-reads the list and statuses and updates the boxes in place while the host list is unchanged.
 - **Animated**: the effects in `LED_EFFECTS` (`showLedEffectMenu()`); TextScroll opens the LED text scroller. The server picks Shuffle from `ledShuffle`, so every host plays the same effect.
 
 Effects, Off, Pause and the scroller go through `sendLeds()` in `dropdowns.js`, which names any LED host that did not answer.
@@ -106,9 +106,9 @@ Effects, Off, Pause and the scroller go through `sendLeds()` in `dropdowns.js`, 
 
 | Button | Sends / opens |
 | --- | --- |
-| All Lights on / off | `lightson`, `lightsoff` |
-| Room on / off | `<room>on`, `<room>off` for the room on screen |
-| All Rooms on / off | `allon`, `alloff` |
+| All Lights on / off | `/api/<room>/scenes/lights-on`, `lights-off` for the room on screen |
+| Room on / off | `/api/<room>/scenes/on`, `off` for the room on screen |
+| All Rooms on / off | `/api/scenes/all-on`, `all-off` |
 | YouTube · Media | Links from `EXT_PAGES` |
 | HVAC | Temperature and thermostat window |
 | Doorway | Live camera, full screen (`camera.js`) |
@@ -212,7 +212,7 @@ Everything is read through `/api/svrcmd`, each command into its own `ram/store/<
 
 - **Humidity / Temperature**: thermometers for a source room picked from the rooms whose config has a `climate` (`climateRoomConfigs()`), kept in `localStorage` `thermo-source` (default: the first such room). Missing readings or `NA` show `--`.
 - **Thermostat**: the setpoint, the mode menu (Heat, Cool, Off) and the fan menu (Auto, On). Each menu opens only after a fresh status read. A setpoint press shows at once and is sent through `requestThrottle` at most every 600 ms, the last value always; a press still pending is sent when the window closes. With no status, Up / Down are off.
-- **Settings**: the display's text colour (8 of the thermostat's 15, `lr-thermo1_color_set_<n>`), its resting backlight (0–255 slider with the bulbs on its thumb, at most every 250 ms, `lr-thermo1_backlight_set_<n>`), and a read-out box switching between `lr-thermo1_status` and `lr-thermo1_log`.
+- **Settings**: the display's text colour (8 of the thermostat's 15, `lr-thermo1_color_set?value=<n>`), its resting backlight (0–255 slider with the bulbs on its thumb, at most every 250 ms, `lr-thermo1_backlight_set?value=<n>`), and a read-out box switching between `lr-thermo1_status` and `lr-thermo1_log`.
 
 It reads `lr-thermo1` (plus `roomth` for a bedroom source) on opening and 5 s after each read lands (`THERMO_POLL_MS`), in both views. The polling pauses with the activity timer (`pauseThermoRefresh()` / `resumeThermoRefresh()`). All thermostat requests share one queue (`picoRequestQueue()`). Being offline is reported as Not connected, and a refusal (setpoint out of range, cool while the sensor has failed) as an exception.
 
@@ -220,52 +220,52 @@ It reads `lr-thermo1` (plus `roomth` for a bedroom source) on opening and 5 s af
 
 Each room module (`livingrm.js`, `bedrm.js`, `bathrm.js`) exports its config (`LIVING_ROOM_CONFIG`, `BEDROOM_CONFIG`, `BATHROOM_CONFIG`) and holds its button listeners, menus and windows; `main.js` only collects the configs into `ROOM_CONFIGS` (in room menu order). A config has a key, a name, an icon, a volume target, a grid template and `climate`: `{ target, cmd, fields }` (a command and the positions of temperature and humidity in its `~` reply), or null. A room with a `climate` appears in the thermostat window's Source menu automatically.
 
-The key names the room's API commands: `<key>status`, `<key>on`, `<key>off`, and device commands through `<key>xmit`. Switching rooms closes open menus, swaps the grid, saves the choice and restarts the room status.
+The key names the room on the page (`localStorage`, the volume buttons); `apiName`, the room's module name (`livingrm`, `bedrm`, `bathrm`), names its routes: `/api/<apiName>/status`, `/api/<apiName>/scenes/<scene>`, and one route per device, `/api/<apiName>/<device>/<command>`, the device's route being each command's target in the room's module (`livingrm/lamp`). Switching rooms closes open menus, swaps the grid, saves the choice and restarts the room status.
 
 Grids are built from `dropdownButtonTemplate()` and `gridButtonTemplate()` (`utils.js`) and `powerButtonTemplate()` (`dropdowns.js`, with `powerListeners()` and `spinnerIds()`). The two amp rooms share the volume buttons, subwoofer mode and volume popup from `volctrl.js` (`volumeButtonsTemplate`, `volumeButtonListeners`, `sendVolume`).
 
-| Room | Key | Volume target | Room status reads |
+| Room | Key · API name | Volume target | Room status reads |
 | --- | --- | --- | --- |
-| Living Room | `lr` | LEDwall (`lrxmit`), 0–100 | Floor Lamp, Floor Accent, Desktop PC, Stereo System |
-| Bedroom | `br` | `brpi`, 0–192 shown as % | Desk Lamp, Bed Lights, RetroPi TV, Vintage Macs, Bedroom TV, Bedroom PC, Audio System |
-| Bathroom | `bthr` | none | Ambient Light, Accent Lights |
+| Living Room | `lr` · `livingrm` | `livingrm/stereo` (the LEDwall's serial line), 0–100 | Floor Lamp, Floor Accent, Desktop PC, Stereo System |
+| Bedroom | `br` · `bedrm` | `bedrm/amp` (the Bedroom Pi), 0–192 shown as % | Desk Lamp, Bed Lights, RetroPi TV, Vintage Macs, Bedroom TV, Bedroom PC, Audio System |
+| Bathroom | `bthr` · `bathrm` | none | Ambient Light, Accent Lights |
 
 ### Living Room
 
-| Button | Device / command |
+| Button | Route · command |
 | --- | --- |
-| Lamp | Pico `lrmlamp1` (192.168.1.18): `wl1_dual` on/off + brightness |
-| Desktop | `wkststate`: ping, then the PC power relay |
-| Ceiling | `clr1` |
-| Volume − · mute · + | `voldwn`, `volmute`, `volup` |
-| −5% · +5% | `voldwnc`, `volupc`; in subwoofer mode `subdwn_fast`, `subup_fast` |
-| Stereo | `hifistate` |
-| Volume | `voldisplay` (nothing in subwoofer mode) |
-| Inputs | `curinput`: Auto, USB, Phono, Optical, Coaxial, Aux |
-| More… | `curhpfvollim`, `togglehpf`, `vlimit`; Subs Gain switches the volume buttons to `sub…` |
+| Lamp | `livingrm/lamp`, the Pico `lrmlamp1` (192.168.1.18): `wl1_dual` on/off + brightness |
+| Desktop | `livingrm/desktop`: `wkststate`, ping, then the PC power relay |
+| Ceiling | `livingrm/ceiling`: `clr1`, no controller yet, so its menu shows Error |
+| Volume − · mute · + | `livingrm/stereo`: `voldwn`, `volmute`, `volup` |
+| −5% · +5% | `livingrm/stereo`: `voldwnc`, `volupc`; in subwoofer mode `subdwn_fast`, `subup_fast` |
+| Stereo | `livingrm/stereo`: `hifistate` |
+| Volume | `livingrm/stereo`: `voldisplay` (nothing in subwoofer mode) |
+| Inputs | `livingrm/stereo`: `curinput`: Auto, USB, Phono, Optical, Coaxial, Aux |
+| More… | `livingrm/stereo`: `curhpfvollim`, `togglehpf`, `vlimit`; Subs Gain switches the volume buttons to `sub…` |
 
 ### Bedroom
 
-| Button | Device / command |
+| Button | Route · command |
 | --- | --- |
-| Bed | `bed_leds…` and `bed_adj…` on the bedroom transmitter; Colors opens the colour prompt |
-| Relax | `relaxmenu`, `relax`, `relaxstop` on the Bedroom Pi |
-| Dresser | `brlamp1` |
-| Volume − · mute · + | `vol…` on the Bedroom Pi amp |
-| TV · Macs · RetroPi | `brtv`, `brmacs`, `retropi` |
-| Audio | `ampstate` |
-| PC | `brpc`: ping, wake-on-LAN, sleep |
-| Inputs | `inputstate`: USB, Coaxial, Optical, Aux |
+| Bed | `bedrm/bed`: `bed_leds…` and `bed_adj…`, through the bedroom hub; Colors opens the colour prompt (`bed_leds_hex_set?value=<RRGGBB>`) |
+| Relax | `bedrm/relax/menu`, `/play?sound=`, `/stop` on the Bedroom Pi |
+| Dresser | `bedrm/hub`: `brlamp1` |
+| Volume − · mute · + | `bedrm/amp`: `vol…`, on the Bedroom Pi amp |
+| TV · Macs · RetroPi | `bedrm/hub`: `brtv`, `brmacs`, `retropi` |
+| Audio | `bedrm/amp`: `ampstate` |
+| PC | `bedrm/pc`: `brpc`, ping, wake-on-LAN, sleep |
+| Inputs | `bedrm/amp`: `inputstate`: USB, Coaxial, Optical, Aux |
 
 ### Bathroom
 
 | Button | Command |
 | --- | --- |
-| Accent | `bthr-light1_accent_menu` (`level~mode~state`), slider `bthr-light1_accent_set_<n>`, mode `bthr-light1_accent_mode_set_<0–2>` |
-| Ambient | `bthr-light1_main_menu` (`mode~state`), mode `bthr-light1_main_mode_set_<0–2>` |
+| Accent | `bathrm/light`: `bthr-light1_accent_menu` (`level~mode~state`), slider `bthr-light1_accent_set?value=<n>`, mode `bthr-light1_accent_mode_set?value=<0–2>` |
+| Ambient | `bathrm/light`: `bthr-light1_main_menu` (`mode~state`), mode `bthr-light1_main_mode_set?value=<0–2>` |
 | Settings | Motion sensor settings window (below) |
 
-Scenes: `lightson` leaves the bathroom out. `lightsoff`, `bthroff` and `alloff` send `bthr-light1off`. `bthron` and `allon` set both lights to Stay On.
+Scenes: the bathroom's `lights-on` and `lights-off` are its `on` and `off`; the other rooms' `lights-on` leave it out. Its `off`, `lights-off` and `/api/scenes/all-off` send `bthr-light1off`. Its `on` and `/api/scenes/all-on` set both lights to Stay On.
 
 ## Bathroom light
 
@@ -276,7 +276,7 @@ A Pico W on 192.168.1.21:4000 (`bthrlight1`; firmware and API reference in `../p
 **Commands to a light**:
 
 - On (`bthr-light1on`, `_accenton`, `_mainon`): in Automatic, lights it only while someone is within its distance.
-- Off (`_accentoff`, `_mainoff`, `bthroff`, `lightsoff`, `alloff`): turns Stay On into Keep Off; in Automatic, turns the light off and clears its countdown, so the next motion lights it again.
+- Off (`_accentoff`, `_mainoff`, the bathroom's `off` and `lights-off` scenes, `all-off`): turns Stay On into Keep Off; in Automatic, turns the light off and clears its countdown, so the next motion lights it again.
 
 **Accent level** 1–255 is the on level, kept while off. **Room status** reads `bthr-light1_states` (`accent~main`), which reports where a fade is heading from the moment it starts.
 
@@ -286,13 +286,13 @@ A Pico W on 192.168.1.21:4000 (`bthrlight1`; firmware and API reference in `../p
 
 | Setting | Range | Command |
 | --- | --- | --- |
-| Trigger distance | 10–305 cm on the slider (the light takes up to 490) | `bthr-light1_accent_range_set_<n>` · `bthr-light1_main_range_set_<n>` |
-| Off delay | 1 s – 1 h | `bthr-light1_accent_delay_set_<n>` · `bthr-light1_main_delay_set_<n>` |
-| Accent fade time | 1–5 (about 1, 2, 3, 5, 15 s); setting it also demonstrates the fade without changing the on state | `bthr-light1_accent_fade_set_<n>` |
+| Trigger distance | 10–305 cm on the slider (the light takes up to 490) | `bthr-light1_accent_range_set` · `bthr-light1_main_range_set` |
+| Off delay | 1 s – 1 h | `bthr-light1_accent_delay_set` · `bthr-light1_main_delay_set` |
+| Accent fade time | 1–5 (about 1, 2, 3, 5, 15 s); setting it also demonstrates the fade without changing the on state | `bthr-light1_accent_fade_set` |
 
 ### API commands
 
-`bthrXmit()` maps each command to a Pico call `http://192.168.1.21:4000/api?<cmd>,,<value>~` from `BTHR_PICO_CODES`, and the menu reads in `BTHR_MENU_READS` to several calls in turn. A `_set` value must be a whole number 0–9999, checked by `sendPicoCode()` before sending (`bthrXmit: non-numeric value` / `out-of-range value`); narrower ranges are the Pico's to check. Setting names must not contain `_set`, which would split them early.
+`GET /api/bathrm/light/<command>[?value=<n>]` (`sendLightCommand()` in `nodeapi/bathrm.js`) maps each command to a Pico call `http://192.168.1.21:4000/api?<cmd>,,<value>~` from `LIGHT_PICO_CODES`, and the menu reads in `LIGHT_MENU_READS` to several calls in turn. A `_set` command takes its value as `?value=`, a whole number 0–9999, checked by `sendPicoCode()` before sending (`bthrXmit: non-numeric value` / `out-of-range value`); narrower ranges are the Pico's to check. The settings window sends each change with its value the same way (`bthrRequest(command, value)`).
 
 | Website command | Pico call | Reply |
 | --- | --- | --- |
@@ -302,38 +302,44 @@ A Pico W on 192.168.1.21:4000 (`bthrlight1`; firmware and API reference in `../p
 | `bthr-light1_accent_menu` | 2, 2 then 8, 13 then 2, 4 | `level~mode~state` |
 | `bthr-light1_accenton` · `off` | 2, 1 · 2, 0 | Level the fade ends at |
 | `bthr-light1_accent_state` | 2, 4 | 1 on, 0 off |
-| `bthr-light1_accent_set_<n>` | 3, n | Level set, or the kept on level |
+| `bthr-light1_accent_set?value=<n>` | 3, n | Level set, or the kept on level |
 | `bthr-light1_mainon` · `off` | 14, 1 · 14, 0 | Main state after |
 | `bthr-light1_main_state` | 14, 2 | 1 on, 0 off |
 | `bthr-light1_accent_mode` · `_range` · `_delay` · `_fade` | 8, 13 · 5 · 7 · 19 | One setting |
 | `bthr-light1_main_menu` | 8, 17 then 14, 2 | `mode~state` |
 | `bthr-light1_main_mode` · `_range` · `_delay` | 8, 17 · 15 · 16 | One setting |
-| …`_set_<n>` of those | 13 · 5 · 7 · 19 / 17 · 15 · 16, n | New value: mode 0–2, range 1–490 cm, delay 1–9999 s, fade 1–5 |
+| …`_set?value=<n>` of those | 13 · 5 · 7 · 19 / 17 · 15 · 16, n | New value: mode 0–2, range 1–490 cm, delay 1–9999 s, fade 1–5 |
 | `bthr-light1_motion` | 2, 3 | 0 nobody, 1 still, 2 moving |
 | `bthr-light1_config` | 8, 0 | `accent range~accent delay~accent mode~main range~main delay~main mode~accent fade` |
 | `bthr-light1_reset` | 12, 1 | Defaults (150 cm / 30 s, 30 cm / 15 s, both Automatic, fade 3), as `_config` |
-| `bthr-light1_log` · `_log_set_<n>` | 9, 0 · 9, n | Rolling log, all or newest n lines |
+| `bthr-light1_log` · `_log_set?value=<n>` | 9, 0 · 9, n | Rolling log, all or newest n lines |
 | `bthr-light1_status` · `_sensor` | 10, 0 · 10, 1 | Status text, plus the sensor's stored settings |
 
-Errors come back as text under HTTP 200: `commonAPIRequest exception` (offline), `commonAPIRequest: invalid response` (value refused), `bthrXmit:` or `executeMain:` (bad command).
+Errors come back as text under HTTP 200: `commonAPIRequest exception` (offline), `commonAPIRequest: invalid response` (value refused), `bthrXmit:` (bad command); a wrong route answers 404.
 
 ## Node API
 
 One Express 5 app (`nodeapi/server.js`) on 127.0.0.1:3000 behind lighttpd, run as `nodeapi.service` from `/opt/nodeapi`. Dependencies: `express`, `express-validator`, `jpeg-js`, `pngjs`; on the host it also needs `ping`, `wakeonlan`, `nmap` (through `sudo`) and `ffmpeg`.
 
-Every query value must match `[A-Za-z0-9_.#%@&-]*`, or the route answers 400. This is why the UI sends free text (LED messages, URLs, Wi-Fi settings) as URL-safe base64 with `@` for `=`. File names containing `..` are refused. A failed command answers its error as text under HTTP 200; only an exception in the route itself answers 500.
+Every query value, and every path part of a command route, must match `[A-Za-z0-9_.#%@&-]*` (`API_TEXT_PATTERN` in `apiroutes.js`), or the route answers 400. This is why the UI sends free text (LED messages, URLs, Wi-Fi settings) as URL-safe base64 with `@` for `=`. File names containing `..` are refused. Every command route is a `GET` added with `registerCommandRoute()` (`apiroutes.js`), answering JSON: a failed command answers its error as text under HTTP 200, a command a device route does not know answers 404 (`UnknownCommandError`) where the room has no error text of its own, and only an exception in the route itself answers 500. A value a command is sent with goes as `?value=`, never in the command's name.
 
 ### Routes
 
 | Route | What it does | Answers |
 | --- | --- | --- |
-| `GET /api?action=&arg=&var=` | A command: `action=main` → `executeMain(arg, var)`; `action=leds` (or `main` with `arg=leds`) → the LED hosts | JSON: a string, or an object for room status, weather and site lookup |
+| `GET /api/<room>/<device>/<command>?value=` | A device command (see *Commands*); `room` is `livingrm`, `bedrm` or `bathrm` | JSON string |
+| `GET /api/<room>/status` | The room's devices and the thermostat (see *Commands*) | `{ roomState, devices, HVAC }` |
+| `GET /api/<room>/scenes/<scene>` · `GET /api/scenes/all-on` · `all-off` | A room's scene (`on`, `off`, `lights-on`, `lights-off`), or every room's on or off, fire and forget | `"OK"`; 404 for an unknown scene |
+| `GET /api/bedrm/relax/menu` · `/play?sound=` · `/stop` | The Bedroom Pi's relax sounds: menu rows, play (also turns the bedroom TV off and sleeps the bedroom PC), stop | Menu rows as a JSON string; `"OK"` for play |
+| `GET /api/leds/…` | The LED pixels (`ledparser.js`, below) | JSON string or object |
+| `GET /api/weather` | `runWeatherWidget()` | The reading as an object, or `weatherWidget error: …` |
+| `GET /api/sitelookup?url=` | `runSiteLookup()` for a URL in URL-safe base64 | `{ title, icon }` |
 | `GET /api/read?file=&folder=` | Reads `ram/store/<file>.txt`, except `UNREADABLE_FILES` (`bkppwd`, `fusearch`), which answer 404; with `folder=locks`, one of the page's edit locks, `ram/locks/<file>.txt` (`PAGE_LOCK_FILES`: `bookmarks`, `lists`), and no other file there | The last 64 KB as a JSON string |
 | `POST /api/write?file=&folder=` | Replaces `ram/store/<file>.txt`, or with `folder=locks` one of the page's edit locks, with the body (text, ≤ 5 MB) | 200, no body |
 | `POST /api/upload?action=` | Chunked upload: `start`, `chunk`, `finish`, `abort` | JSON per step |
 | `GET /api/camera/<name>` | Live fragmented MP4 (`camstream.js`) | Stream with `X-Camera-Codec`, `X-Camera-Rotation` |
 | `GET /api/netscan` | LAN scan as it happens (`netscan.js`) | JSON lines (below) |
-| `GET /api/svrcmd?cmd=&out=&arg=` | Runs a server command (`server <cmd>`, or on a Pi `wifijoin <arg>`) and follows `ram/store/<out>.txt`, `out` one of the command output files in `OUTPUT_FILES` (`regions`, and the Pi's `wifilist`, `wifistatus`, `wifijoin`, `apd`), never a data file or passfile | JSON lines: `waiting` (`command`), `start`, `text` (whole lines), then `done` (`code`) or `error` (`message`) |
+| `GET /api/svrcmd?cmd=&out=&arg=` | Runs a server command (`runServerCommand(cmd, arg)`, on a Pi also `wifijoin <arg>`) and follows `ram/store/<out>.txt`, `out` one of the command output files in `OUTPUT_FILES` (`regions`, and the Pi's `wifilist`, `wifistatus`, `wifijoin`, `apd`), never a data file or passfile | JSON lines: `waiting` (`command`), `start`, `text` (whole lines), then `done` (`code`) or `error` (`message`) |
 | `GET /api/sysinfo` | This device's details (`sysinfo.js`); concurrent requests share one read | `{ hostname, arch, kernel, uptime, os: { name, version, codename, pretty }, cpu: { model, cores, percent }, load, memory: { total, used } }`; 500 on failure |
 | `GET /api/backup/status` | Pools from `ram/store/bkpstatus.txt` and the job in `ram/locks/bkpjob.txt`; with no status yet, asks for a scan | `{ running, state, updated, pools: [{ name, state, lastBackup, shares, free, size }] }` (`updated` null until written; `free`/`size` bytes for attached pools, else null) |
 | `GET /api/backup/log?id=&offset=` | The job log `ram/store/bkplog.txt` from `offset`, whole lines, ≤ 256 KB. `id` is the file's inode; a new job's log or an offset past the end answers from the start with `reset` true | `{ id, offset, size, reset, text }` |
@@ -349,15 +355,18 @@ Every query value must match `[A-Za-z0-9_.#%@&-]*`, or the route answers 400. Th
 | Module | Exports | Notes |
 | --- | --- | --- |
 | `server.js` | (entry) | The app, core routes, query validation, `safePath()` |
-| `controller.js` | `executeMain` | Command dispatch, room transmitters and Picos, scenes, room status, server commands |
-| `ledparser.js` | `OPCLEDparser` | Fans an LED command out to every `ledHosts` host, one queue per host with one request in flight; a newer `fc_set` (brightness), `fc_speed_set` (speed) or scene command replaces the waiting one of its kind. `fc_set`, `fc_speed_set` and `hex` answer `OK` at once; others wait up to 1.5 s, then answer `OK` or `No answer from <names>`. `fc_leds` answers the first host's `<brightness>~<speed>`. `fc_host_list` → `[{ url, name }]`; `fc_host_status` / `fc_host_set_<n>` / `fc_host_speed_set_<n>` (host name as `var`) pass on one host's `fc_status` (`{ effect, state, color, brightness, speed }`, speed null from a Pi deployed before it) or set its brightness or speed. Server only: Pis install `rpi/ledparser.js` over it |
+| `apiroutes.js` | `registerCommandRoute`, `queryText`, `UnknownCommandError`, `API_TEXT_PATTERN` | Adds a validated `GET` command route that answers JSON (see above); `queryText(request, name)` reads a query value as text, `''` when missing |
+| `controller.js` | `registerCommandRoutes`, `runServerCommand` | The rooms' status and scene routes, `/api/scenes/…`, every room's device routes, weather and site lookup; `runServerCommand()` drops a host trigger for `/api/svrcmd`. Server only: Pis install `rpi/controller.js` over it |
+| `rooms.js` | `DEVICE_ADDRESSES`, `callPico`, `callPicoText`, `sendPicoCode`, `callPiRoute`, `RoomManager`, `sharedRoomStatus`, `forgetRoomStatus`, `startScene`, `registerDeviceRoute` and helpers | What the room modules share: the device addresses, the Pico calls (every device call gives up after `PROCESS_TIMEOUT`, 3 s), calls to a Pi's own routes on port 80, the shared room status, and `registerDeviceRoute()`, which adds `/api/<room>/<device>/:command` (any other command first drops the shared room status) |
+| `livingrm.js` · `bedrm.js` · `bathrm.js` | `LIVINGRM_ROOM` · `BEDRM_ROOM` · `BATHRM_ROOM` (route, status reader, scenes) and `register…Routes` | One room each: its device routes, code tables, status and scenes (see *Commands*); `livingrm.js` also exports `thermostatState` |
+| `ledparser.js` | `registerLedRoutes`, `sendLedCommand` | The `/api/leds/` routes. Fans an LED command out to every `ledHosts` host as the same route, one queue per host with one request in flight; a newer brightness, speed or scene command replaces the waiting one of its kind. `brightness`, `speed` and `color` answer `OK` at once; others wait up to 1.5 s, then answer `OK` or `No answer from <names>`. `levels` answers the first host's `<brightness>~<speed>`. `hosts` → `[{ url, name }]`; `hosts/<name>/status`, `/brightness?value=`, `/speed?value=` pass on one host's status (`{ effect, state, color, brightness, speed }`, speed null from a Pi deployed before it) or set its brightness or speed. Server only: Pis install `rpi/ledparser.js` over it |
 | `weather.js` | `runWeatherWidget` | Open-Meteo for the place in `weather.json`, cached 5 min |
 | `sitelookup.js` · `favicon.js` | `runSiteLookup` · `runFaviconLookup` | A page's title and a 24 × 24 PNG favicon (URL-safe base64) for a new bookmark; `{ title: "", icon: "" }` on failure |
 | `sysinfo.js` | `registerSysinfoRoutes` | `/etc/os-release`, `/proc/meminfo` (container-scoped via lxcfs), CPU model from `os.cpus()` or the board from `/proc/device-tree/model`, CPU use over `CPU_SAMPLE_MS` (500 ms). Same file on the server and every Pi |
 | `netscan.js` | `registerNetscanRoutes` | Events: `start` (`range`), `host` (`{ key, ip, hostname, vendor, mac, online, tracked, ssh }`, resent under the same `key` when it changes), `done` or `error`. `trackedHosts` are checked at once (key `tracked:<name>`): SSH banner within 1.5 s, else a ping. `nmap -sn` (≤ 60 s) runs alongside, and its hosts follow (key `ip:<address>`). Requests during a scan join it |
 | `svrcmd.js` | `registerSvrCmdRoutes` | One run per output file (`activeRuns`): a request for the command already running joins it and replays its events; a request for another command on a busy file waits. Polls the file every 250 ms (`OutputTail`) and takes the first run whose `@START` is at or after its start. `error` if the command cannot run, has not begun after 120 s, is replaced by a newer run, or exceeds 30 min. A run is followed to its end even with no page left |
 | `options.js` | `LED_HOSTS`, `LED_SHUFFLE`, `RELAX_SOUNDS`, `TRACKED_HOSTS` | The `opts.json` lists, read once at start |
-| `ping.js` | `localPing` | One ping, `"1"` / `"0"`; separate because the Pis replace `controller.js` |
+| `ping.js` | `localPing` | One ping, `"1"` / `"0"`, for the room modules |
 | `ramdisk.js` | `RAM_DIR`, `STORE_DIR`, `LOCKS_DIR`, `readTextOrNull`, `triggerCommand`, `numberOrNull`, `textOrNull`, `wait`, `requestHostStatus` | Shared by the host-status routes; `requestHostStatus()` drops a trigger and waits for an `UPDATED` at or after the request |
 | `backup.js` · `vms.js` · `disks.js` · `ups.js` · `pvestatus.js` | `register…Routes` | The Server windows' routes (above). `vms.js` tracks sent-but-unstarted jobs in `queuedJobs`, so two pages cannot send one guest two jobs |
 | `upload.js` | `registerUploadRoutes` | 1 MB chunks appended to `/mnt/upload/.part/…`, renamed into `/mnt/upload` on finish; 1 GB per file, 8 uploads at once, executable types refused, abandoned uploads swept after 30 min |
@@ -369,35 +378,32 @@ Every query value must match `[A-Za-z0-9_.#%@&-]*`, or the route answers 400. Th
 
 | List | Rows | Read by |
 | --- | --- | --- |
-| `ledHosts` | `[url, name]` | Server `ledparser.js`: every LED command, `fc_host_list` |
+| `ledHosts` | `[url, name]` | Server `ledparser.js`: every LED command, `/api/leds/hosts` |
 | `ledShuffle` | Effect command | Server `ledparser.js` for Shuffle; each LED Pi's `rpi/ledparser.js` for a local shuffle |
 | `relaxSounds` | `[command, name]` | `brpi/config/custom.js`: the Relax menu and its check |
 | `trackedHosts` | Host name | `netscan.js` |
 
 ### Commands
 
-Device addresses are in `IP_ADRS` at the top of `controller.js`: `lrthermo1` .3, `lrxmit` .12 (LEDwall), `desk` .14, `brpi` .15, `brpc` .17 (with its MAC), `lrmlamp1` .18, `bthrlight1` .21.
+Device addresses are in `DEVICE_ADDRESSES` at the top of `rooms.js`: `lrthermo1` .3, `lrxmit` .12 (LEDwall), `desk` .14, `brpi` .15, `brpc` .17 (with its MAC), `lrmlamp1` .18, `bthrlight1` .21.
 
-`executeMain(baseWWW, arg, var)` switches on `arg`. For the `…xmit` commands `var` is split at `_set`, so `wl1_dual_set_120` arrives as `wl1_dual_set` and `120`.
+Each room module registers its devices' routes, `GET /api/<room>/<device>/<command>`, a `_set` command taking its value as `?value=<n>` (`wl1_dual_set?value=120`); `controller.js` adds every room's status and scenes from the room's `…_ROOM` export.
 
-| `arg` | `var` | Does |
-| --- | --- | --- |
-| `lrxmit` · `brxmit` · `bthrxmit` | device command | `lrXmit()`, `brXmit()`, `bthrXmit()` |
-| `lrstatus` · `brstatus` · `bthrstatus` | | All the room's devices and the thermostat at once: `{ roomState, devices: [{ name, value, status }], HVAC: { running, sensor, reply } }`. Shared by every page asking for the room while it runs and for `ROOM_STATUS_REUSE_MS` (2 s) after (`sharedRoomStatus()`); any other command drops the shared reads |
-| `lron` · `lroff` · `bron` · `broff` · `bthron` · `bthroff` | | The room's scene, fire and forget; answers `OK` |
-| `allon` · `alloff` | | All three rooms' scenes |
-| `lightson` · `lightsoff` | | Both lamps, the dresser lamp and the bed lights; off also turns the bathroom lights off and stops the LED pixels |
-| `lrlightson` · `lrlightsoff` | | The living room lamp's first channel |
-| `brpi` | command | Passed to the Bedroom Pi |
-| `relax` | sound | Plays it, turns the bedroom TV off, sleeps the bedroom PC |
-| `relaxmenu` · `relaxstop` | | Sound list as menu rows, or stop |
-| `weather` | | `runWeatherWidget()` |
-| `sitelookup` | URL, base64 | `runSiteLookup()` |
-| `server` | command name | Drops an empty `ram/<name>.txt` trigger for the host |
+| Route | Does |
+| --- | --- |
+| `/api/livingrm/status` · `/api/bedrm/status` · `/api/bathrm/status` | All the room's devices and the thermostat at once: `{ roomState, devices: [{ name, value, status }], HVAC: { running, sensor, reply } }`. Shared by every page asking for the room while it runs and for `ROOM_STATUS_REUSE_MS` (2 s) after (`sharedRoomStatus()`); any device command drops the shared reads |
+| `/api/<room>/scenes/on` · `off` | The room's scene, fire and forget; answers `OK` |
+| `/api/<room>/scenes/lights-on` · `lights-off` | The room's lights: the living room lamp's two channels (off also stops the LED pixels), the bedroom's dresser lamp and bed lights, the bathroom's `on` / `off` |
+| `/api/scenes/all-on` · `all-off` | All three rooms' `on` / `off` scenes |
+| `/api/bedrm/relax/play?sound=` | Plays the sound, turns the bedroom TV off, sleeps the bedroom PC |
+| `/api/bedrm/relax/menu` · `/stop` | Sound list as menu rows, or stop |
+| `/api/weather` · `/api/sitelookup?url=` | `runWeatherWidget()` · `runSiteLookup()` |
 
-**Living room (`lrXmit`).** Stereo codes go to the LEDwall (`extcom`): power (`hifistate`, `…on`, `…off`), inputs (`usb`, `aux`, `phono`, `coax`, `opt`, `autodac`, `curinput`), volume (`volup`, `voldwn`, `volupc`, `voldwnc`, `volmute`, `voldisplay`), `vlimit`, `togglehpf`, `curhpfvollim`, subwoofers (`subup`, `subdwn`, `submute`, `subup_fast`, `subdwn_fast`). Lamp (`lrmLamp1Status()`, `lrmLamp1On()`, `lrmLamp1Off()`): `wl1_dual` reads `lamp~backlight`, `wl1_dualon` / `off`, `wl1_led1…` / `wl1_led2…`, `wl1_dual_set_<n>`. `wkststate` pings the desktop, and its on / off press the power relay only when the ping says the state would change.
+`runServerCommand(name)`, which `/api/svrcmd` calls, drops an empty `ram/<name>.txt` trigger for the host.
 
-**Living room thermostat.** The SmartThermo (Pico W, 192.168.1.3:4000, `lrthermo1`) is reached through `lrxmit` from `LR_THERMO_PICO_CODES` and checked by `sendPicoCode()`. Its full reference is `../pico/SmartThermo/docs/SmartThermo API Command Reference.md`. The setpoint command is `lr-thermo1_target`, because a name containing `_set` would be split. The thermostat belongs to no scene. Every room status reads `lr-thermo1` alongside the room (`roomStatusWithThermostat()`) and returns it as `HVAC` (`thermostatState()`), never as a device row, so it never makes a room count as on:
+**Living room (`livingrm.js`).** `/api/livingrm/stereo/<command>`: stereo codes (`STEREO_CODES`) go to the LEDwall's `/api/serial/stereo?code=`: power (`hifistate`, `…on`, `…off`, `hifitoggle`), inputs (`usb`, `aux`, `phono`, `coax`, `opt`, `autodac`, `curinput`), volume (`volup`, `voldwn`, `volupc`, `voldwnc`, `volmute`, `voldisplay`), `vlimit`, `togglehpf`, `curhpfvollim`, subwoofers (`subup`, `subdwn`, `submute`, `subup_fast`, `subdwn_fast`). `/api/livingrm/lamp/<command>` (`LAMP_PICO_CODES`): `wl1_dual` reads `lamp~backlight`, `wl1_dualon` / `off`, `wl1_led1…` / `wl1_led2…`, `wl1_dual_set?value=<n>`. `/api/livingrm/desktop/wkststate` pings the desktop, and its on / off press the LEDwall's power relay (`/api/pc-power/press`) only when the ping says the state would change. `/api/livingrm/ceiling/<command>` answers every command as invalid, as the ceiling light has no controller yet. An unknown command answers `lrXmit: invalid command`.
+
+**Living room thermostat.** The SmartThermo (Pico W, 192.168.1.3:4000, `lrthermo1`) is reached through `/api/livingrm/thermostat/<command>` from `THERMOSTAT_PICO_CODES` and checked by `sendPicoCode()`. Its full reference is `../pico/SmartThermo/docs/SmartThermo API Command Reference.md`. The setpoint command is `lr-thermo1_target`. The thermostat belongs to no scene. Every room status reads `lr-thermo1` alongside the room (`roomStatusWithThermostat()`) and returns it as `HVAC` (`thermostatState()`), never as a device row, so it never makes a room count as on:
 
 - `running`: 0 idle, 1 heating, 2 cooling, 3 fan only.
 - `sensor`: 0 ok, 1 starting, 2 startup lockout, 3 stale, 4 failed.
@@ -412,16 +418,16 @@ Device addresses are in `IP_ADRS` at the top of `controller.js`: `lrthermo1` .3,
 | `lr-thermo1_running` | 2, 4 | Running code |
 | `lr-thermo1_config` | 8, 0 | `mode~fan~setpoint` |
 | `lr-thermo1_target` · `_mode` · `_fan` | 8, 3 · 4 · 5 | One setting |
-| `lr-thermo1_target_set_<n>` · `_mode_set_<n>` · `_fan_set_<n>` | 3 · 4 · 5, n | Setpoint 50–80 °F, mode 0 off · 1 heat · 2 cool, fan 0 auto · 1 on |
+| `lr-thermo1_target_set` · `_mode_set` · `_fan_set`, `?value=<n>` | 3 · 4 · 5, n | Setpoint 50–80 °F, mode 0 off · 1 heat · 2 cool, fan 0 auto · 1 on |
 | `lr-thermo1_color` · `_backlight` | 8, 7 · 6 | Text colour · resting backlight |
-| `lr-thermo1_color_set_<n>` · `_backlight_set_<n>` | 7 · 6, n | Colour 0–14 (saved); backlight 0–255 perceptual (not saved, 180 after every start) |
+| `lr-thermo1_color_set` · `_backlight_set`, `?value=<n>` | 7 · 6, n | Colour 0–14 (saved); backlight 0–255 perceptual (not saved, 180 after every start) |
 | `lr-thermo1_reset` | 12, 1 | `0~0~70` |
-| `lr-thermo1_log` · `_log_set_<n>` | 9, 0 · 9, n | Rolling log |
+| `lr-thermo1_log` · `_log_set?value=<n>` | 9, 0 · 9, n | Rolling log |
 | `lr-thermo1_status` | 10, 0 | Full status with current errors |
 
-**Bedroom (`brXmit`).** Codes go to the Bedroom Pi (`hwcom`). A status code answers three digits, one per device, where 9 means on (`brlamp1` digit 0, `brmacs` 1, `retropi` 2); the room status sends it once and decodes all three (`bedroomHubStatus()`). Also `brtv`, the bed (`bed_adj_up` / `dwn` / `stop`, `bed_leds`, `bed_leds_rb` / `cy` / `sw` / `off` / `pause`, `bed_leds_set_<n>`, `bed_leds_hex_set_<hex>`) and `roomth` (`temperature~humidity`). `brpc` pings, `brpcon` sends wake-on-LAN, `brpcoff` asks the PC to sleep.
+**Bedroom (`bedrm.js`).** `/api/bedrm/hub/<command>` (`HUB_CODES`) sends codes to the bedroom hub through the Bedroom Pi's `/api/serial/hub?code=`. A status code answers three digits, one per device, where 9 means on (`brlamp1` digit 0, `brmacs` 1, `retropi` 2); the room status sends it once and decodes all three (`bedroomHubStatus()`). The hub also has `brtv` and `roomth` (`temperature~humidity`). `/api/bedrm/bed/<command>` (`BED_CODES`): `bed_adj_up` / `dwn` / `stop`, `bed_leds`, `bed_leds_rb` / `cy` / `sw` / `off` / `pause`, `bed_leds_set?value=<n>`, and `bed_leds_hex_set?value=<RRGGBB>` (the Bedroom Pi's `/api/bed/leds/color`). `/api/bedrm/pc/<command>`: `brpc` pings, `brpcon` sends wake-on-LAN, `brpcoff` asks the PC to sleep (brpc's `/api/pc/sleep`). `/api/bedrm/amp/<command>` passes the page's amp commands to the Bedroom Pi's own routes (`AMP_ROUTES`): `ampstate`, `ampstateon` / `off` → `/api/amp/power…`, `inputstate`, `opt-a`, `opt-b`, `coaxial`, `aux` → `/api/amp/input…`, `volstate`, `volup`, `voldwn`, `volmute` → `/api/amp/volume…`. An unknown command answers `brXmit: invalid command`.
 
-**Bathroom (`bthrXmit`).** See *Bathroom light*.
+**Bathroom (`bathrm.js`).** See *Bathroom light*.
 
 ## Shared utilities and components
 
@@ -453,8 +459,8 @@ Each feature bigger than a room button is its own module; anything two modules n
 | --- | --- |
 | Timing | `REFRESH_INTERVAL` (10 s), `TIMEOUT_INTERVAL` (50 s), `sleep`, `requestThrottle` (with `cancel()`), `trackPromise`, `singleFlight`, `awaitQuiet` |
 | Modules | `onDemandModule(importModule, what)` with `.loaded()` and `.preload()` |
-| API | `apiURL(route, params)` (the only way to build an API address), `commandURL(action, arg, var)`, `sendCmd(action, arg, var, options)` (parsed JSON, or null with the failure reported; `{ quiet: true }` logs only), `loadMenu(url)`, `fetchAnswer(url)` (text, or throws `HttpError`), `readEventStream(url, signal, onEvent)` |
-| Pico | `picoRequestQueue(target)`, `picoReplyError(reply, xmitPrefix, offlineText)` with `PICO_REFUSED`, `PICO_NO_REPLY`, `PICO_CMD_ERROR`, `parsePicoNumber`, `readPicoLog` |
+| API | `apiURL(route, params)` (the only way to build an API address), `commandURL(route, command, value)` (`/api/<route>/<command>`, the value as `?value=`, or an object of query values), `sendCmd(route, command, value, options)` (parsed JSON, or null with the failure reported; `{ quiet: true }` logs only), `loadMenu(url, menuName)`, `fetchAnswer(url)` (text, or throws `HttpError`), `readEventStream(url, signal, onEvent)` |
+| Pico | `picoRequestQueue(route)` (its send function takes a command and a value), `picoReplyError(reply, xmitPrefix, offlineText)` with `PICO_REFUSED`, `PICO_NO_REPLY`, `PICO_CMD_ERROR`, `parsePicoNumber`, `readPicoLog` |
 | Files | `fileURL`, `readFile`, `writeFile` (retried after 250 and 750 ms on a dropped connection or 502–504), `savePOST`, `sendFileBeacon`, `reportFileFailure(what)`; each file in `STORE_FOLDER` (`ram/store/`) unless given `LOCKS_FOLDER` (`ram/locks/`, the edit locks) |
 | Text | `splitMenuData`, `fileRows`, `cleanString`, `boundedText`, `splitByDelimiter`, `isNumeric`, `uptimeText`, `sizeText`, `fahrenheit`, `fahrenheitText`, `cpuShortName`, `menuRow`, `indicator` |
 | DOM | `html` tag, `makeElement`, `svgElement`, `promptWindow` (with `SNAPPED_WINDOW_CLASS`, `SETTINGS_WINDOW_CLASS` or `EVEN_WINDOW_CLASS`), `TRIMMED_TEXT_CLASS`, `swatchesTemplate`, `markSwatches`, `makeIconSlider` and `addThumbIcon` (a wide slider whose thumb carries an icon, low or high by its level), `onButtons`, `setSpinner`, `showSpinner`, `classDisplay`, `setDisplayById`, `GoToExtPage` |
@@ -476,7 +482,7 @@ Each feature bigger than a room button is its own module; anything two modules n
 | `logError(what, error)` | Console only |
 | `installErrorHandlers()` | Reports uncaught errors and rejections; called once from `main.js` |
 
-**Not connected** means no answer (fetch failure, offline device, 502–504 while the API is down, silent LED hosts). **Exception has occurred** covers everything else (error status, non-JSON answer, a thrown error). Both show for 7 s with what the page was doing (`what`, a gerund phrase such as "sending lrxmit wl1_dual"), the error, the server's answer and where it was thrown, and log under `[Automate]`. The newest error replaces the one on screen. The room status refresh reports quietly, turning its light red instead of showing a popup. `drawMenu()` given no data only logs, as the request already reported why.
+**Not connected** means no answer (fetch failure, offline device, 502–504 while the API is down, silent LED hosts). **Exception has occurred** covers everything else (error status, non-JSON answer, a thrown error). Both show for 7 s with what the page was doing (`what`, a gerund phrase such as "sending livingrm/lamp wl1_dual"), the error, the server's answer and where it was thrown, and log under `[Automate]`. The newest error replaces the one on screen. The room status refresh reports quietly, turning its light red instead of showing a popup. `drawMenu()` given no data only logs, as the request already reported why.
 
 **Saved files** are pipe-delimited text, one row per line. Lists rows are `LIST_ID|LIST_NAME|ITEM_ID|ITEM_NAME|CHECK_STATE` in display order; names are printable ASCII without `|`, and line breaks in items are stored as `~`.
 
@@ -536,6 +542,6 @@ Where new work goes (code style, including buttons, listeners and helpers, is in
 - Every mock-up of the site (a window's design options, a reference board) goes in `mockups/` as one self-contained HTML file, never in `html/` (which is deployed) or elsewhere in the repo.
 - State files are read and written through the site's file API, never a separate store.
 - Failures are reported through `error.js` (`reportError` around a request, `reportFileFailure` after a failed `readFile` / `writeFile`); `showPopup` is for notices.
-- A new API command is a case in `executeMain()` or an entry in a room's code table. A service with its own route registers it from its own module. Free text goes as URL-safe base64.
+- A new API command is an entry in a room's code table (a new device, a `registerDeviceRoute()` in its room's module), or a `GET` route of its own added with `registerCommandRoute()`, from the module that serves it. Values go as query values (`?value=`), never in the command's name, and free text as URL-safe base64.
 - A new server command needs a case in the host's `apicmds.sh`, a row in its `file-monitor.sh` `outputRoutes` (a command with none is not run) and a button or window in `html/server.js` that runs it.
 - Pico firmware answers `http://<host>:4000/api?<cmd>,,<value>~`, errors as text under HTTP 200.

@@ -171,7 +171,7 @@ export function sendVolume(roomConfig, command) {
     if (SUBWOOFER_STEP_COMMANDS[command]) {
       subwooferCommand = SUBWOOFER_STEP_COMMANDS[command];
     }
-    sendCmd('main', roomConfig.voltarget, 'sub' + subwooferCommand);
+    sendCmd(roomConfig.voltarget, 'sub' + subwooferCommand);
     return;
   }
   setAmpVolume(command, roomConfig.voltarget, roomConfig.volmax);
@@ -182,7 +182,7 @@ export function sendVolume(roomConfig, command) {
 function setAmpVolume(command, device, maximumVolume) {
   volumeRequestSequence += 1;
   const requestSequence = volumeRequestSequence;
-  sendCmd('main', device, 'vol' + command).then((data) => {
+  sendCmd(device, 'vol' + command).then((data) => {
     // the answer to a later press is already on screen
     if (requestSequence < volumeShownSequence) {
       return;

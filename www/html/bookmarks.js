@@ -918,7 +918,7 @@ export default class Bookmarks {
       return;
     }
     urlBoxElem.value = url;
-    const data = await sendCmd('main', 'sitelookup', base64URLSafeEncode(url));
+    const data = await sendCmd('sitelookup', '', { url: base64URLSafeEncode(url) });
     if (data === null) {
       this.lookupFailed(LOOKUP_NO_ANSWER);
       return;

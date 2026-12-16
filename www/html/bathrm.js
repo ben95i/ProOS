@@ -8,11 +8,12 @@ import { registerListeners, gridButtonTemplate, closeButtonTemplate, dropdownBut
   SETTINGS_WINDOW_CLASS, PICO_REFUSED } from './utils.js';
 import { openDeviceMenu, inputMenuRows, removeDropdowns, spinnerIds } from './dropdowns.js';
 
-// The room's config. key names its API commands (bthrstatus, bthron, bthroff). No amp, so
-// no volume target. climate null: no sensor, so the room is not in the temperature window's
-// Source menu.
+// The room's config. key names the room on the page; apiName its routes (its status at
+// /api/bathrm/status, its scenes below /api/bathrm/scenes/). No amp, so no volume target.
+// climate null: no sensor, so the room is not in the temperature window's Source menu.
 export const BATHROOM_CONFIG = {
   key: 'bthr',
+  apiName: 'bathrm',
   name: 'Bathroom',
   icon: 'fad fa-bath',
   climate: null,
@@ -57,9 +58,10 @@ registerListeners({
 
 //// bathroom ////
 
-// Every command reaches the BathroomLight Pico as /api?action=main&arg=bthrxmit&var=<command>.
+// Every command reaches the BathroomLight Pico through its route,
+// /api/bathrm/light/<command>, a _set command with its value as ?value=<n>.
 
-const BTHR_TARGET = 'bthrxmit';
+const BTHR_TARGET = 'bathrm/light';
 // the Pico, whose own commands (config, log) carry its name
 const BTHR_DEVICE = 'bthr-light1';
 // its two lights: the accent (LED0) dims, the main light (LED1) is on or off
@@ -85,13 +87,15 @@ const BTHR_MODE_AUTOMATIC = '1';
 // the mode that keeps a light off
 const BTHR_MODE_KEEP_OFF = '0';
 
-// A light's modes for inputMenuRows(): code is what <light>_mode answers.
-// bathroomModes(BTHR_MAIN)[0] -> { code: '2', cmd: 'bthr-light1_main_mode_set_2', label: 'Stay On' }
+// A light's modes for inputMenuRows(): code is what <light>_mode answers, and the value
+// <light>_mode_set is sent with.
+// bathroomModes(BTHR_MAIN)[0] -> { code: '2', cmd: 'bthr-light1_main_mode_set', value: '2', label: 'Stay On' }
 function bathroomModes(light) {
+  const modeSetCommand = `${light}_mode_set`;
   return [
-    { code: '2', cmd: `${light}_mode_set_2`, label: 'Stay On' },
-    { code: '1', cmd: `${light}_mode_set_1`, label: 'Automatic' },
-    { code: '0', cmd: `${light}_mode_set_0`, label: 'Keep Off' }
+    { code: '2', cmd: modeSetCommand, value: '2', label: 'Stay On' },
+    { code: '1', cmd: modeSetCommand, value: '1', label: 'Automatic' },
+    { code: '0', cmd: modeSetCommand, value: '0', label: 'Keep Off' }
   ];
 }
 
@@ -174,7 +178,7 @@ function showMainMenu() {
 // bthr-light1_config answers
 // accent range~accent delay~accent mode~main range~main delay~main mode~accent fade, as
 // "150~30~1~30~15~1~3"; field is each setting's place in it, key its name in the _set
-// command (bthr-light1_<key>_set_<n>). Delays are in seconds, ranges (how near someone
+// command (bthr-light1_<key>_set, with the value as ?value=<n>). Delays are in seconds, ranges (how near someone
 // must come to turn the light on) in cm, and the fade time is 1-5 (BTHR_FADE_TIMES). kind
 // is how it is drawn: a slider for a range or delay, a row of dots for the fade. group is
 // the box the setting is drawn in, label its name there, and name how a change or error
@@ -717,7 +721,7 @@ async function bthrSaveSetting(settingsWindow, setting, value) {
     sequence = settingsWindow.saveSeq[setting.key] + 1;
   }
   settingsWindow.saveSeq[setting.key] = sequence;
-  const reply = await bthrRequest(`${BTHR_DEVICE}_${setting.key}_set_${value}`);
+  const reply = await bthrRequest(`${BTHR_DEVICE}_${setting.key}_set`, value);
   if (settingsWindow.closed === true) {
     return;
   }

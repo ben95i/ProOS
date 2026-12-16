@@ -1017,7 +1017,7 @@ function RECORD_BACKUP_DATES() {
 ## Usage: BACKUP_LED <on|off>
 function BACKUP_LED() {
   local ledState="$1"
-  curl -s -f "http://ledwall.home/api?action=main&arg=whtled$ledState" > /dev/null 2>&1 &
+  curl -s -f "http://ledwall.home/api/white-led/$ledState" > /dev/null 2>&1 &
 }
 
 ## Backs every attached pool up, one step per share, then records the dates of the pools

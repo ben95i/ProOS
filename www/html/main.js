@@ -56,6 +56,20 @@ const ROOM_CONFIGS = {
   [BATHROOM_CONFIG.key]: BATHROOM_CONFIG
 };
 
+// The API route of the room on screen, as its module is named: currentRoomRoute() -> 'livingrm'
+function currentRoomRoute() {
+  return ROOM_CONFIGS[App.currentRoom].apiName;
+}
+
+// The scenes' route: every room's (/api/scenes/all-on, all-off), and below a room's
+// route its own (/api/<room>/scenes/on, off, lights-on, lights-off)
+const SCENES_ROUTE = 'scenes';
+
+// Starts a scene of the room on screen: sendRoomScene('lights-off')
+function sendRoomScene(scene) {
+  sendCmd(`${currentRoomRoute()}/${SCENES_ROUTE}`, scene);
+}
+
 let serverMode = false;
 window.App = {
   starBackground: null,
@@ -151,7 +165,7 @@ function serverFeatures() {
     onRest: restOnRoom
   });
   App.roomSwipe.activate();
-  App.roomStateManager = new RoomStateManager('status_anchor', onRoomStatusHvac);
+  App.roomStateManager = new RoomStateManager('status_anchor', onRoomStatusHvac, currentRoomRoute);
   App.weatherWidget = new WeatherWidget();
   App.weatherWidget.activate();
   // the Pixels window reaches every LED host through the server's API
@@ -526,7 +540,7 @@ function mainGridTemplate(f) {
 registerListeners({
   'btn-ledeffectmenu':     () => showLedEffectMenu(),
   'btn-ledcolorprompt':    () => openPixelColors(),
-  'btn-power-fc_leds':     () => showPowerMenu('fc_leds'),
+  'btn-power-fc_leds':     () => showPowerMenu('leds', 'fc_leds'),
   'btn-cmd-leds-off':      () => sendLeds('stop'),
   'btn-cmd-leds-pause':    () => sendLeds('pause')
 });
@@ -535,7 +549,7 @@ registerListeners({
 async function openPixelColors() {
   const colorPromptModule = await loadColorPrompt();
   if (colorPromptModule) {
-    colorPromptModule.openColorPrompt('leds', 'hex', 'Pixels', true);
+    colorPromptModule.openColorPrompt('leds', 'color', 'Pixels');
   }
 }
 
@@ -627,14 +641,14 @@ registerListeners({
   'btn-lists':          () => showLists(),
   'btn-menu-allmenu':   () => openDropdown('allmenu'),
   'btn-menu-pwrmenu':   () => openDropdown('pwrmenu'),
-  'btn-power-on':       () => sendCmd('main', 'allon'),
-  'btn-power-off':      () => sendCmd('main', 'alloff'),
-  'btn-room-on':        () => sendCmd('main', `${App.currentRoom}on`),
-  'btn-room-off':       () => sendCmd('main', `${App.currentRoom}off`),
+  'btn-power-on':       () => sendCmd(SCENES_ROUTE, 'all-on'),
+  'btn-power-off':      () => sendCmd(SCENES_ROUTE, 'all-off'),
+  'btn-room-on':        () => sendRoomScene('on'),
+  'btn-room-off':       () => sendRoomScene('off'),
   'btn-show-temphumid': () => openTemperatureWindow(),
   'btn-menu-lightmenu': () => openDropdown('lightmenu'),
-  'btn-cmd-lightson':   () => sendCmd('main', `${App.currentRoom}lightson`),
-  'btn-cmd-lightsoff':  () => sendCmd('main', `${App.currentRoom}lightsoff`),
+  'btn-cmd-lightson':   () => sendRoomScene('lights-on'),
+  'btn-cmd-lightsoff':  () => sendRoomScene('lights-off'),
   'btn-open-cam':       () => openCamWindow(),
   'btn-open-svr':       () => openServerWindow()
 });

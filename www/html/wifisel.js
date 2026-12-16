@@ -208,7 +208,7 @@ function hotspotURL() {
 
 //// the Pi's commands ////
 
-// Text as URL-safe base64 of its UTF-8 bytes, as servercmds.sh decodes it (a scanned
+// Text as URL-safe base64 of its UTF-8 bytes, as the Pi's controller.js decodes it (a scanned
 // network's name may hold any character, which btoa() alone refuses).
 // encodeSettings('Café|$|password1') -> 'Q2Fmw6l8JHxwYXNzd29yZDE@'
 function encodeSettings(text) {

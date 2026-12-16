@@ -8,5 +8,8 @@ Type=simple
 Environment="NODE_ENV=production"
 ExecStart=/usr/bin/node server.js
 WorkingDirectory=/opt/nodeapi
+## /run/nodeapi: where the Wi-Fi selector leaves a network for netmode.sh join
+RuntimeDirectory=nodeapi
+RuntimeDirectoryMode=0700
 Restart=always
 RestartSec=10

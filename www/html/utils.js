@@ -33,10 +33,29 @@ export function apiURL(route, params = null) {
   return `${routeURL}?${queryPairs.join('&')}`;
 }
 
-// The command URL sendCmd() asks: commandURL('main', 'relaxmenu') ->
-// '/api?var=&arg=relaxmenu&action=main'
-export function commandURL(act, arg1, arg2 = '') {
-  return apiURL('api', { var: arg2, arg: arg1, action: act });
+// The address of a command route below /api, for sendCmd(): the route, the command
+// as its last path part (none when ''), and the value as ?value=, or an object of
+// query values. The API's routes are listed in nodeapi/controller.js and ledparser.js.
+// commandURL('livingrm/stereo', 'volup') -> '/api/livingrm/stereo/volup'
+// commandURL('livingrm/lamp', 'wl1_dual_set', '120') -> '/api/livingrm/lamp/wl1_dual_set?value=120'
+// commandURL('bedrm/relax', 'play', { sound: 'rain' }) -> '/api/bedrm/relax/play?sound=rain'
+// commandURL('weather') -> '/api/weather'
+export function commandURL(route, command = '', value = '') {
+  let routePath = `api/${route}`;
+  if (command !== '') {
+    routePath = `${routePath}/${encodeURIComponent(command)}`;
+  }
+  if (value !== null && typeof value === 'object') {
+    return apiURL(routePath, value);
+  }
+  let valueText = '';
+  if (value !== null && value !== undefined) {
+    valueText = String(value);
+  }
+  if (valueText === '') {
+    return apiURL(routePath);
+  }
+  return apiURL(routePath, { value: valueText });
 }
 
 // Fetches a URL and answers its text; an error status throws HttpError.
@@ -49,16 +68,16 @@ export async function fetchAnswer(url) {
   return answerText;
 }
 
-// Sends a command and answers the parsed JSON, or null with the failure reported.
-// options.quiet logs it to the console only.
-// sendCmd('main', 'brxmit', 'brtvon')
-export async function sendCmd(act, arg1, arg2 = '', options = {}) {
-  const url = commandURL(act, arg1, arg2);
+// Sends a command to a route (commandURL()) and answers the parsed JSON, or null with
+// the failure reported. options.quiet logs it to the console only.
+// sendCmd('bedrm/hub', 'brtvon'); sendCmd('leds', 'brightness', '120')
+export async function sendCmd(route, command = '', value = '', options = {}) {
+  const url = commandURL(route, command, value);
   try {
     const answerText = await fetchAnswer(url);
     return JSON.parse(answerText);
   } catch (error) {
-    const what = `sending ${describeCommand(act, arg1, arg2)}`;
+    const what = `sending ${describeCommand(route, command, value)}`;
     if (options.quiet === true) {
       logError(what, error);
     } else {
@@ -103,14 +122,14 @@ export async function readEventStream(url, signal, onEvent) {
   }
 }
 
-// Reads a menu's rows at a URL as text; undefined with the failure reported.
-// loadMenu(commandURL('main', 'relaxmenu'))
-export async function loadMenu(url) {
-  const fileName = fileNameOf(url);
+// Reads a menu's rows at a URL as text; undefined with the failure reported, the menu
+// named by menuName, or by the URL's file.
+// loadMenu(commandURL('bedrm/relax', 'menu'), 'relaxmenu')
+export async function loadMenu(url, menuName = fileNameOf(url)) {
   try {
     return await fetchAnswer(url);
   } catch (error) {
-    reportError(`reading the ${fileName} menu`, error);
+    reportError(`reading the ${menuName} menu`, error);
     return undefined;
   }
 }
@@ -126,7 +145,7 @@ export const PICO_CMD_ERROR = 'Command error';
 // checked in this order: the first two are both "commonAPIRequest" replies
 const PICO_OFFLINE_PREFIX = 'commonAPIRequest exception';
 const PICO_REFUSED_PREFIX = 'commonAPIRequest: invalid response';
-const PICO_ERROR_PREFIXES = ['commonAPIRequest', 'executeMain:'];
+const PICO_ERROR_PREFIXES = ['commonAPIRequest'];
 
 // '' for a good reply, or a short line saying what went wrong.
 // picoReplyError('commonAPIRequest exception: …', 'bthrXmit:', 'Light offline') -> 'Light offline'
@@ -150,12 +169,14 @@ export function picoReplyError(reply, xmitPrefix, offlineText) {
   return '';
 }
 
-// One queue per Pico, so commands reach it one after another. Answers the send function.
-// const bthrRequest = picoRequestQueue('bthrxmit'); bthrRequest('bthr-light1_config')
-export function picoRequestQueue(target) {
+// One queue per Pico, so commands reach it one after another. Answers the send function,
+// which takes a command and, for a "_set" command, its value.
+// const bthrRequest = picoRequestQueue('bathrm/light'); bthrRequest('bthr-light1_config');
+// bthrRequest('bthr-light1_accent_range_set', 150)
+export function picoRequestQueue(route) {
   let queue = Promise.resolve();
-  return (command) => {
-    const running = queue.then(() => sendCmd('main', target, command));
+  return (command, value = '') => {
+    const running = queue.then(() => sendCmd(route, command, value));
     queue = running;
     return running;
   };
@@ -458,7 +479,7 @@ export function fahrenheitText(celsius) {
   return `${fahrenheit(celsius)} °F`;
 }
 
-// one dynamic menu row: menuRow('cmd~lrxmit~usb', 'grnind', 'USB')
+// one dynamic menu row: menuRow('cmd~livingrm/stereo~usb', 'grnind', 'USB')
 export function menuRow(col0, col1, col2) {
   return `${col0}|${col1}|${col2}\n`;
 }

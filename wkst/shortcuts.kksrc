@@ -2,15 +2,15 @@
 switch-to-activity-d85314e6-7777-4cff-829d-510f4cb50c8c=
 
 [Custom Commands][net.local.sh-2.desktop]
-Exec=sh -c "curl 'http://automate.home/api?arg=lrlightsoff&var=&action=main'"
+Exec=sh -c "curl 'http://automate.home/api/livingrm/scenes/lights-off'"
 Name=Lights Off
 
 [Custom Commands][net.local.sh-3.desktop]
-Exec=sh -c "curl 'http://automate.home/api?var=hifitoggle&arg=lrxmit&action=main'"
+Exec=sh -c "curl 'http://automate.home/api/livingrm/stereo/hifitoggle'"
 Name=Toggle Stereo Power
 
 [Custom Commands][net.local.sh.desktop]
-Exec=sh -c "curl 'http://automate.home/api?arg=lrlightson&var=&action=main'"
+Exec=sh -c "curl 'http://automate.home/api/livingrm/scenes/lights-on'"
 Name=Lights On
 
 [Custom Commands][net.local.toggle_split_screen.sh.desktop]

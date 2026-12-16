@@ -236,19 +236,19 @@ export const SLIDER_ICONS = {
 };
 
 // The Pixels sliders, in the Control menu and in the Pixels window (pixels.js): their
-// label for screen readers, the command their level is sent with (<command>_set_<0-255>), and their thumb's
-// icons. The speed runs from the slowest at its left end up to real speed at its right
+// label for screen readers, the LED route their level is sent to (/api/leds/<command>?value=<0-255>),
+// and their thumb's icons. The speed runs from the slowest at its left end up to real speed at its right
 // end, where it starts (SPEED_LEVEL_REAL in rpi/effects/effectspeed.h).
 export const PIXELS_SPEED_REAL = 255;
 export const PIXELS_SLIDERS = {
   brightness: {
     label: 'Brightness',
-    command: 'fc',
+    command: 'brightness',
     icons: SLIDER_ICONS.brightness
   },
   speed: {
     label: 'Speed',
-    command: 'fc_speed',
+    command: 'speed',
     icons: SLIDER_ICONS.speed
   }
 };
@@ -257,8 +257,8 @@ const PIXELS_SLIDER_ROWS = {
   'pixelsbrightness': PIXELS_SLIDERS.brightness,
   'pixelsspeed': PIXELS_SLIDERS.speed
 };
-const throttledSliderSend = requestThrottle((action, host, command) => {
-  sendCmd(action, host, command);
+const throttledSliderSend = requestThrottle((route, command, level) => {
+  sendCmd(route, command, level);
 }, SLIDER_MS);
 
 // the switch a 'chk' row draws
@@ -289,10 +289,12 @@ const ROW_BUILDERS = {
   'pause': buildActionRow
 };
 
-// Builds one row. hostColumn is plain data, or VALUE~HOST~COMMAND for rows that send.
+// Builds one row. hostColumn is plain data, or VALUE~HOST~COMMAND for rows that send,
+// HOST being the device's route; a 'cmd' row may add ~COMMANDVALUE, the value its
+// command is sent with (cmd~bathrm/light~bthr-light1_main_mode_set~2).
 function createListItem(hostColumn, rowType, rowLabel, rowIndex) {
   const rowElement = document.createElement('a');
-  const [value, host, command] = hostColumn.split("~");
+  const [value, host, command, commandValue = ''] = hostColumn.split("~");
   rowElement.id = "menu-" + rowIndex;
   rowElement.innerText = rowLabel;
   const row = {
@@ -301,7 +303,8 @@ function createListItem(hostColumn, rowType, rowLabel, rowIndex) {
     label: rowLabel,
     value: value,
     host: host,
-    command: command
+    command: command,
+    commandValue: commandValue
   };
   let buildRow = buildStatusRow;
   if (Object.prototype.hasOwnProperty.call(ROW_BUILDERS, rowType)) {
@@ -313,11 +316,20 @@ function createListItem(hostColumn, rowType, rowLabel, rowIndex) {
 
 // the server's answer when LED hosts did not take a command, then their names
 const LED_NO_ANSWER = 'No answer from';
+// The LED routes (nodeapi/ledparser.js): these commands are routes of their own below
+// /api/leds/, and any other is an effect played below /api/leds/play/.
+const LED_ROUTE = 'leds';
+const LED_PLAY_ROUTE = 'leds/play';
+const LED_CONTROL_COMMANDS = ['stop', 'pause', 'shuffle'];
 
 // Sends an LED command to every host, reporting any that did not answer as Not
-// connected. sendLeds('stop'); sendLeds('textscroll', base64)
+// connected. sendLeds('stop'); sendLeds('maze'); sendLeds('textscroll', base64)
 export async function sendLeds(command, value = '') {
-  const reply = await sendCmd('leds', command, value);
+  let route = LED_PLAY_ROUTE;
+  if (LED_CONTROL_COMMANDS.includes(command)) {
+    route = LED_ROUTE;
+  }
+  const reply = await sendCmd(route, command, value);
   if (typeof reply === 'string' && reply.startsWith(LED_NO_ANSWER)) {
     reportNotConnected(`sending the LED command ${command}`, `${reply}.`);
   }
@@ -357,20 +369,23 @@ function buildRoomRow(row) {
   });
 }
 
+// the bedroom's relax sound routes (nodeapi/bedrm.js)
+const RELAX_ROUTE = 'bedrm/relax';
+
 // relax sounds row: plays its sound; the one playing is marked
 function buildRelaxRow(row) {
   if (row.type == 'relaxactive') {
     row.element.appendChild(makeElement('i', 'fad fa-play icon-green'));
   }
   row.element.addEventListener("click", function() {
-    sendCmd('main', 'relax', row.value);
+    sendCmd(RELAX_ROUTE, 'play', { sound: row.value });
   });
 }
 
 // relax sounds row that stops whatever is playing
 function buildRelaxStopRow(row) {
   row.element.addEventListener("click", function() {
-    sendCmd('main', 'relaxstop');
+    sendCmd(RELAX_ROUTE, 'stop');
   });
   row.element.appendChild(makeElement('i', 'fad fa-stop icon-red'));
 }
@@ -434,15 +449,25 @@ function buildSliderRow(row) {
   addThumbIcon(row.element, slider, thumbIcons);
 }
 
-// A slider row's sends: <command>_set_<level> to its host while dragged, throttled, and
-// once more on release so the last one lands.
+// The command a slider row sends its level with: a Pixels slider's own LED route
+// (leds/brightness), or <command>_set: sliderCommand({ command: 'wl1_dual' }) -> 'wl1_dual_set'
+function sliderCommand(row) {
+  if (PIXELS_SLIDER_ROWS[row.type]) {
+    return row.command;
+  }
+  return `${row.command}_set`;
+}
+
+// A slider row's sends: its level as the value of sliderCommand() on its host's route
+// while dragged, throttled, and once more on release so the last one lands.
 function sendSliderLevel(slider, row) {
+  const command = sliderCommand(row);
   slider.addEventListener('input', (event) => {
-    throttledSliderSend('main', row.host, `${row.command}_set_${event.target.value}`);
+    throttledSliderSend(row.host, command, event.target.value);
   });
   slider.addEventListener('change', (event) => {
     throttledSliderSend.cancel();
-    sendCmd('main', row.host, `${row.command}_set_${event.target.value}`);
+    sendCmd(row.host, command, event.target.value);
   });
 }
 
@@ -473,23 +498,23 @@ function buildToggleRow(row) {
   App.activeSwitches.push(toggleSwitch);
 }
 
-// 'on', 'off' and 'pause' rows: an icon, and the row's action / host / command on press
+// 'on', 'off' and 'pause' rows: an icon, and the row's command sent to its host's route on press
 function buildActionRow(row) {
   row.element.appendChild(makeElement('i', ACTION_ROW_ICONS[row.type]));
   row.element.addEventListener("click", function() {
-    sendCmd(row.value, row.host, row.command);
+    sendCmd(row.host, row.command);
   });
 }
 
 // Status row with a dot in the type's colour; any other type is a bare label. A 'cmd'
-// row sends its command when pressed.
+// row sends its command, with its value if it has one, when pressed.
 function buildStatusRow(row) {
   if (!Object.prototype.hasOwnProperty.call(INDICATOR_CLASSES, row.type)) {
     return;
   }
   if (row.value == 'cmd') {
     row.element.addEventListener("click", function() {
-      sendCmd('main', row.host, row.command);
+      sendCmd(row.host, row.command, row.commandValue);
     });
   }
   if (row.type === 'noind') {
@@ -517,8 +542,9 @@ export function menuOfflineRow(menuId) {
 }
 
 // One row per choice, green on the selected one. choices: [{ code, cmd, label }], where
-// code is what the device answers while that choice is live. selectedIndicator is the
-// selected row's indicator type when it is not green ('ylwind' for yellow).
+// code is what the device answers while that choice is live, plus value when the
+// command is sent with one. selectedIndicator is the selected row's indicator type when
+// it is not green ('ylwind' for yellow).
 export function inputMenuRows(target, selectedCode, choices, selectedIndicator = indicator(true)) {
   let rows = '';
   choices.forEach(choice => {
@@ -526,7 +552,11 @@ export function inputMenuRows(target, selectedCode, choices, selectedIndicator =
     if (selectedCode == choice.code) {
       rowIndicator = selectedIndicator;
     }
-    rows += menuRow(`cmd~${target}~${choice.cmd}`, rowIndicator, choice.label);
+    let commandColumn = `cmd~${target}~${choice.cmd}`;
+    if (choice.value !== undefined) {
+      commandColumn = `${commandColumn}~${choice.value}`;
+    }
+    rows += menuRow(commandColumn, rowIndicator, choice.label);
   });
   return rows;
 }
@@ -560,9 +590,10 @@ export function showLedEffectMenu() {
   drawMenu(menuData, LED_EFFECT_MENU);
 }
 
-// a menu whose rows come back from a device API call
-export function showDynAPIMenu(menuId) {
-  fillDropdown(menuId, () => loadMenu(commandURL('main', menuId)));
+// a menu whose rows come back from a device API call: the dropdown, and the route and
+// command that answer its rows. showDynAPIMenu('relaxmenu', 'bedrm/relax', 'menu')
+export function showDynAPIMenu(menuId, route, command) {
+  fillDropdown(menuId, () => loadMenu(commandURL(route, command), menuId));
 }
 
 // the ids of a device menu button's label and spinner, for dropdownButtonTemplate()
@@ -571,8 +602,9 @@ export function spinnerIds(name) {
 }
 
 // Opens a device menu with the button's spinner turning, asks the device for its state
-// and draws the rows build(reply) answers. config: menu, target, cmd, build, optional
-// action ('main' by default) and spinner (the name in spinnerIds(), by default the menu).
+// and draws the rows build(reply) answers. config: menu, target (the device's route,
+// livingrm/lamp), cmd, build, and optional spinner (the name in spinnerIds(), by default
+// the menu).
 export function openDeviceMenu(config) {
   if (!openDropdown(config.menu)) {
     return;
@@ -582,13 +614,9 @@ export function openDeviceMenu(config) {
     spinnerName = config.spinner;
   }
   const { textId, spinnerId } = spinnerIds(spinnerName);
-  let action = 'main';
-  if (config.action) {
-    action = config.action;
-  }
   setSpinner(textId, spinnerId, true);
   const token = beginMenuRequest();
-  sendCmd(action, config.target, config.cmd).then((data) => {
+  sendCmd(config.target, config.cmd).then((data) => {
     const menuData = config.build(cleanString(data));
     setSpinner(textId, spinnerId, false);
     // another menu opened meanwhile: drawing would wipe its rows
@@ -629,14 +657,15 @@ export function showInputMenu(config) {
 // LED strips whose level counts 0 as off: no slider while off, Off and Pause rows while on
 const CUSTOM_LEDS = {
   'bed_leds': {
-    hostDevice: 'brxmit',
+    hostDevice: 'bedrm/bed',
     pauseCmd: 'bed_leds_pause',
     offCmd: 'bed_leds_off'
   }
 };
 
-// the Fadecandy pixels, asked through the 'leds' action
+// the Fadecandy pixels' Control menu, its levels read from /api/leds/levels
 const FADECANDY_MENU = 'fc_leds';
+const FADECANDY_LEVELS_CMD = 'levels';
 const PIXELS_MORE_LABEL = 'More...';
 
 // A power menu's button and dropdown: powerButtonTemplate('brtv', 'fad fa-tv-retro', 'TV')
@@ -650,8 +679,8 @@ export function powerButtonTemplate(name, icon, label) {
   });
 }
 
-// Handlers for power menu buttons of one target, in the shape registerListeners() takes.
-// powerListeners('brxmit', ['brtv']) -> { 'btn-power-brtv': () => showPowerMenu('brxmit', 'brtv') }
+// Handlers for power menu buttons of one target route, in the shape registerListeners() takes.
+// powerListeners('bedrm/hub', ['brtv']) -> { 'btn-power-brtv': () => showPowerMenu('bedrm/hub', 'brtv') }
 export function powerListeners(target, names) {
   const listeners = {};
   names.forEach(name => {
@@ -676,9 +705,9 @@ function powerMenuRows(menu, target, state, level) {
     return rows;
   }
   if (menu === FADECANDY_MENU) {
-    rows += menuRow(`${state}~leds~${PIXELS_SLIDERS.brightness.command}`, 'pixelsbrightness', '');
+    rows += menuRow(`${state}~${LED_ROUTE}~${PIXELS_SLIDERS.brightness.command}`, 'pixelsbrightness', '');
     if (isNumeric(level)) {
-      rows += menuRow(`${level}~leds~${PIXELS_SLIDERS.speed.command}`, 'pixelsspeed', '');
+      rows += menuRow(`${level}~${LED_ROUTE}~${PIXELS_SLIDERS.speed.command}`, 'pixelsspeed', '');
     }
     return rows;
   }
@@ -698,24 +727,24 @@ function powerMenuRows(menu, target, state, level) {
   }
   // the brightness slider and its buttons
   rows += menuRow(`${state}~${target}~${menu}`, 'slidercust', '');
-  rows += menuRow(`main~${customLeds.hostDevice}~${customLeds.offCmd}`, 'off', 'Off');
-  rows += menuRow(`main~${customLeds.hostDevice}~${customLeds.pauseCmd}`, 'pause', 'Pause');
+  rows += menuRow(`cmd~${customLeds.hostDevice}~${customLeds.offCmd}`, 'off', 'Off');
+  rows += menuRow(`cmd~${customLeds.hostDevice}~${customLeds.pauseCmd}`, 'pause', 'Pause');
   return rows;
 }
 
-// Opens a device's power menu: asks `target` for the state of `menu` and draws a switch,
-// a slider or both from the answer. With no menu named, the target is the menu.
-export function showPowerMenu(target, menu = target) {
-  let action = 'main';
+// Opens a device's power menu: asks the `target` route for the state of `menu` and draws
+// a switch, a slider or both from the answer. The Pixels' Control menu (FADECANDY_MENU)
+// reads the LED levels. showPowerMenu('livingrm/lamp', 'wl1_dual'); showPowerMenu('leds', 'fc_leds')
+export function showPowerMenu(target, menu) {
+  let command = menu;
   if (menu == FADECANDY_MENU) {
-    action = 'leds';
+    command = FADECANDY_LEVELS_CMD;
   }
   openDeviceMenu({
     menu: `${menu}-menu`,
     spinner: menu,
-    action: action,
     target: target,
-    cmd: menu,
+    cmd: command,
     build: (reply) => {
       let menuData = '';
       const [state, level] = splitByDelimiter(reply, '~');

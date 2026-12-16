@@ -18,9 +18,10 @@ import { reportNotConnected, reportException } from './error.js';
 
 //// thermostat API ////
 
-// Commands reach the Pico through lrxmit (lr-thermo1<command>) on one queue.
+// Commands reach the Pico through its route, /api/livingrm/thermostat/<command>
+// (lr-thermo1<command>, a _set command with its value as ?value=<n>), on one queue.
 
-const THERMO_TARGET = 'lrxmit';
+const THERMO_TARGET = 'livingrm/thermostat';
 const THERMO_DEVICE = 'lr-thermo1';
 const THERMO_XMIT_PREFIX = 'lrXmit:';
 const THERMO_OFFLINE = 'Offline';
@@ -478,7 +479,7 @@ export function closeThermoWindow() {
   const unsentPress = thermoWindow.setpointPending === true &&
     thermoWindow.setpoint !== thermoWindow.sentSetpoint;
   if (unsentPress) {
-    thermoRequest(`${THERMO_DEVICE}_target_set_${thermoWindow.setpoint}`);
+    thermoRequest(`${THERMO_DEVICE}_target_set`, thermoWindow.setpoint);
   }
   thermoWindow.logSeq += 1;
   thermoWindow.win.remove();
@@ -538,7 +539,7 @@ async function thermoRefresh(thermoWindow) {
   let climateRead = statusRead;
   const climateIsThermostat = climate.target === THERMO_TARGET && climate.cmd === THERMO_DEVICE;
   if (climateIsThermostat === false) {
-    climateRead = sendCmd('main', climate.target, climate.cmd);
+    climateRead = sendCmd(climate.target, climate.cmd);
   }
   const [statusReply, climateReply] = await Promise.all([statusRead, climateRead]);
   // a newer read stops the Refresh spinner when it lands
@@ -848,7 +849,7 @@ function thermoParseNumber(reply) {
 // refusal re-reads what the thermostat kept.
 async function thermoSaveSetpoint(thermoWindow, value) {
   thermoWindow.sentSetpoint = value;
-  const reply = await thermoRequest(`${THERMO_DEVICE}_target_set_${value}`);
+  const reply = await thermoRequest(`${THERMO_DEVICE}_target_set`, value);
   if (thermoWindow.closed === true) {
     return;
   }
@@ -910,7 +911,7 @@ async function thermoOpenChoiceMenu(thermoWindow, kind) {
 // A Mode or Fan row: sets the choice, then reads the status back.
 async function thermoSaveChoice(thermoWindow, kind, code) {
   const setting = THERMO_SETTINGS[kind];
-  const reply = await thermoRequest(`${THERMO_DEVICE}_${setting.command}_set_${code}`);
+  const reply = await thermoRequest(`${THERMO_DEVICE}_${setting.command}_set`, code);
   if (thermoWindow.closed === true) {
     return;
   }
@@ -963,7 +964,7 @@ function thermoWireBacklightSlider(thermoWindow) {
 
 // sends one backlight level, reporting it when not taken
 async function thermoSaveBacklight(thermoWindow, level) {
-  const reply = await thermoRequest(`${THERMO_DEVICE}_backlight_set_${level}`);
+  const reply = await thermoRequest(`${THERMO_DEVICE}_backlight_set`, level);
   if (thermoWindow.closed === true) {
     return;
   }
@@ -1007,7 +1008,7 @@ async function thermoSaveColor(thermoWindow, textColor) {
   thermoWindow.colorSeq += 1;
   const sequence = thermoWindow.colorSeq;
   thermoMarkColor(textColor.code);
-  const reply = await thermoRequest(`${THERMO_DEVICE}_color_set_${textColor.code}`);
+  const reply = await thermoRequest(`${THERMO_DEVICE}_color_set`, textColor.code);
   if (thermoWindow.closed === true) {
     return;
   }

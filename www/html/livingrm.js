@@ -8,19 +8,27 @@ import { volumeButtonsTemplate, volumeButtonListeners, registerVolumeButtons,
 import { powerButtonTemplate, powerListeners, spinnerIds, openDeviceMenu, showInputMenu,
   menuErrorRow, menuOfflineRow } from './dropdowns.js';
 
-// the room transmitter every command goes through
-const LIVING_ROOM_TARGET = 'lrxmit';
+// The room's API routes (nodeapi/livingrm.js), one per device below /api/livingrm/
+const ROOM_API_NAME = 'livingrm';
+const STEREO_ROUTE = `${ROOM_API_NAME}/stereo`;
+const LAMP_ROUTE = `${ROOM_API_NAME}/lamp`;
+const DESKTOP_ROUTE = `${ROOM_API_NAME}/desktop`;
+// the ceiling light has no controller yet: its route answers every command as invalid
+const CEILING_ROUTE = `${ROOM_API_NAME}/ceiling`;
+const THERMOSTAT_ROUTE = `${ROOM_API_NAME}/thermostat`;
 
-// The room's config. key names its API commands (lrstatus, lron, lroff); the amp counts
-// its volume 0-100. climate, set, makes the room a source in the temperature window's
-// Source menu: the thermostat's status, its temperature and humidity at places 3 and 4.
+// The room's config. key names the room on the page; apiName its routes (its status at
+// /api/livingrm/status, its scenes below /api/livingrm/scenes/). The amp counts its
+// volume 0-100. climate, set, makes the room a source in the temperature window's Source
+// menu: the thermostat's status, its temperature and humidity at places 3 and 4.
 export const LIVING_ROOM_CONFIG = {
   key: 'lr',
+  apiName: ROOM_API_NAME,
   name: 'Living Room',
   icon: 'fad fa-couch',
-  voltarget: LIVING_ROOM_TARGET,
+  voltarget: STEREO_ROUTE,
   volmax: 100,
-  climate: { target: LIVING_ROOM_TARGET, cmd: 'lr-thermo1', fields: [3, 4] },
+  climate: { target: THERMOSTAT_ROUTE, cmd: 'lr-thermo1', fields: [3, 4] },
   template: livingRoomGridTemplate
 };
 
@@ -92,7 +100,10 @@ function livingRoomGridTemplate() {
 </div>`;
 }
 registerListeners({
-  ...powerListeners(LIVING_ROOM_TARGET, ['wkststate', 'wl1_dual', 'clr1', 'hifistate']),
+  ...powerListeners(DESKTOP_ROUTE, ['wkststate']),
+  ...powerListeners(LAMP_ROUTE, ['wl1_dual']),
+  ...powerListeners(CEILING_ROUTE, ['clr1']),
+  ...powerListeners(STEREO_ROUTE, ['hifistate']),
   [VOLUME_STEP_DOWN_BUTTON]: () => sendVolume(LIVING_ROOM_CONFIG, 'dwnc'),
   [VOLUME_STEP_UP_BUTTON]: () => sendVolume(LIVING_ROOM_CONFIG, 'upc'),
   'btn-vol-display':       () => sendVolume(LIVING_ROOM_CONFIG, 'display'),
@@ -110,7 +121,7 @@ registerVolumeButtons(LIVING_ROOM_CONFIG.key, [
 function showHiFiAmpInput() {
   showInputMenu({
     menu: HIFI_INPUT_MENU,
-    target: LIVING_ROOM_TARGET,
+    target: STEREO_ROUTE,
     cmd: 'curinput',
     offCode: HIFI_OFF_CODE,
     inputs: HIFI_INPUTS
@@ -122,7 +133,7 @@ function showHiFiAmpInput() {
 function showHiFiMoreMenu() {
   openDeviceMenu({
     menu: HIFI_MORE_MENU,
-    target: LIVING_ROOM_TARGET,
+    target: STEREO_ROUTE,
     cmd: 'curhpfvollim',
     build: (reply) => {
       // no reply at all is an error too
@@ -146,8 +157,8 @@ function showHiFiMoreMenu() {
       const lowCutIndicator = indicator(lowCutState == '1');
       const limiterIndicator = indicator(limiterState == '1');
       let rows = menuRow('subs', 'subs', 'Subs Gain');
-      rows += menuRow(`cmd~${LIVING_ROOM_TARGET}~togglehpf`, lowCutIndicator, 'Low Cut');
-      rows += menuRow(`cmd~${LIVING_ROOM_TARGET}~vlimit`, limiterIndicator, 'vLimiter');
+      rows += menuRow(`cmd~${STEREO_ROUTE}~togglehpf`, lowCutIndicator, 'Low Cut');
+      rows += menuRow(`cmd~${STEREO_ROUTE}~vlimit`, limiterIndicator, 'vLimiter');
       return rows;
     }
   });

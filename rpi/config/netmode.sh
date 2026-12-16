@@ -5,11 +5,12 @@
 
 ## The Wi-Fi selector's files: the scan kept for hotspot mode (its time is the
 ## file's), the marker the watchdog idles on while a join runs, the join's lock,
-## and the network settings servercmds.sh wifijoin hands over
+## and the network settings the website's wifijoin hands over (the node API's
+## controller.js, which runs as www-data, in its own folder made by nodeapi.service)
 scanCachePath="/run/netmode-scan.txt"
 joinMarkerPath="/run/netmode-join.active"
 joinLockPath="/run/netmode-join.lock"
-joinCredsPath="/tmp/wifidata"
+joinCredsPath="/run/nodeapi/wifidata"
 ## seconds a join waits, after 'nmcli con up' gives up, before going back
 joinSettle=20
 
@@ -191,7 +192,7 @@ printf '%s\n' "$scanText"
 ##############################################
 
 JOIN_NETWORK() {
-## Join a network from the website (servercmds.sh wifijoin): the one in
+## Join a network from the website (the node API's wifijoin): the one in
 ## joinCredsPath ("NAME|$|PASSWORD"), saved as wpa.conf, or the saved one when
 ## there is none. Not joined once CLIENT_MODE ('nmcli con up' waits up to 90s)
 ## and joinSettle more seconds are over: the previous wpa.conf is put back and
