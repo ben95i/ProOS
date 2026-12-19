@@ -60,5 +60,19 @@ chown ben:ben /home/ben/.bashrc
 cp "$SCRIPT_DIR/toggle_split_screen.sh" /opt/scripts/toggle_split_screen.sh
 chmod +x /opt/scripts/toggle_split_screen.sh
 
+## Lucida Grande, the Snow Leopard theme's font, installed for every user from the Mac's own copy
+## in the git-ignored reference folder (wkst/snowleopard/sources); skipped where that folder is missing
+fontSource="$SCRIPT_DIR/snowleopard/sources/mac/System/Library/Fonts/LucidaGrande.ttc"
+fontDir="/usr/local/share/fonts/lucida-grande"
+if [ -f "$fontSource" ]; then
+    mkdir -p "$fontDir"
+    cp "$fontSource" "$fontDir/LucidaGrande.ttc"
+    chmod 644 "$fontDir/LucidaGrande.ttc"
+    chown root:root "$fontDir/LucidaGrande.ttc"
+    fc-cache -f "$fontDir"
+else
+    echo "Skipping Lucida Grande: $fontSource not found."
+fi
+
 echo "Complete, reboot system for changes to take effect."
 exit

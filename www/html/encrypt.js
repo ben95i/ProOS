@@ -285,7 +285,7 @@ export class FileCrypt {
       return { ok: false, error: 'encryption not available' };
     }
     if (typeof password !== 'string' || password === "") {
-      return { ok: false, error: 'enter the password' };
+      return { ok: false, error: 'password cannot be empty' };
     }
     const state = await this.status();
     if (state === null) {

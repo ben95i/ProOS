@@ -281,7 +281,6 @@ const PASSWORD_BOX_ID = 'svropt__pwd-box';
 const PASSWORD_ERROR_ID = 'svropt__pwd-err';
 const PASSWORD_CANCEL_BUTTON_ID = 'svropt__btn-pwd-cancel';
 const PASSWORD_UNLOCK_BUTTON_ID = 'svropt__btn-pwd-unlock';
-const PASSWORD_MISSING_TEXT = 'enter the password';
 const PROGRESS_DIALOG_ID = 'svropt__arch-progress';
 const PROGRESS_GAUGE_ID = 'svropt__arch-gauge';
 const PROGRESS_CLOSE_BUTTON_ID = 'svropt__btn-arch-close';
@@ -338,7 +337,7 @@ function archiveOverlayTemplate() {
   return `
   <div class="list__overlay" id="${ARCHIVE_OVERLAY_ID}">
     <div class="list__dialog" id="${PASSWORD_DIALOG_ID}">
-      ${windowTitleTemplate({ icon: 'fad fa-lock', text: 'Archive' })}
+      ${windowTitleTemplate({ icon: 'fad fa-lock', text: 'Unlock Archive' })}
       ${textBoxTemplate({ boxId: PASSWORD_BOX_ID, type: 'password', placeholder: 'Enter password' })}
       <div class="list__pwerr" id="${PASSWORD_ERROR_ID}"></div>
       <div class="list__dialog-btns">
@@ -350,7 +349,7 @@ function archiveOverlayTemplate() {
         ${gridButtonTemplate({
           buttonId: PASSWORD_UNLOCK_BUTTON_ID,
           icon: 'fad fa-lock-open',
-          label: 'Unlock',
+          label: 'Submit',
           buttonClass: 'list__dlg-btn'
         })}
       </div>
@@ -421,7 +420,7 @@ async function submitPassword() {
     return;
   }
   if (password === '') {
-    showPasswordError(PASSWORD_MISSING_TEXT);
+    showPasswordError('password cannot be empty');
     passwordBox.focus();
     return;
   }

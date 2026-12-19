@@ -209,10 +209,13 @@ const ROW_VALUES = {
     const full = `${systemInfo.kernel} (${systemInfo.arch})`;
     return { text: systemInfo.kernel, full: full };
   },
-  // 'i7-8700 · 2 cores'
+  // 'i7-8700 · 2 cores', or '2 cores' when the device names no model
   cpu: (systemInfo) => {
     const cpu = systemInfo.cpu;
     const coresPart = coresText(cpu.cores);
+    if (!cpu.model) {
+      return { text: coresPart, full: coresPart };
+    }
     const text = `${cpuShortName(cpu.model)}${VALUE_SEPARATOR}${coresPart}`;
     const full = `${cpu.model}${VALUE_SEPARATOR}${coresPart}`;
     return { text: text, full: full };

@@ -23,6 +23,9 @@ vzdump-*
 *.rsa
 *.pub
 *.pdf
+wkst/snowleopard/sources
+wkst/snowleopard
+wkst/snowleodock
 pico/*/build
 pico/*/output
 pico/*/test/build

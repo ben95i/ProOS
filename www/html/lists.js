@@ -131,10 +131,10 @@ const PWD_UNLOCK = 1; // enter it
 const PWD_CHANGE = 2; // the old one and the new one, twice
 // what the prompt says in each, its button's icon, and how many boxes it shows
 const PWD_FORMS = {
-  [PWD_SETUP]: { heading: "Set a lists password", action: "Set", icon: "fad fa-lock", boxes: 2,
+  [PWD_SETUP]: { heading: "Set lists password", action: "Set", icon: "fad fa-lock", boxes: 2,
     first: "New password", second: "Repeat password", fill: "new-password" },
-  [PWD_UNLOCK]: { heading: "Enter lists password", action: "Unlock", icon: "fad fa-lock-open", boxes: 1,
-    first: "Password", second: "Repeat password", fill: "current-password" },
+  [PWD_UNLOCK]: { heading: "Unlock lists", action: "Submit", icon: "fad fa-lock-open", boxes: 1,
+    first: "Enter password", second: "Repeat password", fill: "current-password" },
   [PWD_CHANGE]: { heading: "Change lists password", action: "Change", icon: "fad fa-key", boxes: 3,
     first: "Current password", second: "New password", fill: "current-password" }
 };

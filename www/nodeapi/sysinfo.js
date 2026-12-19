@@ -21,6 +21,11 @@ const OS_RELEASE_FILE = '/etc/os-release';
 // MemTotal and MemAvailable in kB; in an LXC, the container's own (lxcfs)
 const MEMINFO_FILE = '/proc/meminfo';
 const MEMINFO_UNIT_BYTES = 1024;
+// The CPU's 'model name' lines (x86, 32-bit ARM). Read when node names no model, as in
+// an LXC, where lxcfs serves the container its own /proc/stat and /proc/cpuinfo and
+// node's os.cpus() leaves the model empty.
+const CPUINFO_FILE = '/proc/cpuinfo';
+const CPUINFO_MODEL_PATTERN = /^model name\s*:\s*(.+)$/m;
 // The board's name on a Pi ('Raspberry Pi 4 Model B Rev 1.4'), named in place of the CPU
 // when the kernel gives the CPU no model name, as on an ARM board.
 const BOARD_MODEL_FILE = '/proc/device-tree/model';
@@ -118,7 +123,29 @@ async function sampleCpuPercent() {
 }
 
 /**
- * The CPU's model as the kernel names it, or the board's name when it names none.
+ * Whether a model name names a CPU: false for '' and 'unknown'.
+ */
+function isKnownModel(model) {
+    const lowerModel = model.toLowerCase();
+    return !UNKNOWN_CPU_MODELS.includes(lowerModel);
+}
+
+/**
+ * The first 'model name' in /proc/cpuinfo, or '' when it has none (an arm64 Pi).
+ * cpuinfoModel() -> 'Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz'
+ */
+async function cpuinfoModel() {
+    const text = await readTextFile(CPUINFO_FILE);
+    const modelMatch = text.match(CPUINFO_MODEL_PATTERN);
+    if (!modelMatch) {
+        return '';
+    }
+    return modelMatch[1].trim();
+}
+
+/**
+ * The CPU's model as node names it, else as /proc/cpuinfo names it (in an LXC), else
+ * the board's name.
  * cpuModel() -> 'Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz', or on a Pi
  * 'Raspberry Pi 4 Model B Rev 1.4'
  */
@@ -128,8 +155,12 @@ async function cpuModel() {
     if (cpus.length > 0) {
         model = cpus[0].model.trim();
     }
-    if (!UNKNOWN_CPU_MODELS.includes(model.toLowerCase())) {
+    if (isKnownModel(model)) {
         return model;
+    }
+    const cpuinfoName = await cpuinfoModel();
+    if (isKnownModel(cpuinfoName)) {
+        return cpuinfoName;
     }
     // the device tree's strings end in a NUL
     const boardText = await readTextFile(BOARD_MODEL_FILE);

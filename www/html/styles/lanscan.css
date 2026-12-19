@@ -25,7 +25,6 @@
   --lanscan-text-size: 16px;
   /* a row's name, maker, address and MAC, and the tracked pin */
   --lanscan-row-text-size: 17px;
-  --lanscan-logo-height: 10px;   /* a maker's logo in a row (ASUS 47 px, GIGABYTE 74 px wide) */
   display: flex;
   flex-direction: column;
   /* the Disks window's 470px at least, inside the options window's 1px border; the
@@ -255,39 +254,6 @@
   font-size: 20px;
   text-align: center;
   color: var(--main-40-white);
-}
-
-/* A maker with its own logo (img/logos/, used as a mask so it takes the icon's colour): the
-   wordmark in the icon's place, --lanscan-logo-height tall and as wide as its shape, so on
-   that row the name starts after it. */
-.lanscan__row--logo {
-  grid-template-columns: 22px auto minmax(0, 1fr) auto;
-}
-
-.lanscan__row > .lanscan__logo {
-  grid-area: icon;
-  display: block;
-  height: var(--lanscan-logo-height);
-  background-color: var(--main-40-white);
-  -webkit-mask-position: center;
-  mask-position: center;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  -webkit-mask-size: contain;
-  mask-size: contain;
-}
-
-/* each logo's shape, from its file's viewBox */
-.lanscan__logo--asus {
-  aspect-ratio: 501 / 107;
-  -webkit-mask-image: url(../img/logos/asus.svg);
-  mask-image: url(../img/logos/asus.svg);
-}
-
-.lanscan__logo--gigabyte {
-  aspect-ratio: 588 / 80;
-  -webkit-mask-image: url(../img/logos/gigabyte.svg);
-  mask-image: url(../img/logos/gigabyte.svg);
 }
 
 /* the name, white, over the maker in the Disks window's grey */
