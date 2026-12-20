@@ -1,70 +1,72 @@
+// ledlayout.h — where each LED of a display sits, and where its colour goes
+//
+// pixelserver parses the LED type (ledtype.txt) once at start, and every effect
+// draws on that one copy, which never changes afterwards, so it is read from any
+// thread without a lock. A frame holds three bytes (R, G, B) for each frame
+// index up to the highest LED's.
+//
+//   LedLayout layout("16x16grid");
+//   std::vector<uint8_t> frame(layout.getFrameBytes(), 0);
+//   for (const LedPixel& pixel : layout.getPixels()) frame[pixel.frameByteOffset()] = 255;
+
 #pragma once
 
 #include <cstddef>
 #include <string>
 #include <vector>
 
-// --- CONSTANTS ---
-constexpr float DEFAULT_ASPECT_RATIO = 1.0f;
-constexpr float CENTER_COORDINATE = 0.5f;
-constexpr float MAX_RING_RADIUS = 0.48f;
-constexpr float FULL_CIRCLE_RADIANS = 2.0f * 3.14159265358979323846f;
-constexpr float INVERT_MAX_VALUE = 1.0f;
+// Bytes per LED in a frame: red, green, blue.
+constexpr size_t BYTES_PER_LED = 3;
 
-// Represents a single LED pixel's routing and physical coordinate data
+// One LED: where its colour goes in a frame, and where it sits on the display
+// (0-1 across and down; the ring's LEDs lie on circles inside that square).
 struct LedPixel {
-    int opcIndex;
+    int frameIndex;
     float normX;
     float normY;
+
+    // The first of the LED's three bytes in a frame: frameIndex 2 -> 6
+    size_t frameByteOffset() const { return static_cast<size_t>(frameIndex) * BYTES_PER_LED; }
 };
 
-// The LEDs of one display: where each one sits and where its colour goes in a
-// frame. pixelserver parses it once at start from the LED type (ledtype.txt) and
-// every effect draws on that one copy, which never changes afterwards, so it is
-// read from any thread without a lock.
-//
-//   LedLayout layout("16x16grid");
-//   std::vector<uint8_t> frame(layout.getFrameBytes(), 0);
-//   for (const LedPixel& pixel : layout.getPixels()) frame[pixel.opcIndex * 3] = 255;
 class LedLayout {
 public:
-    /**
-     * Parses a LED type into the layout's geometry. An unknown or unusable type
-     * falls back to the default grid (or strips) and says so.
-     * @param layoutArgument The LED type (e.g., "93ringinv", "8x8grid", "3x60strips")
-     */
-    explicit LedLayout(const std::string& layoutArgument);
+    // Parses a LED type into the layout's geometry: "93ringinv", "93ring",
+    // "<strips>x<leds>strips" or "<width>x<height>grid". An unknown or unusable
+    // type falls back to the default grid (or strips) and says so.
+    explicit LedLayout(const std::string& ledType);
 
+    // The grid the layout spans: 16 x 16 for the ring and a 16x16grid, 60 x 3
+    // (LEDs by strips) for 3x60strips.
     int getLogicalWidth() const { return logicalWidth; }
     int getLogicalHeight() const { return logicalHeight; }
+
+    // Width over height of the display, for fitting a picture to it.
     float getTargetAspect() const { return targetAspect; }
+
+    // Every LED, in frame order.
     const std::vector<LedPixel>& getPixels() const { return pixels; }
 
     // Bytes in one frame: three for every index up to the highest LED's.
     size_t getFrameBytes() const { return frameBytes; }
 
 private:
-    int logicalWidth = 0;
-    int logicalHeight = 0;
-    float targetAspect = DEFAULT_ASPECT_RATIO;
-    std::vector<LedPixel> pixels;
-    size_t frameBytes = 0;
+    // Fills the layout for the LED type.
+    void parseLedType(const std::string& ledType);
 
-    void parseArgument(const std::string& layoutArgument);
-
-    /**
-     * Initializes a standard 2D grid layout.
-     */
+    // A grid of totalColumns x totalRows LEDs, row after row.
     void setupGrid(int totalColumns, int totalRows);
 
-    /**
-     * Initializes a layout of multiple parallel strips.
-     */
+    // totalStrips strips of ledsPerStrip LEDs, strip after strip.
     void setupStrips(int totalStrips, int ledsPerStrip);
 
-    /**
-     * Initializes the custom 93-LED ring layout.
-     * * @param shouldInvertX If true, mirrors the X coordinates for wall projection.
-     */
+    // The LEDwall's 93-LED ring, its rings from the centre out; shouldInvertX
+    // mirrors it for a display seen from behind.
     void setup93Ring(bool shouldInvertX);
+
+    int logicalWidth = 0;
+    int logicalHeight = 0;
+    float targetAspect = 1.0f;
+    std::vector<LedPixel> pixels;
+    size_t frameBytes = 0;
 };

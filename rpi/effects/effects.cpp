@@ -1,5 +1,5 @@
-// effects.cpp — the effects pixelserver plays, and the helpers they share
-// (EffectArguments, EffectClock, FrameTimer in effect.h)
+// effects.cpp — the effects pixelserver plays, by name, and their arguments
+// (EffectArguments in effect.h)
 
 #include "effect.h"
 
@@ -53,36 +53,4 @@ std::string EffectArguments::text(const std::string& name, const std::string& fa
         return fallback;
     }
     return foundValue->second;
-}
-
-EffectClock::EffectClock(const EffectContext& speedSourceContext)
-    : speedSource(speedSourceContext),
-      lastReadTime(SteadyClock::now()),
-      animationSeconds(0.0) {}
-
-double EffectClock::elapsedSeconds() {
-    const auto readTime = SteadyClock::now();
-    const double realSecondsSinceLastRead =
-        std::chrono::duration<double>(readTime - lastReadTime).count();
-    lastReadTime = readTime;
-    const double animationSecondsSinceLastRead = realSecondsSinceLastRead * speedFactor();
-    animationSeconds = animationSeconds + animationSecondsSinceLastRead;
-    return animationSeconds;
-}
-
-double EffectClock::realSecondsFor(double animationSecondsToRun) const {
-    return animationSecondsToRun / speedFactor();
-}
-
-FrameTimer::FrameTimer(SteadyClock::duration framePeriod)
-    : period(framePeriod),
-      nextFrameDeadline(SteadyClock::now()) {}
-
-bool FrameTimer::waitForNextFrame(EffectContext& context) {
-    nextFrameDeadline += period;
-    const auto rightNow = SteadyClock::now();
-    if (nextFrameDeadline < rightNow) {
-        nextFrameDeadline = rightNow;
-    }
-    return context.sleepUntil(nextFrameDeadline);
 }

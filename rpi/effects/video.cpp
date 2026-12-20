@@ -3,7 +3,9 @@
 // Each LED averages the patch of the video its cell covers. Frames are decoded
 // up to one loop crossfade ahead of the LEDs (LoopCrossfadeQueue), so a video
 // whose end cuts to a different scene fades into its start as it loops. The
-// website's speed stretches each frame's time.
+// website's speed stretches each frame's time on the LEDs (the frame's
+// duration divided by the speed factor), and below real speed the output fades
+// each frame into the next.
 
 #include "effect.h"
 
@@ -551,10 +553,10 @@ public:
                         redSum   += sourceBgrPixel[2];
                     }
 
-                    int baseIndex = activePixel.opcIndex * 3;
-                    framePayload[baseIndex]     = static_cast<uint8_t>((redSum + roundingHalf) / tapsPerLed);   // Red
-                    framePayload[baseIndex + 1] = static_cast<uint8_t>((greenSum + roundingHalf) / tapsPerLed); // Green
-                    framePayload[baseIndex + 2] = static_cast<uint8_t>((blueSum + roundingHalf) / tapsPerLed);  // Blue
+                    const size_t baseIndex = activePixel.frameByteOffset();
+                    framePayload[baseIndex] = static_cast<uint8_t>((redSum + roundingHalf) / tapsPerLed);
+                    framePayload[baseIndex + 1] = static_cast<uint8_t>((greenSum + roundingHalf) / tapsPerLed);
+                    framePayload[baseIndex + 2] = static_cast<uint8_t>((blueSum + roundingHalf) / tapsPerLed);
                 }
 
                 frameQueue.commitFrame();

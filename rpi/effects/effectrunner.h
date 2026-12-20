@@ -25,7 +25,7 @@
 
 #include "effect.h"
 #include "ledlayout.h"
-#include "pixeloutput.h"
+#include "framestore.h"
 
 class EffectRunner {
 public:
@@ -63,11 +63,16 @@ private:
     class RunContext : public EffectContext {
     public:
         RunContext(FrameStore& frameStore, const PixelLevels& levels);
+        ~RunContext() override;
+
+        RunContext(const RunContext&) = delete;
+        RunContext& operator=(const RunContext&) = delete;
 
         void showFrame(const uint8_t* frameBytes, size_t byteCount) override;
         bool sleepUntil(SteadyClock::time_point wakeTime) override;
         bool stopRequested() const override;
         double speedFactor() const override;
+        int stopWakeDescriptor() const override;
 
         // Tells the effect to stop, waking it from any wait.
         void requestStop();
@@ -78,6 +83,8 @@ private:
         mutable std::mutex stopMutex;
         std::condition_variable stopSignal;
         bool isStopRequested = false;
+        // An eventfd written once on the stop, so a poll() wakes as well.
+        int stopEventDescriptor = -1;
     };
 
     // Starts `effect` on a thread of its own under `effectName`, after stopping

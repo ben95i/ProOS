@@ -1,7 +1,14 @@
 // noise.cpp — drifting fractal Perlin noise in shifting colours, with dark
 // voids moving through it
+//
+// The colours, the saturation, the depth through the field and the pulse run
+// on the effect clock; the drift and the ripple move a step each frame, scaled
+// by the speed, so the whole picture follows the speed slider.
 
+#include "colormath.h"
 #include "effect.h"
+#include "effectclock.h"
+#include "ledframe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +22,8 @@ namespace {
 // ============================================================================
 
 // 1000 / 60 whole milliseconds, so 62.5 frames a second, as the program before.
-// The drift moves a fixed step each frame, so this also sets its pace.
+// The drift and the ripple move a step each frame, scaled by the speed the
+// website sets, so this also sets their pace.
 constexpr std::chrono::milliseconds NOISE_FRAME_PERIOD(1000 / 60);
 constexpr int MILLISECONDS_PER_SECOND = 1000;
 
@@ -23,7 +31,6 @@ constexpr float GLOBAL_NOISE_SCALE = 0.005f;
 constexpr float GLOBAL_MOVEMENT_SPEED = 0.002f;
 constexpr float Z_AXIS_SPEED_SCALE = 0.1f;
 constexpr float HSB_MAXIMUM_VALUE = 100.0f;
-constexpr float RGB_MAXIMUM_VALUE = 255.0f;
 constexpr int FRACTAL_NOISE_OCTAVES = 4;
 constexpr int PERMUTATION_TABLE_SIZE = 512;
 constexpr int PERMUTATION_MASK_VALUE = 255;
@@ -34,19 +41,6 @@ constexpr float NOISE_FIELD_PERIOD = 256.0f;
 
 // One full turn of the sine the radial pulse is drawn with.
 constexpr float FULL_TURN_RADIANS = 6.28318530718f;
-
-// ============================================================================
-// DATA STRUCTURES
-// ============================================================================
-
-/**
- * @brief Represents the standard Red, Green, and Blue intensities for a pixel.
- */
-struct PixelColorState { 
-    uint8_t redIntensity;
-    uint8_t greenIntensity;
-    uint8_t blueIntensity; 
-};
 
 // ============================================================================
 // PERLIN NOISE GENERATOR CLASS
@@ -224,99 +218,6 @@ public:
 };
 
 // ============================================================================
-// COLOR UTILITY CLASS
-// ============================================================================
-
-/**
- * @brief Handles conversion of colors between different mathematical models.
- */
-class ColorConverter {
-public:
-    /**
-     * @brief Converts Hue, Saturation, and Brightness directly into RGB intensities.
-     */
-    static PixelColorState calculateHsbToRgb(float inputHueAngle, float inputSaturationPercentage, 
-                                             float inputBrightnessPercentage) {
-        
-        float hueModulo = fmod(inputHueAngle, HSB_MAXIMUM_VALUE);
-        float normalizedHue = hueModulo / HSB_MAXIMUM_VALUE;
-        
-        float normalizedSaturationRaw = inputSaturationPercentage / HSB_MAXIMUM_VALUE;
-        float normalizedSaturation = std::clamp(normalizedSaturationRaw, 0.0f, 1.0f);
-        
-        float normalizedBrightnessRaw = inputBrightnessPercentage / HSB_MAXIMUM_VALUE;
-        float normalizedBrightness = std::clamp(normalizedBrightnessRaw, 0.0f, 1.0f);
-
-        if (normalizedSaturation == 0.0f) {
-            float grayscaleFloatValue = normalizedBrightness * RGB_MAXIMUM_VALUE;
-            uint8_t grayscaleCalculatedValue = static_cast<uint8_t>(grayscaleFloatValue);
-            return { grayscaleCalculatedValue, grayscaleCalculatedValue, grayscaleCalculatedValue };
-        }
-
-        float colorSectorPosition = normalizedHue * 6.0f;
-        float sectorFloorValue = floor(colorSectorPosition);
-        int sectorBaseIndex = static_cast<int>(sectorFloorValue);
-        
-        float factorialFractionalPart = colorSectorPosition - sectorFloorValue;
-        
-        float inverseSaturation = 1.0f - normalizedSaturation;
-        float intermediateValueP = normalizedBrightness * inverseSaturation;
-        
-        float partialSaturationQ = 1.0f - (normalizedSaturation * factorialFractionalPart);
-        float intermediateValueQ = normalizedBrightness * partialSaturationQ;
-        
-        float inverseFractionalPart = 1.0f - factorialFractionalPart;
-        float partialSaturationT = 1.0f - (normalizedSaturation * inverseFractionalPart);
-        float intermediateValueT = normalizedBrightness * partialSaturationT;
-
-        float finalRedFloat;
-        float finalGreenFloat;
-        float finalBlueFloat;
-        
-        int switchCondition = sectorBaseIndex % 6;
-
-        switch (switchCondition) {
-            case 0: 
-                finalRedFloat = normalizedBrightness; 
-                finalGreenFloat = intermediateValueT; 
-                finalBlueFloat = intermediateValueP; 
-                break;
-            case 1: 
-                finalRedFloat = intermediateValueQ; 
-                finalGreenFloat = normalizedBrightness; 
-                finalBlueFloat = intermediateValueP; 
-                break;
-            case 2: 
-                finalRedFloat = intermediateValueP; 
-                finalGreenFloat = normalizedBrightness; 
-                finalBlueFloat = intermediateValueT; 
-                break;
-            case 3: 
-                finalRedFloat = intermediateValueP; 
-                finalGreenFloat = intermediateValueQ; 
-                finalBlueFloat = normalizedBrightness; 
-                break;
-            case 4: 
-                finalRedFloat = intermediateValueT; 
-                finalGreenFloat = intermediateValueP; 
-                finalBlueFloat = normalizedBrightness; 
-                break;
-            default: 
-                finalRedFloat = normalizedBrightness; 
-                finalGreenFloat = intermediateValueP; 
-                finalBlueFloat = intermediateValueQ; 
-                break;
-        }
-        
-        uint8_t finalRedInt = static_cast<uint8_t>(finalRedFloat * RGB_MAXIMUM_VALUE);
-        uint8_t finalGreenInt = static_cast<uint8_t>(finalGreenFloat * RGB_MAXIMUM_VALUE);
-        uint8_t finalBlueInt = static_cast<uint8_t>(finalBlueFloat * RGB_MAXIMUM_VALUE);
-        
-        return { finalRedInt, finalGreenInt, finalBlueInt };
-    }
-};
-
-// ============================================================================
 // ANIMATION ENGINE CLASS
 // ============================================================================
 
@@ -373,11 +274,15 @@ public:
     }
 
     /**
-     * @brief Generates the frame payload based on the mathematical state.
+     * @brief Draws one frame into `frame`, moving the drift on by one step.
+     * @param elapsedMillisecondsCount The animation's time, from the effect clock.
+     * @param frameSpeedFactor The speed the website sets, 1.0 at real speed: it
+     * scales this frame's drift and ripple steps, so they slow down with the
+     * rest of the animation. At 1.0 every step is exactly as it was.
      */
     void generateFramePayload(const std::vector<LedPixel>& layoutPixels, float layoutLogicalWidth,
-                              float layoutLogicalHeight, double elapsedMillisecondsCount, 
-                              std::vector<uint8_t>& outgoingNetworkPayloadBuffer) {
+                              float layoutLogicalHeight, double elapsedMillisecondsCount,
+                              float frameSpeedFactor, LedFrame& frame) {
         
         // The elapsed time and everything multiplied from it stay in double precision.
         // As floats they lost their fine steps after a day or so of running, and the
@@ -411,8 +316,14 @@ public:
         float pulseNoiseHalved = pulseNoiseShifted * 0.5f;
         float fluidPulseSpacing = pulseNoiseHalved * 0.1f;
 
+        // The speed goes into each step's coefficient rather than onto the step,
+        // so at real speed the coefficient is the same constant as before and the
+        // step is computed exactly as it was, fused multiply-add or not.
+        float driftStepScale = GLOBAL_MOVEMENT_SPEED * frameSpeedFactor;
+        float rippleStepScale = Z_AXIS_SPEED_SCALE * frameSpeedFactor;
+
         float offsetCosine = cosf(rotatingGeometricAngle);
-        float scaledOffsetCosine = offsetCosine * GLOBAL_MOVEMENT_SPEED;
+        float scaledOffsetCosine = offsetCosine * driftStepScale;
         animatedOffsetX = animatedOffsetX + scaledOffsetCosine;
         
         // This offset only ever grows. Left unbounded it reached a size where the
@@ -422,7 +333,7 @@ public:
         }
         
         float offsetSine = sinf(rotatingGeometricAngle);
-        float scaledOffsetSine = offsetSine * GLOBAL_MOVEMENT_SPEED;
+        float scaledOffsetSine = offsetSine * driftStepScale;
         animatedOffsetY = animatedOffsetY + scaledOffsetSine;
         
         if (animatedOffsetY >= NOISE_FIELD_PERIOD) {
@@ -437,7 +348,7 @@ public:
         float zAxisNoiseShifted = static_cast<float>(zAxisNoiseRaw) + 1.0f;
         float zAxisNoiseHalved = zAxisNoiseShifted * 0.5f;
         float zAxisNoiseCentered = zAxisNoiseHalved - 0.5f;
-        float scaledZAxisNoise = zAxisNoiseCentered * Z_AXIS_SPEED_SCALE;
+        float scaledZAxisNoise = zAxisNoiseCentered * rippleStepScale;
         animatedOffsetZ = animatedOffsetZ + scaledZAxisNoise;
         
         // This offset wanders without limit and is only ever used inside a sine,
@@ -525,17 +436,9 @@ public:
             // Removed the artificial +25.0f base brightness floor. Now allowed to hit 0.
             float finalBrightnessValue = 100.0f * primaryNoiseClamped; 
 
-            PixelColorState resolvedColor = ColorConverter::calculateHsbToRgb(
-                finalModuloHue, shiftingSaturationLevel, finalBrightnessValue);
-            
-            int activeVectorBaseIndex = specificMappedPixel.opcIndex * 3;
-            outgoingNetworkPayloadBuffer[activeVectorBaseIndex] = resolvedColor.redIntensity;
-            
-            int activeVectorGreenIndex = activeVectorBaseIndex + 1;
-            outgoingNetworkPayloadBuffer[activeVectorGreenIndex] = resolvedColor.greenIntensity;
-            
-            int activeVectorBlueIndex = activeVectorBaseIndex + 2;
-            outgoingNetworkPayloadBuffer[activeVectorBlueIndex] = resolvedColor.blueIntensity;
+            RgbColor resolvedColor = colormath::hsbPercentToRgb(finalModuloHue, shiftingSaturationLevel,
+                                                                finalBrightnessValue);
+            frame.setLed(specificMappedPixel, resolvedColor);
         }
     }
 };
@@ -550,7 +453,7 @@ public:
         : layoutPixels(layout.getPixels()),
           layoutLogicalWidth(static_cast<float>(layout.getLogicalWidth())),
           layoutLogicalHeight(static_cast<float>(layout.getLogicalHeight())),
-          outgoingNetworkPayloadBuffer(layout.getFrameBytes(), 0) {}
+          frame(layout) {}
 
     void run(EffectContext& context) override {
         // the animation's time, run at the speed the website sets
@@ -560,16 +463,18 @@ public:
         do {
             double elapsedAnimationSeconds = effectClock.elapsedSeconds();
             double elapsedMillisecondsCount = elapsedAnimationSeconds * MILLISECONDS_PER_SECOND;
+            float frameSpeedFactor = static_cast<float>(effectClock.speedFactor());
 
             visualAnimationEngine.generateFramePayload(
                 layoutPixels,
                 layoutLogicalWidth,
                 layoutLogicalHeight,
                 elapsedMillisecondsCount,
-                outgoingNetworkPayloadBuffer
+                frameSpeedFactor,
+                frame
             );
 
-            context.showFrame(outgoingNetworkPayloadBuffer);
+            context.showFrame(frame.bytes());
         } while (frameTimer.waitForNextFrame(context));
     }
 
@@ -577,7 +482,7 @@ private:
     const std::vector<LedPixel>& layoutPixels;
     const float layoutLogicalWidth;
     const float layoutLogicalHeight;
-    std::vector<uint8_t> outgoingNetworkPayloadBuffer;
+    LedFrame frame;
     AnimationEngine visualAnimationEngine;
 };
 

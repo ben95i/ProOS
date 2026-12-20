@@ -249,6 +249,12 @@ fi
 rm -f /opt/rpi/effects/fcserver
 rm -f /opt/rpi/effects/fc.*.json
 
+## pixelserver sources split into modules of their own, deleted with their
+## archived copies so none lingers beside the files that replaced it
+for retiredSource in opcutils.cpp opcutils.h colorutils.h pixeloutput.cpp; do
+  rm -f "/opt/rpi/effects/$retiredSource" "/opt/source-backup/$retiredSource"
+done
+
 ## libusb for pixelserver's Fadecandy output (in the first run's list too, for a Pi set up before it)
 if ! dpkg -s libusb-1.0-0-dev > /dev/null 2>&1; then
   apt-get $APTARGS libusb-1.0-0-dev

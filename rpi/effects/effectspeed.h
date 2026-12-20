@@ -4,7 +4,7 @@
 // control API (GET /speed, /set?s=<n>). Every effect keeps its animation time by
 // an EffectClock (effect.h), which runs at the speed of the level set now, and
 // below real speed the output fades each change of picture in (FrameBlender,
-// opcutils.h), so slow motion stays smooth.
+// frameblender.h), so slow motion stays smooth.
 //
 // The level runs from the slowest speed up to real speed at SPEED_LEVEL_REAL,
 // the top. It is a logarithmic scale, so equal slider steps feel like equal

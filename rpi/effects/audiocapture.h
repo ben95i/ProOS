@@ -5,8 +5,10 @@
 // (BlockingAudioReader); spectro takes the newest block a capture thread of
 // its own has read (AudioCapture), so its 23 ms reads never hold up a frame.
 //
-// A read waits at most AUDIO_WAIT_TIMEOUT for the device, so an effect told to
-// stop is never held up by a device that has gone quiet.
+// A read waits in poll() on the device and on a stop descriptor, and reads only
+// the samples already captured, so a stop is never held up by a read: not by
+// one still filling its block, nor by a device that has gone quiet. A wait for
+// the device gives up after AUDIO_WAIT_TIMEOUT_MILLISECONDS.
 
 #pragma once
 
@@ -21,7 +23,7 @@
 
 constexpr unsigned int AUDIO_SAMPLE_RATE = 44100;
 
-// The longest one read waits for the device before giving up on that read.
+// The longest one wait for the device lasts before giving up on that read.
 constexpr int AUDIO_WAIT_TIMEOUT_MILLISECONDS = 250;
 
 // Opens and starts the capture device: S16_LE, mono, AUDIO_SAMPLE_RATE, with
@@ -35,7 +37,7 @@ snd_pcm_t* openCaptureDevice(const char* deviceName, unsigned int latencyMicrose
 // Reads one block of samples per call on the caller's thread (oscope).
 //
 //   BlockingAudioReader audioReader(20000);
-//   audioReader.readBlock(samples);   // samples.size() frames, or silence
+//   audioReader.readBlock(samples, context.stopWakeDescriptor());
 class BlockingAudioReader {
 public:
     explicit BlockingAudioReader(unsigned int latencyMicroseconds);
@@ -45,9 +47,10 @@ public:
     BlockingAudioReader& operator=(const BlockingAudioReader&) = delete;
 
     // Fills `samples` with the next samples.size() frames. With no device it
-    // fills silence; a read that fails, or finds no data in time, leaves the
-    // samples it did not reach as they were.
-    void readBlock(std::vector<int16_t>& samples);
+    // fills silence. A read that fails, finds no data in time, or is cut short
+    // by `stopDescriptor` (-1 for none) turning readable, leaves the samples it
+    // did not reach as they were.
+    void readBlock(std::vector<int16_t>& samples, int stopDescriptor);
 
 private:
     snd_pcm_t* audioDeviceHandle = nullptr;
@@ -70,7 +73,8 @@ public:
     // when the device cannot be opened.
     bool startCapture(const char* deviceName, int blockSize, unsigned int latencyMicroseconds);
 
-    // Stops the capture thread and closes the device; safe to call twice.
+    // Stops the capture thread, waking it from any wait, and closes the
+    // device; safe to call twice.
     void stopCapture();
 
     // Diagnostics. blocksCaptured stuck at zero means the device is open but
@@ -85,6 +89,7 @@ public:
     bool fetchFreshBlock(std::vector<int16_t>& destinationBuffer);
 
 private:
+    // The capture thread: reads blocks until stopCapture().
     void captureLoop();
 
     snd_pcm_t* audioDeviceHandle = nullptr;
@@ -94,6 +99,8 @@ private:
     std::atomic<unsigned long> recoveryCount{0};
     std::atomic<int> lastPeakSampleLevel{0};
     int blockSizeFrames = 0;
+    // An eventfd stopCapture() writes, to wake the capture thread's wait.
+    int stopEventDescriptor = -1;
 
     std::mutex latestBlockMutex;
     std::vector<int16_t> latestAudioBlock;

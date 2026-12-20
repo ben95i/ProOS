@@ -1,59 +1,54 @@
 // chase.cpp — one white dot stepping along the LEDs in order
+//
+// The dot rests CHASE_STEP_MILLISECONDS on each LED at real speed. Its place is
+// worked out from the effect clock, so the chase slows with the speed, while
+// frames still go out 60 times a second: a step lands on time whatever the
+// speed, and the output sees a steady stream.
 
 #include "effect.h"
+#include "effectclock.h"
+#include "ledframe.h"
 
-#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <vector>
 
 namespace {
 
-constexpr int COLOR_CHANNELS_COUNT = 3;
 // how long the dot rests on each LED at real speed
-constexpr int CHASE_SLEEP_MILLISECONDS = 35;
+constexpr int CHASE_STEP_MILLISECONDS = 35;
+constexpr RgbColor DOT_COLOR = {255, 255, 255};
 
 class ChaseEffect : public Effect {
 public:
-    explicit ChaseEffect(const LedLayout& layout)
-        : totalPixels(static_cast<int>(layout.getPixels().size())),
-          outgoingNetworkPayloadBuffer(static_cast<size_t>(totalPixels) * COLOR_CHANNELS_COUNT, 0) {
-        if (totalPixels == 0) {
+    // Throws std::invalid_argument for a layout with no LEDs.
+    explicit ChaseEffect(const LedLayout& layout) : layoutPixels(layout.getPixels()), frame(layout) {
+        if (layoutPixels.empty() == true) {
             throw std::invalid_argument("layout has no LEDs");
         }
     }
 
-    // The dot's LED is worked out from the effect clock, which runs at the
-    // speed the website sets, so the chase slows down with it. Frames go out at
-    // 60 a second between steps, as in textscroll, so a step lands on time
-    // whatever the speed and the output sees a steady stream.
     void run(EffectContext& context) override {
         EffectClock effectClock(context);
-        const double stepSeconds = static_cast<double>(CHASE_SLEEP_MILLISECONDS) / 1000.0;
+        const double stepSeconds = static_cast<double>(CHASE_STEP_MILLISECONDS) / 1000.0;
+        const long long ledCount = static_cast<long long>(layoutPixels.size());
         FrameTimer frameTimer(FRAME_PERIOD_60_FPS);
 
         do {
             const double animationSeconds = effectClock.elapsedSeconds();
             const double completedSteps = std::floor(animationSeconds / stepSeconds);
             const long long stepCount = static_cast<long long>(completedSteps);
-            const int activeLedIndex = static_cast<int>(stepCount % totalPixels);
+            const size_t activeLedIndex = static_cast<size_t>(stepCount % ledCount);
 
-            // Clear previous frame
-            std::fill(outgoingNetworkPayloadBuffer.begin(), outgoingNetworkPayloadBuffer.end(), 0);
-
-            // Set the current pixel to White (R+G+B)
-            const int baseVectorIndex = activeLedIndex * COLOR_CHANNELS_COUNT;
-            outgoingNetworkPayloadBuffer[baseVectorIndex] = 255;      // Red
-            outgoingNetworkPayloadBuffer[baseVectorIndex + 1] = 255;  // Green
-            outgoingNetworkPayloadBuffer[baseVectorIndex + 2] = 255;  // Blue
-
-            context.showFrame(outgoingNetworkPayloadBuffer);
+            frame.clear();
+            frame.setLed(layoutPixels[activeLedIndex], DOT_COLOR);
+            context.showFrame(frame.bytes());
         } while (frameTimer.waitForNextFrame(context));
     }
 
 private:
-    const int totalPixels;
-    std::vector<uint8_t> outgoingNetworkPayloadBuffer;
+    const std::vector<LedPixel>& layoutPixels;
+    LedFrame frame;
 };
 
 }  // namespace

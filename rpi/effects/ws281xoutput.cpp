@@ -1,8 +1,13 @@
 // ws281xoutput.cpp — pixelserver's output straight to WS2812 LEDs on GPIO 18
 //
-// Pipeline, as opcserver had it:
-//   8-bit input -> headroom-adaptive tone curve -> perceptual master scale
-//   (CIE L*) -> spatiotemporal dither -> 8-bit WS2812 value
+// Pipeline:
+//   8-bit input -> fade below real speed (FrameBlender) -> tone curve and
+//   brightness (buildScaleTable) -> spatiotemporal dither (Ditherer,
+//   ws281xdither.h) -> 8-bit WS2812 value, in wiring order
+//
+// While it has work (a new frame, a brightness, a fade, a dither still
+// settling) the output renders on the pacer's cadence; idle, it sleeps until a
+// frame, a change of level or the stop wakes it (FrameStore::wakeOutput()).
 //
 // The rpi_ws281x "hardware brightness" field is NOT a hardware register: the
 // library multiplies every channel by (brightness + 1) / 256 in software while
@@ -19,13 +24,17 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <ws2811/ws2811.h>
 
 #include "effectspeed.h"
-#include "opcutils.h"
+#include "frameblender.h"
 #include "pixeloutput.h"
+#include "shutdownsignal.h"
+#include "textparse.h"
+#include "ws281xdither.h"
 
 namespace {
 
@@ -92,21 +101,96 @@ constexpr float SLIDER_RESPONSE_GAMMA = 1.5f;
 // bottom of the slider stops feeling dim at all.
 constexpr float MIN_LUMINANCE_FLOOR = 0.008f;
 
-// Reads a whole number the way opcserver read its arguments, std::stoi:
-// parseIntegerText("40", value) -> true, value 40; parseIntegerText("x", value) -> false
-bool parseIntegerText(const std::string& text, int& outputValue) {
-    try {
-        size_t consumed = 0;
-        const int parsed = std::stoi(text, &consumed);
-        if (consumed == 0) {
-            return false;
-        }
-        outputValue = parsed;
-        return true;
-    } catch (const std::exception&) {
-        return false;
+// The slider's share of full output: a level 0-255 raised to `responseGamma`.
+// sliderToScale(255, 1.5f) -> 1.0, sliderToScale(51, 1.0f) -> 0.2
+float sliderToScale(int sliderValue, float responseGamma) {
+    const float normalized = std::clamp(sliderValue, 0, 255) / 255.0f;
+    if (responseGamma == 1.0f) {
+        return normalized;
     }
+    return std::pow(normalized, std::max(0.1f, responseGamma));
 }
+
+// Fixed-cadence loop timer that resyncs instead of spinning when a deadline is
+// missed, backs the rate off if the work consistently overruns, and works its
+// way back to the target rate once the overrun has passed.
+//
+//   FramePacer pacer;
+//   pacer.start(60.0);
+//   while (...) { ... render ...; pacer.noteFrameRendered(); pacer.waitForNextFrame(); }
+class FramePacer {
+public:
+    // Starts the cadence at `targetHz` from now.
+    void start(double targetHz) {
+        const double safeHz = std::max(1.0, targetHz);
+        interval = std::chrono::nanoseconds(static_cast<long long>(1e9 / safeHz));
+        targetInterval = interval;
+        slowestInterval = interval * 3;  // never back off past a third of the target
+        deadline = std::chrono::steady_clock::now();
+        framesInWindow = 0;
+        lateFramesInWindow = 0;
+    }
+
+    // Counts a rendered frame, and every 512 frames backs the rate off when
+    // more than a tenth came late, or steps it back toward the target when none did.
+    void noteFrameRendered() {
+        framesInWindow = framesInWindow + 1;
+        if (std::chrono::steady_clock::now() > (deadline + interval)) {
+            lateFramesInWindow = lateFramesInWindow + 1;
+        }
+        if (framesInWindow < 512) {
+            return;
+        }
+        if (lateFramesInWindow > (framesInWindow / 10) && interval < slowestInterval) {
+            interval += (interval / 20);
+            if (interval > slowestInterval) {
+                interval = slowestInterval;
+            }
+        } else if (lateFramesInWindow == 0 && interval > targetInterval) {
+            // A clean window: step back toward the target. Without this every
+            // busy spell slowed the refresh for good, so a server left running
+            // for weeks ended up at a third of its rate until it was restarted.
+            interval -= (interval / 40);
+            if (interval < targetInterval) {
+                interval = targetInterval;
+            }
+        }
+        framesInWindow = 0;
+        lateFramesInWindow = 0;
+    }
+
+    // Starts the cadence again from now, after the output has been idle, so the
+    // first frame after the wait goes out at once and the next a frame later.
+    void restartFromNow() {
+        deadline = std::chrono::steady_clock::now();
+    }
+
+    // Sleeps until the next frame is due.
+    void waitForNextFrame() {
+        deadline += interval;
+        const auto rightNow = std::chrono::steady_clock::now();
+        if (deadline < rightNow) {
+            deadline = rightNow;  // resync instead of spinning to catch up
+        }
+        std::this_thread::sleep_until(deadline);
+    }
+
+    // The rate now: currentHz() -> 60.0
+    double currentHz() const {
+        if (interval.count() <= 0) {
+            return 0.0;
+        }
+        return 1e9 / static_cast<double>(interval.count());
+    }
+
+private:
+    std::chrono::steady_clock::time_point deadline{};
+    std::chrono::nanoseconds interval{0};
+    std::chrono::nanoseconds targetInterval{0};
+    std::chrono::nanoseconds slowestInterval{0};
+    int framesInWindow = 0;
+    int lateFramesInWindow = 0;
+};
 
 // The refresh rate the wire allows for `ledCount` LEDs, at most DEFAULT_TARGET_HZ.
 double computeRefreshHz(int ledCount) {
@@ -161,12 +245,12 @@ public:
         // Plain fixed 2.8 gamma, as the original server used. Setting
         // panelTone.gammaFloor below gammaFull enables shadow compression at very
         // low headroom; it lifts dark detail but desaturates, so it stays off.
-        opcutils::ToneCurve panelTone;
+        ToneCurve panelTone;
         uint32_t scaledOutputTable[256];
         int lastBrightnessLevel = levels.brightness.load(std::memory_order_relaxed);
-        opcutils::buildScaleTable(masterScaleForSlider(lastBrightnessLevel), panelTone, scaledOutputTable);
+        buildScaleTable(masterScaleForSlider(lastBrightnessLevel), panelTone, scaledOutputTable);
 
-        opcutils::FramePacer pacer;
+        FramePacer pacer;
         pacer.start(computeRefreshHz(totalLedCount));
         std::cerr << "Panel " << matrixWidth << "x" << matrixHeight << " (" << totalLedCount
                   << " LEDs), refresh " << pacer.currentHz() << " Hz\n";
@@ -176,16 +260,25 @@ public:
         std::vector<uint8_t> localRenderBuffer(frameByteCount, 0);
         std::vector<uint8_t> blendedRenderBuffer(frameByteCount, 0);
         std::vector<uint8_t> ditheredBuffer(frameByteCount, 0);
-        opcutils::FrameBlender panelBlender;
+        FrameBlender panelBlender;
         panelBlender.takeFrame(localRenderBuffer.data(), localRenderBuffer.size(), std::chrono::steady_clock::now(),
                                false);
         uint32_t seenSequence = 0;
         bool renderPending = true;
+        bool isIdle = false;
 
-        while (opcutils::isRunning.load(std::memory_order_relaxed)) {
+        while (isShutdownRequested() == false) {
+            bool isNewFrame = false;
+            if (isIdle == true) {
+                isNewFrame = frameStore.waitForNewer(seenSequence, incomingFrame, FrameStore::NO_DEADLINE);
+                pacer.restartFromNow();
+            } else {
+                isNewFrame = frameStore.takeIfNewer(seenSequence, incomingFrame);
+            }
+
             const int currentBrightnessLevel = levels.brightness.load(std::memory_order_relaxed);
             if (currentBrightnessLevel != lastBrightnessLevel) {
-                opcutils::buildScaleTable(masterScaleForSlider(currentBrightnessLevel), panelTone, scaledOutputTable);
+                buildScaleTable(masterScaleForSlider(currentBrightnessLevel), panelTone, scaledOutputTable);
                 lastBrightnessLevel = currentBrightnessLevel;
                 renderPending = true;
             }
@@ -196,7 +289,6 @@ public:
             const bool smoothing = speedFactor < 1.0;
 
             const auto now = std::chrono::steady_clock::now();
-            bool isNewFrame = frameStore.takeIfNewer(seenSequence, incomingFrame);
             if (isNewFrame == true) {
                 // A shorter frame leaves the LEDs past its end as they were.
                 const size_t copyLength = std::min(incomingFrame.size(), frameByteCount);
@@ -206,18 +298,22 @@ public:
                 renderPending = true;
             }
 
-            if (renderPending || panelBlender.isFading()) {
-                const bool isFading = panelBlender.renderFrame(now, smoothing, blendedRenderBuffer.data());
-                const bool ditherIsSteady =
-                    panelDitherer.render(blendedRenderBuffer.data(), scaledOutputTable, ditheredBuffer.data());
-                writeLeds(ditheredBuffer);
-                ws2811_render(&ledStripDriver);
-                // WS2812s latch and hold, so once the dither settles and no fade
-                // runs there is nothing left to send until new data or a new
-                // brightness arrives.
-                renderPending = !ditherIsSteady || isFading;
-                pacer.noteFrameRendered();
+            const bool hasWork = (renderPending == true) || (panelBlender.isFading() == true);
+            if (hasWork == false) {
+                isIdle = true;
+                continue;
             }
+            isIdle = false;
+            const bool isFading = panelBlender.renderFrame(now, smoothing, blendedRenderBuffer.data());
+            const bool isDitherSteady =
+                panelDitherer.render(blendedRenderBuffer.data(), scaledOutputTable, ditheredBuffer.data());
+            writeLeds(ditheredBuffer);
+            ws2811_render(&ledStripDriver);
+            // WS2812s latch and hold, so once the dither settles and no fade
+            // runs there is nothing left to send until new data or a new
+            // brightness arrives.
+            renderPending = (isDitherSteady == false) || (isFading == true);
+            pacer.noteFrameRendered();
             pacer.waitForNextFrame();
         }
     }
@@ -244,7 +340,7 @@ private:
 
         if (powerLimitText.empty() == false) {
             int parsedLimit = 255;
-            if (parseIntegerText(powerLimitText, parsedLimit)) {
+            if (parseWholeNumber(powerLimitText, parsedLimit)) {
                 int clampedLimit = std::clamp(parsedLimit, 1, 255);
                 powerLimitScale = static_cast<float>(clampedLimit) / 255.0f;
             } else {
@@ -254,7 +350,7 @@ private:
 
         if (rotationText.empty() == false) {
             int parsedRotation = 0;
-            if (parseIntegerText(rotationText, parsedRotation)) {
+            if (parseWholeNumber(rotationText, parsedRotation)) {
                 int wrappedRotation = parsedRotation % 360;
                 int positiveRotation = (wrappedRotation + 360) % 360;
                 bool isRightAngle = positiveRotation == 0 || positiveRotation == 90 || positiveRotation == 180 ||
@@ -271,7 +367,7 @@ private:
     // Perceptual slider position, floored so the output need not reach full
     // black, then scaled by the power limit.
     float masterScaleForSlider(int sliderValue) const {
-        const float response = opcutils::sliderToScale(sliderValue, SLIDER_RESPONSE_GAMMA);
+        const float response = sliderToScale(sliderValue, SLIDER_RESPONSE_GAMMA);
         const float floored = MIN_LUMINANCE_FLOOR + (response * (1.0f - MIN_LUMINANCE_FLOOR));
         return floored * powerLimitScale;
     }
@@ -318,7 +414,7 @@ private:
             physicalLookupTable[iteratorIndex] = static_cast<uint16_t>(std::clamp(finalIndex, 0, totalLedCount - 1));
             // Keyed to the panel's geometric position, not the wire order, so the
             // noise pattern stays spatially coherent on the panel under rotation.
-            panelMask[iteratorIndex] = opcutils::computeOrderedThreshold(rotatedX, rotatedY);
+            panelMask[iteratorIndex] = computeOrderedThreshold(rotatedX, rotatedY);
         }
         panelDitherer.configure(canvasWidth, canvasHeight, TEMPORAL_CROSSOVER_LEVEL);
         panelDitherer.setMask(panelMask);
@@ -351,7 +447,7 @@ private:
     float powerLimitScale = 1.0f;
     ws2811_t ledStripDriver;
     std::vector<uint16_t> physicalLookupTable;
-    opcutils::Ditherer panelDitherer;
+    Ditherer panelDitherer;
 };
 
 }  // namespace

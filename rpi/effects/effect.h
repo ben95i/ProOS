@@ -3,7 +3,9 @@
 // An effect is a class with one run() that draws its frames and hands each to
 // the context, waiting between them through the context, until the context
 // says to stop. pixelserver runs one effect at a time on a thread of its own
-// (effectrunner.cpp); the output (pixeloutput.h) shows the newest frame.
+// (effectrunner.cpp); the output (pixeloutput.h) shows the newest frame. Its
+// animation runs on an EffectClock and its frames on a FrameTimer
+// (effectclock.h), so it follows the speed the website sets.
 //
 //   class BlinkEffect : public Effect {
 //   public:
@@ -38,18 +40,15 @@
 
 using SteadyClock = std::chrono::steady_clock;
 
-// One frame at 60 frames a second, the rate most effects draw at.
-constexpr std::chrono::nanoseconds FRAME_PERIOD_60_FPS(1000000000LL / 60);
-
 // What an effect draws through: the display, the speed the website set, and
 // the way to show a frame and to wait for the next one.
 class EffectContext {
 public:
     virtual ~EffectContext() = default;
 
-    // Shows a frame of RGB bytes in LED (OPC) order, at most the layout's
-    // getFrameBytes(); LEDs past its end stay dark. The bytes are copied, so the
-    // effect may reuse the buffer.
+    // Shows a frame of RGB bytes in frame order (LedPixel::frameIndex), at most
+    // the layout's getFrameBytes(); LEDs past the end of a shorter frame keep
+    // what they showed. The bytes are copied, so the effect may reuse the buffer.
     virtual void showFrame(const uint8_t* frameBytes, size_t byteCount) = 0;
 
     // The same, for a whole buffer: context.showFrame(frame)
@@ -67,6 +66,10 @@ public:
     // The speed the website set, as a factor of real speed: 1.0 is real time,
     // 0.5 half speed (effectspeed.h).
     virtual double speedFactor() const = 0;
+
+    // A descriptor that turns readable once the effect is told to stop, for an
+    // effect that waits in poll() (the audio effects); -1 when there is none.
+    virtual int stopWakeDescriptor() const { return -1; }
 };
 
 // One pixelserver effect: see the top of this file.
@@ -107,50 +110,3 @@ EffectFactory findEffectFactory(const std::string& effectName);
 // Makes the effect that plays a video file on the pixels in a loop (video.cpp):
 // makeVideoEffect(layout, "/opt/rpi/effects/videos/fire.mp4")
 std::unique_ptr<Effect> makeVideoEffect(const LedLayout& layout, const std::string& videoPath);
-
-// An effect's animation time: real time run at the speed the website sets, so
-// the speed slider slows the animation down while the effect keeps drawing at
-// its full frame rate. Each read adds the real time since the last read at the
-// speed of that moment, so a change of speed changes how fast the time runs
-// without making it jump.
-//
-//   EffectClock effectClock(context);
-//   double animationSeconds = effectClock.elapsedSeconds();  // in place of steady_clock
-class EffectClock {
-public:
-    explicit EffectClock(const EffectContext& speedSourceContext);
-
-    // Animation seconds since the clock was made; call once per frame. At real
-    // speed it is the real time since then, as steady_clock gives it.
-    double elapsedSeconds();
-
-    // The speed now, as a factor of real speed: 1.0 is real time.
-    double speedFactor() const { return speedSource.speedFactor(); }
-
-    // The real seconds that `animationSeconds` of animation take at the speed
-    // now: realSecondsFor(1.0) -> 2.0 at half speed. For timing a wake-up.
-    double realSecondsFor(double animationSeconds) const;
-
-private:
-    const EffectContext& speedSource;
-    SteadyClock::time_point lastReadTime;
-    double animationSeconds;
-};
-
-// Paces an effect's frames at a steady rate: each frame is due one period
-// after the one before, and a frame that comes late starts the count again
-// from now rather than hurrying to catch up.
-//
-//   FrameTimer frameTimer(FRAME_PERIOD_60_FPS);
-//   do { ... draw and show a frame ... } while (frameTimer.waitForNextFrame(context));
-class FrameTimer {
-public:
-    explicit FrameTimer(SteadyClock::duration framePeriod);
-
-    // Waits until the next frame is due. False once the effect is told to stop.
-    bool waitForNextFrame(EffectContext& context);
-
-private:
-    SteadyClock::duration period;
-    SteadyClock::time_point nextFrameDeadline;
-};

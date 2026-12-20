@@ -79,7 +79,7 @@ ConfigPacket buildConfigPacket(uint8_t flags);
 // ---------------------------------------------------------------------------
 
 // A run of frame pixels on consecutive board pixels, as fcserver's
-// [channel, first OPC pixel, first output pixel, count] map entries. A negative
+// [channel, first frame pixel, first output pixel, count] map entries. A negative
 // count runs the board pixels backwards, for a strip mounted end-first.
 //   {60, 123, -60}   frame pixels 60-119 -> board pixels 123 down to 64
 struct MapRun {
@@ -136,7 +136,11 @@ public:
     Device(const Device&) = delete;
     Device& operator=(const Device&) = delete;
 
+    // True while the board is open.
     bool isOpen() const { return deviceHandle != nullptr; }
+
+    // When a closed board is next looked for by tryOpen().
+    TimePoint nextOpenAttemptTime() const { return nextOpenTime; }
 
     // Opens the board when it is closed and the retry delay has passed. True
     // only when it was opened by this call, so the caller sends its config,
@@ -149,6 +153,7 @@ public:
     bool send(const uint8_t* bytes, size_t byteCount);
 
 private:
+    // Releases and closes the board, saying why, to be looked for again later.
     void closeDevice(const char* reason);
 
     libusb_context* usbContext = nullptr;

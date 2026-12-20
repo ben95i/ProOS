@@ -26,9 +26,10 @@
 
 #include "controlserver.h"
 #include "effectrunner.h"
+#include "framestore.h"
 #include "ledlayout.h"
-#include "opcutils.h"
 #include "pixeloutput.h"
+#include "shutdownsignal.h"
 
 namespace {
 
@@ -77,7 +78,7 @@ int main(int argumentCount, char** argumentValues) {
     const std::string powerLimitText = argumentOrEmpty(argumentCount, argumentValues, 3);
     const std::string rotationText = argumentOrEmpty(argumentCount, argumentValues, 4);
 
-    opcutils::installSignalHandlers();
+    installShutdownHandlers();
 
     const LedLayout layout(ledType);
     if (layout.getPixels().empty() == true) {
@@ -98,7 +99,7 @@ int main(int argumentCount, char** argumentValues) {
     int exitCode = 0;
     {
         EffectRunner effectRunner(layout, frameStore, levels, VIDEO_DIRECTORY);
-        ControlServer controlServer(effectRunner, levels);
+        ControlServer controlServer(effectRunner, levels, frameStore);
         bool isListening = controlServer.listenOn(CONTROL_PORT);
         if (isListening == false) {
             std::cerr << "pixelserver: cannot listen on port " << CONTROL_PORT << "\n";
@@ -111,12 +112,15 @@ int main(int argumentCount, char** argumentValues) {
 
             controlServer.serve();
 
-            opcutils::isRunning.store(false);
+            requestShutdown();
+            frameStore.wakeOutput();
             outputThread.join();
         }
-        // The runner's destructor stops the effect here.
+        // The output finishes before the effect is stopped, which can take a
+        // moment (a video still opening): a WS2812 output turns the LEDs off and
+        // releases the hardware here, a Fadecandy keeps its last frame.
+        pixelOutput.reset();
+        // The runner's destructor stops the effect here; its frames go nowhere now.
     }
-    // A WS2812 output turns the LEDs off and releases the hardware here.
-    pixelOutput.reset();
     return exitCode;
 }

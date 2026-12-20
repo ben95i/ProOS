@@ -22,11 +22,13 @@
 #include <string>
 
 #include "effectrunner.h"
-#include "pixeloutput.h"
+#include "framestore.h"
 
 class ControlServer {
 public:
-    ControlServer(EffectRunner& effectRunner, PixelLevels& levels);
+    // Serves `effectRunner`'s commands and sets `levels`, waking the output
+    // through `frameStore` when one changes.
+    ControlServer(EffectRunner& effectRunner, PixelLevels& levels, FrameStore& frameStore);
     ~ControlServer();
 
     ControlServer(const ControlServer&) = delete;
@@ -35,7 +37,7 @@ public:
     // Listens on 127.0.0.1:`port`. False when the port cannot be had.
     bool listenOn(uint16_t port);
 
-    // Answers requests until opcutils::isRunning clears.
+    // Answers requests until isShutdownRequested() (shutdownsignal.h).
     void serve();
 
 private:
@@ -57,5 +59,6 @@ private:
 
     EffectRunner& effectRunner;
     PixelLevels& levels;
+    FrameStore& frameStore;
     int listenSocket = -1;
 };

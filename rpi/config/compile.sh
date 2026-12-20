@@ -102,14 +102,15 @@ fi
 OPENCV_LIBS="-I/usr/include/opencv4 -I/usr/include/$(gcc -dumpmachine)/opencv4 \
              -lopencv_core -lopencv_videoio"
 pixelSources=""
-for pixelModule in controlserver effectrunner effects pixeloutput fcoutput fcdevice ws281xoutput \
-                   opcutils ledlayout audiocapture video \
+for pixelModule in controlserver effectrunner effects effectclock framestore shutdownsignal \
+                   fcoutput fcdevice frameblender ws281xoutput ws281xdither ledlayout ledframe audiocapture video \
                    chase maze miami noise orbits oscope spectro stripes textscroll; do
   pixelSources="$pixelSources $LED_EF/$pixelModule.cpp"
 done
 pixelHeaders=""
-for pixelHeader in controlserver effectrunner effect effectspeed pixeloutput fcdevice opcutils \
-                   ledlayout audiocapture colorutils fontlibrary; do
+for pixelHeader in controlserver effectrunner effect effectclock effectspeed framestore shutdownsignal \
+                   pixeloutput fcdevice frameblender ws281xdither ledlayout ledframe audiocapture colormath \
+                   textparse fontlibrary; do
   pixelHeaders="$pixelHeaders $LED_EF/$pixelHeader.h"
 done
 SHARED_DEPS="$pixelSources $pixelHeaders"

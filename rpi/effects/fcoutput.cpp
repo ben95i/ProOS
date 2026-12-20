@@ -1,7 +1,7 @@
 // fcoutput.cpp — pixelserver's output to a Fadecandy board over USB
 //
 // The output thread waits for the effect's next frame and sends it the moment
-// it lands: faded in below real speed (opcutils::FrameBlender), copied to its
+// it lands: faded in below real speed (FrameBlender), copied to its
 // place on the board (fadecandy::FramePacker) and sent in one USB transfer
 // (fadecandy::Device). The board's firmware does the rest at about 400 Hz:
 // it interpolates between frames, maps each channel through the colour LUT
@@ -19,9 +19,12 @@
 // so it is sent twice: the second copy leaves the firmware's two frames the
 // same and shows the picture at once.
 //
-// Idle, nothing is sent, and the board keeps showing the last frame, also
-// once pixelserver has stopped.
+// Idle, nothing is sent and the loop sleeps until a frame, a change of
+// brightness or the stop wakes it (FrameStore::wakeOutput()), with a timer only
+// for a fade frame, a send to try again or a board to look for. The board keeps
+// showing the last frame, also once pixelserver has stopped.
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -31,8 +34,9 @@
 
 #include "effectspeed.h"
 #include "fcdevice.h"
-#include "opcutils.h"
+#include "frameblender.h"
 #include "pixeloutput.h"
+#include "shutdownsignal.h"
 
 namespace {
 
@@ -46,9 +50,9 @@ constexpr float MIN_LUMINANCE_FLOOR = 0.003f;
 
 // Range 30-120 Hz. How often a fade below real speed is drawn.
 constexpr double FADE_FRAMES_PER_SECOND = 60.0;
-// Range 10-100 ms. How long an idle output waits for a frame before it looks
-// at the brightness and for the board again.
-constexpr int IDLE_WAKE_MS = 25;
+// Range 10-100 ms. How soon a config, LUT or frame the board did not take is
+// sent again.
+constexpr int SEND_RETRY_MS = 25;
 // Range 30-100 ms. Frames closer together than this are a stream, which the
 // firmware interpolates; 50 ms keeps a 20 fps video smooth. A frame after a
 // longer gap is sent twice and shown at once.
@@ -58,12 +62,23 @@ constexpr int STREAM_GAP_MS = 50;
 constexpr uint8_t FIRMWARE_FLAGS = 0;
 
 // A fade is mixed in the light the LUT gives, so both use one gamma.
-static_assert(fadecandy::LUT_GAMMA == opcutils::BLEND_LIGHT_GAMMA, "the blend and the LUT must share a gamma");
+static_assert(fadecandy::LUT_GAMMA == BLEND_LIGHT_GAMMA, "the blend and the LUT must share a gamma");
+
+// The CIE 1931 lightness curve: a slider level 0-255 as a share of full light,
+// perceptually even. sliderToPerceptualScale(255) -> 1.0, (128) -> about 0.19
+float sliderToPerceptualScale(int sliderValue) {
+    const float lightness = (std::clamp(sliderValue, 0, 255) / 255.0f) * 100.0f;
+    if (lightness <= 8.0f) {
+        return lightness / 903.3f;
+    }
+    const float cubeRoot = (lightness + 16.0f) / 116.0f;
+    return cubeRoot * cubeRoot * cubeRoot;
+}
 
 // Luminance scale 0-1 for a brightness slider level 0-255, floored so the
 // output never goes fully dark: sliderToLuminanceScale(255) == 1.0
 double sliderToLuminanceScale(int sliderValue) {
-    const float perceptualScale = opcutils::sliderToPerceptualScale(sliderValue);
+    const float perceptualScale = sliderToPerceptualScale(sliderValue);
     const float floorShare = 1.0f - MIN_LUMINANCE_FLOOR;
     const float flooredScale = MIN_LUMINANCE_FLOOR + (perceptualScale * floorShare);
     return static_cast<double>(flooredScale);
@@ -84,7 +99,7 @@ public:
         fadecandy::buildLutPackets(boardLayout.whitepoint, sliderToLuminanceScale(brightnessLevel), lutPackets);
         uint32_t seenSequence = 0;
 
-        while (opcutils::isRunning.load(std::memory_order_relaxed)) {
+        while (isShutdownRequested() == false) {
             const SteadyClock::time_point wakeTime = nextWakeTime(SteadyClock::now());
             const bool isNewFrame = frameStore.waitForNewer(seenSequence, renderSource, wakeTime);
             const SteadyClock::time_point now = SteadyClock::now();
@@ -115,13 +130,23 @@ public:
     }
 
 private:
-    // When the loop next has work without a new frame: the next fade frame
-    // while fading, else the idle check.
+    // When the loop next has work without a new frame or a wake: the next fade
+    // frame while fading, a retry while the board has not taken everything, a
+    // look for the board while it is closed; otherwise never.
     SteadyClock::time_point nextWakeTime(SteadyClock::time_point now) const {
+        SteadyClock::time_point wakeTime = FrameStore::NO_DEADLINE;
         if (isFading == true) {
-            return nextFadeTime;
+            wakeTime = std::min(wakeTime, nextFadeTime);
         }
-        return now + std::chrono::milliseconds(IDLE_WAKE_MS);
+        if (device.isOpen() == false) {
+            wakeTime = std::min(wakeTime, device.nextOpenAttemptTime());
+        } else {
+            const bool isAnythingUnsent = isConfigUnsent || isLutUnsent || isFrameUnsent;
+            if (isAnythingUnsent == true) {
+                wakeTime = std::min(wakeTime, now + std::chrono::milliseconds(SEND_RETRY_MS));
+            }
+        }
+        return wakeTime;
     }
 
     // Rebuilds the LUT when the brightness slider moved, to be sent next.
@@ -207,7 +232,7 @@ private:
     const fadecandy::ConfigPacket configPacket = fadecandy::buildConfigPacket(FIRMWARE_FLAGS);
     fadecandy::PacketBlock lutPackets{};
     fadecandy::PacketBlock framePackets = fadecandy::emptyFramePackets();
-    opcutils::FrameBlender blender;
+    FrameBlender blender;
     std::vector<uint8_t> renderSource;
     std::vector<uint8_t> blendedSource;  // renderSource as the blender shows it now
     int brightnessLevel = 0;

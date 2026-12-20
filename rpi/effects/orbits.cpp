@@ -1,9 +1,12 @@
-// orbits.cpp - two counter-rotating glow orbs.
+// orbits.cpp — two glowing orbs circling the centre, half a turn apart
 //
-// Sprites are generated procedurally when the effect starts (no PNG assets).
-// Each orb slowly fades to a new palette colour, holds it, then moves on.
+// The orbs' glow is a sprite generated when the effect starts (no image
+// files). Each orb slowly fades to a new palette colour, holds it, then moves
+// on; both run on the effect clock.
 
 #include "effect.h"
+#include "effectclock.h"
+#include "ledframe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -35,8 +38,6 @@ constexpr float ORB_SATURATION = 1.0f;
 constexpr float ORB_BRIGHTNESS = 1.0f;
 constexpr int SECOND_ORB_PALETTE_OFFSET = 4;  // half the palette: orbs stay opposed
 
-struct ColorValues { uint8_t redIntensity, greenIntensity, blueIntensity; };
-
 // Hues (degrees) the orbs walk through, in order. The palette is arranged so
 // that entries four apart are near-complementary, which keeps the two orbs
 // contrasting the way the original green/violet pair did.
@@ -66,6 +67,8 @@ struct SpriteTexel {
 
 class RadialGlowSprite {
 public:
+    // Fills the sprite at `resolutionPerSide` texels a side: a soft round glow
+    // with a white-hot core, colour-free.
     void generateTexture(int resolutionPerSide) {
         resolution = resolutionPerSide;
         texels.assign(static_cast<size_t>(resolution) * resolution, {0.0f, 0.0f});
@@ -80,7 +83,9 @@ public:
                 const float offsetX = (static_cast<float>(texelColumn) + 0.5f) * inverseHalfSpan - 1.0f;
 
                 const float squaredDistance = offsetX * offsetX + offsetY * offsetY;
-                if (squaredDistance >= 1.0f) continue;  // stays {0, 0}: fully dark
+                if (squaredDistance >= 1.0f) {
+                    continue;  // stays {0, 0}: fully dark
+                }
 
                 // A bell built on (1 - d^2) is flat-topped at the centre. The old
                 // (1 - d)^n curve came to a cusp there, which put the steepest part
@@ -102,8 +107,6 @@ public:
             }
         }
     }
-
-    int getResolution() const { return resolution; }
 
     // Bilinear lookup. Nearest-neighbour made an LED hold one texel's value and
     // then jump to the next as the orb crawled past, which read as a flicker on
@@ -136,6 +139,7 @@ public:
     }
 
 private:
+    // The texel at a column and row, held to the sprite's edge.
     const SpriteTexel& fetchClamped(int texelColumn, int texelRow) const {
         const int clampedColumn = std::clamp(texelColumn, 0, resolution - 1);
         const int clampedRow = std::clamp(texelRow, 0, resolution - 1);
@@ -149,15 +153,18 @@ private:
 // ---------------------------------------------------------------------------
 // Colour cycling
 // ---------------------------------------------------------------------------
+// Eases 0-1 in and out: smoothStepCurve(0.5f) -> 0.5f, flat at both ends.
 inline float smoothStepCurve(float linearRatio) {
     return linearRatio * linearRatio * (3.0f - 2.0f * linearRatio);
 }
 
-// Standard HSB/HSV to 8-bit RGB, matching the convention used by the other
-// effects in this project.
-inline ColorValues convertHsvToRgb(float hueDegrees, float saturation, float brightness) {
+// HSV to 8-bit RGB, the hue in degrees and the others 0-1, each channel
+// rounded: convertHsvToRgb(120.0f, 1.0f, 1.0f) -> {0, 255, 0}
+inline RgbColor convertHsvToRgb(float hueDegrees, float saturation, float brightness) {
     hueDegrees = std::fmod(hueDegrees, 360.0f);
-    if (hueDegrees < 0.0f) hueDegrees += 360.0f;
+    if (hueDegrees < 0.0f) {
+        hueDegrees += 360.0f;
+    }
 
     const float chroma = brightness * saturation;
     const float sextant = hueDegrees / 60.0f;
@@ -185,7 +192,7 @@ inline ColorValues convertHsvToRgb(float hueDegrees, float saturation, float bri
 //
 // Time arrives as a double: a float count of seconds loses its fine steps after
 // about a day of running, which showed as stepped fades and a stuttering orbit.
-inline ColorValues resolvePaletteColor(double elapsedSeconds, int paletteOffset) {
+inline RgbColor resolvePaletteColor(double elapsedSeconds, int paletteOffset) {
     constexpr double fullCycleSeconds = COLOR_HOLD_SECONDS + COLOR_FADE_SECONDS;
 
     const long long cyclesCompletedTotal = static_cast<long long>(elapsedSeconds / fullCycleSeconds);
@@ -203,8 +210,12 @@ inline ColorValues resolvePaletteColor(double elapsedSeconds, int paletteOffset)
 
     const float currentHue = ORB_HUE_PALETTE[currentSlot];
     float hueDifference = ORB_HUE_PALETTE[upcomingSlot] - currentHue;
-    if (hueDifference > 180.0f) hueDifference -= 360.0f;
-    if (hueDifference < -180.0f) hueDifference += 360.0f;
+    if (hueDifference > 180.0f) {
+        hueDifference -= 360.0f;
+    }
+    if (hueDifference < -180.0f) {
+        hueDifference += 360.0f;
+    }
 
     return convertHsvToRgb(currentHue + hueDifference * blendRatio, ORB_SATURATION, ORB_BRIGHTNESS);
 }
@@ -221,79 +232,74 @@ inline uint8_t screenBlendChannel(uint8_t existingValue, float incomingValue) {
     return static_cast<uint8_t>(blended + 0.5f);
 }
 
-class SceneRenderer {
-public:
-    // `layoutPixels` is a snapshot taken once at startup - never re-fetched per
-    // pixel, which is what made the original blit so expensive.
-    void drawSpriteBlended(const std::vector<LedPixel>& layoutPixels,
-                            std::vector<ColorValues>& renderingColorBuffer,
-                            const RadialGlowSprite& glowSprite,
-                            const ColorValues& spriteTint,
-                            float positionCenterX,
-                            float positionCenterY,
-                            float scaledDrawSize) const {
-        const float halfSizeBoundary = scaledDrawSize * 0.5f;
-        const float inverseDrawSize = 1.0f / scaledDrawSize;
+// Draws one orb's sprite, tinted, onto every LED it covers, screen-blended
+// over what is already there: the LED colours in `renderingColorBuffer` follow
+// `layoutPixels`, one each.
+void drawSpriteBlended(const std::vector<LedPixel>& layoutPixels, std::vector<RgbColor>& renderingColorBuffer,
+                       const RadialGlowSprite& glowSprite, const RgbColor& spriteTint, float positionCenterX,
+                       float positionCenterY, float scaledDrawSize) {
+    const float halfSizeBoundary = scaledDrawSize * 0.5f;
+    const float inverseDrawSize = 1.0f / scaledDrawSize;
 
-        const float tintRed = static_cast<float>(spriteTint.redIntensity);
-        const float tintGreen = static_cast<float>(spriteTint.greenIntensity);
-        const float tintBlue = static_cast<float>(spriteTint.blueIntensity);
+    const float tintRed = static_cast<float>(spriteTint.red);
+    const float tintGreen = static_cast<float>(spriteTint.green);
+    const float tintBlue = static_cast<float>(spriteTint.blue);
 
-        const size_t totalPixels = layoutPixels.size();
-        for (size_t hardwarePixelIndex = 0; hardwarePixelIndex < totalPixels; ++hardwarePixelIndex) {
-            const LedPixel& currentPixel = layoutPixels[hardwarePixelIndex];
+    const size_t totalPixels = layoutPixels.size();
+    for (size_t ledIndex = 0; ledIndex < totalPixels; ++ledIndex) {
+        const LedPixel& currentPixel = layoutPixels[ledIndex];
 
-            const float distanceDeltaX = currentPixel.normX - positionCenterX;
-            if (distanceDeltaX < -halfSizeBoundary || distanceDeltaX > halfSizeBoundary) continue;
-            const float distanceDeltaY = currentPixel.normY - positionCenterY;
-            if (distanceDeltaY < -halfSizeBoundary || distanceDeltaY > halfSizeBoundary) continue;
-
-            const float mappedTextureU = (distanceDeltaX + halfSizeBoundary) * inverseDrawSize;
-            const float mappedTextureV = (distanceDeltaY + halfSizeBoundary) * inverseDrawSize;
-
-            const SpriteTexel sampledTexel = glowSprite.sampleTexel(mappedTextureU, mappedTextureV);
-            if (sampledTexel.glow <= 0.0f) continue;  // outside the circle, nothing to add
-
-            const float glowLevel = sampledTexel.glow;
-            const float coreLevel = sampledTexel.core;
-            const float tintWeight = 1.0f - coreLevel;
-
-            // channel = glow * (tint * (1 - core) + white * core)
-            const float addedRed = glowLevel * (tintRed * tintWeight + 255.0f * coreLevel);
-            const float addedGreen = glowLevel * (tintGreen * tintWeight + 255.0f * coreLevel);
-            const float addedBlue = glowLevel * (tintBlue * tintWeight + 255.0f * coreLevel);
-
-            // Screen blend rather than a clamped add. Where the two halos overlap,
-            // a straight add clips each channel at a different moment, so the
-            // overlap region snaps toward white and shifts hue as the orbs sweep.
-            // Screening rolls off smoothly and never exceeds full scale.
-            ColorValues& destination = renderingColorBuffer[hardwarePixelIndex];
-            destination.redIntensity = screenBlendChannel(destination.redIntensity, addedRed);
-            destination.greenIntensity = screenBlendChannel(destination.greenIntensity, addedGreen);
-            destination.blueIntensity = screenBlendChannel(destination.blueIntensity, addedBlue);
+        const float distanceDeltaX = currentPixel.normX - positionCenterX;
+        if (distanceDeltaX < -halfSizeBoundary || distanceDeltaX > halfSizeBoundary) {
+            continue;
         }
+        const float distanceDeltaY = currentPixel.normY - positionCenterY;
+        if (distanceDeltaY < -halfSizeBoundary || distanceDeltaY > halfSizeBoundary) {
+            continue;
+        }
+
+        const float mappedTextureU = (distanceDeltaX + halfSizeBoundary) * inverseDrawSize;
+        const float mappedTextureV = (distanceDeltaY + halfSizeBoundary) * inverseDrawSize;
+
+        const SpriteTexel sampledTexel = glowSprite.sampleTexel(mappedTextureU, mappedTextureV);
+        if (sampledTexel.glow <= 0.0f) {
+            continue;  // outside the circle, nothing to add
+        }
+
+        const float glowLevel = sampledTexel.glow;
+        const float coreLevel = sampledTexel.core;
+        const float tintWeight = 1.0f - coreLevel;
+
+        // channel = glow * (tint * (1 - core) + white * core)
+        const float addedRed = glowLevel * (tintRed * tintWeight + 255.0f * coreLevel);
+        const float addedGreen = glowLevel * (tintGreen * tintWeight + 255.0f * coreLevel);
+        const float addedBlue = glowLevel * (tintBlue * tintWeight + 255.0f * coreLevel);
+
+        // Screen blend rather than a clamped add. Where the two halos overlap,
+        // a straight add clips each channel at a different moment, so the
+        // overlap region snaps toward white and shifts hue as the orbs sweep.
+        // Screening rolls off smoothly and never exceeds full scale.
+        RgbColor& destination = renderingColorBuffer[ledIndex];
+        destination.red = screenBlendChannel(destination.red, addedRed);
+        destination.green = screenBlendChannel(destination.green, addedGreen);
+        destination.blue = screenBlendChannel(destination.blue, addedBlue);
     }
-};
+}
 
 // ---------------------------------------------------------------------------
 // Effect
 // ---------------------------------------------------------------------------
 class OrbitsEffect : public Effect {
 public:
+    // Throws std::invalid_argument for a layout with no LEDs.
     explicit OrbitsEffect(const LedLayout& layout)
         : layoutPixels(layout.getPixels()),
-          sceneColorBuffer(layoutPixels.size(), ColorValues{0, 0, 0}),
-          outgoingOpcPayload(layout.getFrameBytes(), 0) {
-        if (layoutPixels.empty()) {
+          sceneColorBuffer(layoutPixels.size(), RgbColor{0, 0, 0}),
+          frame(layout) {
+        if (layoutPixels.empty() == true) {
             throw std::invalid_argument("layout produced no pixels, nothing to render");
         }
         glowSprite.generateTexture(SPRITE_RESOLUTION);
-
-        // Precompute the byte offset for every LED so the send loop is a plain copy.
-        payloadByteOffsets.reserve(layoutPixels.size());
-        for (const LedPixel& physicalSystemPixel : layoutPixels) {
-            payloadByteOffsets.push_back(static_cast<size_t>(physicalSystemPixel.opcIndex) * 3);
-        }
     }
 
     void run(EffectContext& context) override {
@@ -303,16 +309,16 @@ public:
 
         do {
             drawFrame(effectClock.elapsedSeconds());
-            context.showFrame(outgoingOpcPayload);
+            context.showFrame(frame.bytes());
         } while (frameTimer.waitForNextFrame(context));
     }
 
 private:
-    // Draws both orbs at `totalElapsedApplicationSeconds` of animation into the payload.
-    // Every mapped index is rewritten each frame and unmapped ones stay dark,
-    // so the payload only needs zeroing once.
+    // Draws both orbs at `totalElapsedApplicationSeconds` of animation into the frame.
+    // Every LED is rewritten each frame and unmapped indexes stay dark, so the
+    // frame never needs clearing.
     void drawFrame(double totalElapsedApplicationSeconds) {
-        std::fill(sceneColorBuffer.begin(), sceneColorBuffer.end(), ColorValues{0, 0, 0});
+        std::fill(sceneColorBuffer.begin(), sceneColorBuffer.end(), RgbColor{0, 0, 0});
 
         const double orbitAngleRadians = totalElapsedApplicationSeconds * static_cast<double>(KINETIC_ORBIT_SPEED);
         const float orbitCosine = static_cast<float>(std::cos(orbitAngleRadians));
@@ -324,30 +330,24 @@ private:
         const float calculatedOrbPositionX2 = SCENE_CENTER_X - orbitCosine * KINETIC_ORBIT_RADIUS;
         const float calculatedOrbPositionY2 = SCENE_CENTER_Y - orbitSine * KINETIC_ORBIT_RADIUS;
 
-        const ColorValues firstOrbColor = resolvePaletteColor(totalElapsedApplicationSeconds, 0);
-        const ColorValues secondOrbColor =
+        const RgbColor firstOrbColor = resolvePaletteColor(totalElapsedApplicationSeconds, 0);
+        const RgbColor secondOrbColor =
             resolvePaletteColor(totalElapsedApplicationSeconds, SECOND_ORB_PALETTE_OFFSET);
 
-        graphicalRenderer.drawSpriteBlended(layoutPixels, sceneColorBuffer, glowSprite, firstOrbColor,
-                                            calculatedOrbPositionX1, calculatedOrbPositionY1, RENDERED_DOT_SIZE);
-        graphicalRenderer.drawSpriteBlended(layoutPixels, sceneColorBuffer, glowSprite, secondOrbColor,
-                                            calculatedOrbPositionX2, calculatedOrbPositionY2, RENDERED_DOT_SIZE);
+        drawSpriteBlended(layoutPixels, sceneColorBuffer, glowSprite, firstOrbColor, calculatedOrbPositionX1,
+                          calculatedOrbPositionY1, RENDERED_DOT_SIZE);
+        drawSpriteBlended(layoutPixels, sceneColorBuffer, glowSprite, secondOrbColor, calculatedOrbPositionX2,
+                          calculatedOrbPositionY2, RENDERED_DOT_SIZE);
 
-        for (size_t arrayTransferIndex = 0; arrayTransferIndex < layoutPixels.size(); ++arrayTransferIndex) {
-            const size_t targetVectorBaseIndex = payloadByteOffsets[arrayTransferIndex];
-            const ColorValues& sourceColor = sceneColorBuffer[arrayTransferIndex];
-            outgoingOpcPayload[targetVectorBaseIndex] = sourceColor.redIntensity;
-            outgoingOpcPayload[targetVectorBaseIndex + 1] = sourceColor.greenIntensity;
-            outgoingOpcPayload[targetVectorBaseIndex + 2] = sourceColor.blueIntensity;
+        for (size_t ledIndex = 0; ledIndex < layoutPixels.size(); ++ledIndex) {
+            frame.setLed(layoutPixels[ledIndex], sceneColorBuffer[ledIndex]);
         }
     }
 
     const std::vector<LedPixel>& layoutPixels;
-    const SceneRenderer graphicalRenderer{};
     RadialGlowSprite glowSprite;
-    std::vector<ColorValues> sceneColorBuffer;
-    std::vector<size_t> payloadByteOffsets;
-    std::vector<uint8_t> outgoingOpcPayload;
+    std::vector<RgbColor> sceneColorBuffer;
+    LedFrame frame;
 };
 
 }  // namespace

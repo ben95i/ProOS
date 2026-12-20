@@ -1,64 +1,23 @@
 // pixeloutput.h — how pixelserver's frames reach the LEDs
 //
-// The effect thread publishes each frame into the FrameStore; the output
-// thread takes the newest, fades changes of picture in below real speed
-// (opcutils::FrameBlender), applies the brightness and sends it on:
+// The output thread takes the newest frame from the FrameStore (framestore.h),
+// fades changes of picture in below real speed (FrameBlender, frameblender.h),
+// applies the brightness and sends it on:
 //
 //   fadecandy  to a Fadecandy board over USB (fcoutput.cpp, fcdevice.h),
 //              whose firmware applies the brightness LUT and dithers
 //   ws281x     to WS2812 LEDs on GPIO 18 through the DMA library
-//              (ws281xoutput.cpp), dithered here, as opcserver did
-//
-// The brightness and the speed are PixelLevels, set by the control server and
-// read by the output and the effects.
+//              (ws281xoutput.cpp), dithered here (ws281xdither.h)
 
 #pragma once
 
-#include <atomic>
-#include <chrono>
-#include <condition_variable>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <vector>
 
-// The newest frame an effect showed, handed from the effect thread to the
-// output thread. A frame is copied in and out under one short lock; the
-// sequence says whether a newer one has come since the output last looked.
-//
-//   frameStore.publish(frame.data(), frame.size());          // effect thread
-//   if (frameStore.takeIfNewer(seenSequence, frame)) { ... }  // output thread
-//   if (frameStore.waitForNewer(seenSequence, frame, deadline)) { ... }
-class FrameStore {
-public:
-    // Keeps a copy of `byteCount` bytes as the newest frame.
-    void publish(const uint8_t* frameBytes, size_t byteCount);
+#include "framestore.h"
 
-    // Copies the newest frame into `frame` (sized to it) when it is newer than
-    // `seenSequence`, which it then moves on. False when nothing new has come.
-    bool takeIfNewer(uint32_t& seenSequence, std::vector<uint8_t>& frame);
-
-    // As takeIfNewer(), but waits until `deadline` for a newer frame, so the
-    // output wakes the moment an effect shows one. False when none came.
-    bool waitForNewer(uint32_t& seenSequence, std::vector<uint8_t>& frame,
-                      std::chrono::steady_clock::time_point deadline);
-
-private:
-    std::mutex frameMutex;
-    std::condition_variable frameArrived;
-    std::vector<uint8_t> latestFrame;
-    uint32_t sequence = 0;
-};
-
-// The brightness and the effect speed, each a level 0-255 the website sets.
-struct PixelLevels {
-    std::atomic<int> brightness{255};
-    std::atomic<int> speed{255};
-};
-
-// One output stage. run() drives the LEDs until opcutils::isRunning clears.
+// One output stage. run() drives the LEDs until a shutdown is asked for.
 class PixelOutput {
 public:
     virtual ~PixelOutput() = default;
@@ -67,7 +26,7 @@ public:
     virtual int initialBrightness() const = 0;
 
     // Shows the newest frame of `frameStore` at the levels in `levels`, frame
-    // after frame, until opcutils::isRunning clears.
+    // after frame, until isShutdownRequested() (shutdownsignal.h).
     virtual void run(FrameStore& frameStore, const PixelLevels& levels) = 0;
 };
 

@@ -5,23 +5,27 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
-#include <exception>
+#include <iostream>
 
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
-#include <fcntl.h>
 #include <sys/time.h>
 #include <unistd.h>
 
 #include "effectspeed.h"
-#include "opcutils.h"
+#include "shutdownsignal.h"
+#include "textparse.h"
 
 namespace {
 
 constexpr int LISTEN_BACKLOG = 16;
-// How often the loop looks at isRunning while no request comes.
+// How often the loop looks for the stop while no request comes, when it has no
+// shutdown descriptor to wake it (the self-pipe could not be made).
 constexpr int ACCEPT_POLL_TIMEOUT_MS = 200;
+// poll()'s timeout for no timeout at all.
+constexpr int POLL_WAIT_FOR_EVER = -1;
 // A client that connects and then says nothing is dropped after this long, so
 // it cannot hold the control API (and with it STOP).
 constexpr int CLIENT_TIMEOUT_SECONDS = 2;
@@ -95,15 +99,39 @@ std::map<std::string, std::string> parseQuery(const std::string& queryText) {
     return parameters;
 }
 
-// Reads a level as std::stoi did on the old proxies, clamped by the caller:
-// parseLevelText("120", level) -> true; parseLevelText("x", level) -> false
-bool parseLevelText(const std::string& levelText, int& level) {
-    try {
-        level = std::stoi(levelText);
-        return true;
-    } catch (const std::exception&) {
-        return false;
+// A non-blocking TCP socket listening on `hostOrderAddress` (INADDR_LOOPBACK)
+// and `port`, or -1, having said why: createListenSocket(INADDR_LOOPBACK, 7892, 16)
+int createListenSocket(uint32_t hostOrderAddress, uint16_t port, int backlog) {
+    const int listenSocket = socket(AF_INET, SOCK_STREAM, 0);
+    if (listenSocket < 0) {
+        std::cerr << "socket() failed: " << std::strerror(errno) << "\n";
+        return -1;
     }
+
+    int reuseEnabled = 1;
+    setsockopt(listenSocket, SOL_SOCKET, SO_REUSEADDR, &reuseEnabled, sizeof(reuseEnabled));
+
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    address.sin_addr.s_addr = htonl(hostOrderAddress);
+
+    if (bind(listenSocket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0) {
+        std::cerr << "bind(" << port << ") failed: " << std::strerror(errno) << "\n";
+        close(listenSocket);
+        return -1;
+    }
+    if (listen(listenSocket, backlog) < 0) {
+        std::cerr << "listen(" << port << ") failed: " << std::strerror(errno) << "\n";
+        close(listenSocket);
+        return -1;
+    }
+
+    const int currentFlags = fcntl(listenSocket, F_GETFL, 0);
+    if (currentFlags >= 0) {
+        fcntl(listenSocket, F_SETFL, currentFlags | O_NONBLOCK);
+    }
+    return listenSocket;
 }
 
 // The HTTP reason phrase for a status: reasonPhrase(404) -> "Not Found"
@@ -137,8 +165,8 @@ void sendText(int clientSocket, const std::string& text) {
 
 }  // namespace
 
-ControlServer::ControlServer(EffectRunner& runner, PixelLevels& levelTarget)
-    : effectRunner(runner), levels(levelTarget) {}
+ControlServer::ControlServer(EffectRunner& runner, PixelLevels& levelTarget, FrameStore& outputFrameStore)
+    : effectRunner(runner), levels(levelTarget), frameStore(outputFrameStore) {}
 
 ControlServer::~ControlServer() {
     if (listenSocket >= 0) {
@@ -148,15 +176,26 @@ ControlServer::~ControlServer() {
 
 bool ControlServer::listenOn(uint16_t port) {
     // Loopback only: the one caller is ledparser.js on this same host.
-    listenSocket = opcutils::createListenSocket(INADDR_LOOPBACK, port, LISTEN_BACKLOG);
+    listenSocket = createListenSocket(INADDR_LOOPBACK, port, LISTEN_BACKLOG);
     return listenSocket >= 0;
 }
 
 void ControlServer::serve() {
-    while (opcutils::isRunning.load(std::memory_order_relaxed)) {
-        pollfd listenPoll{listenSocket, POLLIN, 0};
-        int readyCount = poll(&listenPoll, 1, ACCEPT_POLL_TIMEOUT_MS);
-        if (readyCount <= 0) {
+    // The shutdown descriptor wakes the wait the moment a stop is asked for, so
+    // the loop sleeps until a request or the stop comes.
+    const int shutdownDescriptor = shutdownWakeDescriptor();
+    pollfd watchedDescriptors[2] = {{listenSocket, POLLIN, 0}, {shutdownDescriptor, POLLIN, 0}};
+    nfds_t watchedCount = 2;
+    int pollTimeout = POLL_WAIT_FOR_EVER;
+    if (shutdownDescriptor < 0) {
+        watchedCount = 1;
+        pollTimeout = ACCEPT_POLL_TIMEOUT_MS;
+    }
+    while (isShutdownRequested() == false) {
+        watchedDescriptors[0].revents = 0;
+        int readyCount = poll(watchedDescriptors, watchedCount, pollTimeout);
+        bool isRequestWaiting = (watchedDescriptors[0].revents & POLLIN) != 0;
+        if (readyCount <= 0 || isRequestWaiting == false) {
             continue;
         }
         int clientSocket = accept(listenSocket, nullptr, nullptr);
@@ -278,8 +317,8 @@ ControlServer::Reply ControlServer::setLevels(const std::map<std::string, std::s
     auto speedEntry = parameters.find("s");
     int brightnessLevel = 0;
     int speedLevel = 0;
-    bool isBrightnessValid = (brightnessEntry == parameters.end()) || parseLevelText(brightnessEntry->second, brightnessLevel);
-    bool isSpeedValid = (speedEntry == parameters.end()) || parseLevelText(speedEntry->second, speedLevel);
+    bool isBrightnessValid = (brightnessEntry == parameters.end()) || parseWholeNumber(brightnessEntry->second, brightnessLevel);
+    bool isSpeedValid = (speedEntry == parameters.end()) || parseWholeNumber(speedEntry->second, speedLevel);
     if (isBrightnessValid == false || isSpeedValid == false) {
         reply.statusCode = 400;
         reply.body = "Invalid Value\n";
@@ -291,6 +330,8 @@ ControlServer::Reply ControlServer::setLevels(const std::map<std::string, std::s
     if (speedEntry != parameters.end()) {
         levels.speed.store(effectspeed::clampSpeedLevel(speedLevel), std::memory_order_relaxed);
     }
+    // The output sleeps while idle, so it is told the levels moved.
+    frameStore.wakeOutput();
     reply.body = "OK\n";
     return reply;
 }

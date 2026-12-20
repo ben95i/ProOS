@@ -1,4 +1,4 @@
-// spectro.cpp - microphone spectrum analyser over a scrolling starfield.
+// spectro.cpp — microphone spectrum analyser over a scrolling starfield
 //
 // The starfield is generated in-program: no image asset. The bars, their decay
 // and the auto gain run on real time, so they keep up with the music at any
@@ -9,7 +9,10 @@
 // guessed at.
 
 #include "audiocapture.h"
+#include "colormath.h"
 #include "effect.h"
+#include "effectclock.h"
+#include "ledframe.h"
 
 #include <algorithm>
 #include <chrono>
@@ -25,9 +28,7 @@
 namespace {
 
 // --- OUTPUT ---
-constexpr int COLOR_CHANNELS = 3;
 constexpr int MAX_COLOR_VALUE = 255;
-constexpr int MAX_GRID_DIMENSION = 1024;
 
 // --- AUDIO ---
 constexpr int AUDIO_BLOCK_SIZE = 1024;             // must be a power of two: this is the FFT length
@@ -82,102 +83,10 @@ constexpr float STAR_TWINKLE_DEPTH_MINIMUM = 0.15f;  // steady stars
 constexpr float STAR_TWINKLE_DEPTH_MAXIMUM = 0.85f;  // hard sparklers
 constexpr float STAR_BLUE_TINT_PROBABILITY = 0.35f;
 
-struct PixelColor {
-    uint8_t redIntensity, greenIntensity, blueIntensity;
-};
-
 // Very dark blue: on WS2812s anything above about 20 stops reading as "night".
-constexpr PixelColor NIGHT_SKY_COLOR = {0, 2, 14};
-constexpr PixelColor STAR_COLOR_WHITE = {255, 255, 255};
-constexpr PixelColor STAR_COLOR_BLUE_WHITE = {200, 220, 255};
-
-// ---------------------------------------------------------------------------
-// Colour
-// ---------------------------------------------------------------------------
-inline PixelColor convertHsvToRgb(int hueValue, int saturationValue, int brightnessValue) {
-    if (saturationValue == 0) {
-        const uint8_t greyLevel = static_cast<uint8_t>(brightnessValue);
-        return {greyLevel, greyLevel, greyLevel};
-    }
-
-    constexpr int HSV_SECTOR_SIZE = 43;
-    constexpr int HSV_REMAINDER_MULTIPLIER = 6;
-
-    const int colorRegion = hueValue / HSV_SECTOR_SIZE;
-    const int colorRemainder = (hueValue - colorRegion * HSV_SECTOR_SIZE) * HSV_REMAINDER_MULTIPLIER;
-
-    const uint8_t brightnessByte = static_cast<uint8_t>(brightnessValue);
-    const uint8_t pColor = static_cast<uint8_t>((brightnessValue * (MAX_COLOR_VALUE - saturationValue)) >> 8);
-    const uint8_t qColor = static_cast<uint8_t>(
-        (brightnessValue * (MAX_COLOR_VALUE - ((saturationValue * colorRemainder) >> 8))) >> 8);
-    const uint8_t tColor = static_cast<uint8_t>(
-        (brightnessValue * (MAX_COLOR_VALUE - ((saturationValue * (MAX_COLOR_VALUE - colorRemainder)) >> 8))) >> 8);
-
-    switch (colorRegion) {
-        case 0:  return {brightnessByte, tColor, pColor};
-        case 1:  return {qColor, brightnessByte, pColor};
-        case 2:  return {pColor, brightnessByte, tColor};
-        case 3:  return {pColor, qColor, brightnessByte};
-        case 4:  return {tColor, pColor, brightnessByte};
-        default: return {brightnessByte, pColor, qColor};
-    }
-}
-
-inline uint8_t addSaturating(uint8_t existingValue, float incomingValue) {
-    const float summed = static_cast<float>(existingValue) + incomingValue;
-    return static_cast<uint8_t>(std::clamp(summed + 0.5f, 0.0f, 255.0f));
-}
-
-// ---------------------------------------------------------------------------
-// Display buffer
-// ---------------------------------------------------------------------------
-class DisplayBuffer {
-public:
-    DisplayBuffer(int targetWidth, int targetHeight)
-        : gridWidth(targetWidth),
-          gridHeight(targetHeight),
-          pixelDataBuffer(static_cast<size_t>(targetWidth) * targetHeight, PixelColor{0, 0, 0}) {}
-
-    int getWidth() const { return gridWidth; }
-    int getHeight() const { return gridHeight; }
-
-    const PixelColor& readPixel(int column, int row) const {
-        return pixelDataBuffer[static_cast<size_t>(row) * gridWidth + column];
-    }
-
-    void fillWith(PixelColor backgroundColor) {
-        std::fill(pixelDataBuffer.begin(), pixelDataBuffer.end(), backgroundColor);
-    }
-
-    void applyPixelColor(int targetColumn, int targetRow, PixelColor colorToApply) {
-        if (!isInsideGrid(targetColumn, targetRow)) return;
-        pixelDataBuffer[static_cast<size_t>(targetRow) * gridWidth + targetColumn] = colorToApply;
-    }
-
-    void addPixelColor(int targetColumn, int targetRow, PixelColor tint, float weight) {
-        if (!isInsideGrid(targetColumn, targetRow) || weight <= 0.0f) return;
-        PixelColor& destination = pixelDataBuffer[static_cast<size_t>(targetRow) * gridWidth + targetColumn];
-        destination.redIntensity = addSaturating(destination.redIntensity, tint.redIntensity * weight);
-        destination.greenIntensity = addSaturating(destination.greenIntensity, tint.greenIntensity * weight);
-        destination.blueIntensity = addSaturating(destination.blueIntensity, tint.blueIntensity * weight);
-    }
-
-    void drawVerticalFrequencyBar(int targetColumn, int barHeightPixels, PixelColor barDrawColor) {
-        const int boundedHeight = std::clamp(barHeightPixels, 0, gridHeight);
-        for (int rowPointer = gridHeight - 1; rowPointer >= gridHeight - boundedHeight; --rowPointer) {
-            applyPixelColor(targetColumn, rowPointer, barDrawColor);
-        }
-    }
-
-private:
-    bool isInsideGrid(int column, int row) const {
-        return column >= 0 && column < gridWidth && row >= 0 && row < gridHeight;
-    }
-
-    int gridWidth;
-    int gridHeight;
-    std::vector<PixelColor> pixelDataBuffer;
-};
+constexpr RgbColor NIGHT_SKY_COLOR = {0, 2, 14};
+constexpr RgbColor STAR_COLOR_WHITE = {255, 255, 255};
+constexpr RgbColor STAR_COLOR_BLUE_WHITE = {200, 220, 255};
 
 // ---------------------------------------------------------------------------
 // Procedural starfield
@@ -189,6 +98,7 @@ private:
 // lands on the panel, wraps seamlessly, and scrolls with sub-row interpolation.
 class StarField {
 public:
+    // Scatters the stars over a grid, the same sky every run.
     void generateStars(int gridWidth, int gridHeight) {
         fieldHeightRows = static_cast<float>(gridHeight);
 
@@ -225,11 +135,13 @@ public:
     // Time arrives as a double and is wrapped before it is narrowed: a float count
     // of seconds loses its fine steps after about a day of running, which turned
     // the smooth scroll and twinkle into visible jumps.
-    void renderInto(DisplayBuffer& displayBuffer, double elapsedSeconds, float scrollRowsPerSecond) const {
-        displayBuffer.fillWith(NIGHT_SKY_COLOR);
-        if (stars.empty() || fieldHeightRows <= 0.0f) return;
+    void renderInto(GridCanvas& canvas, double elapsedSeconds, float scrollRowsPerSecond) const {
+        canvas.fill(NIGHT_SKY_COLOR);
+        if (stars.empty() == true || fieldHeightRows <= 0.0f) {
+            return;
+        }
 
-        const int gridHeight = displayBuffer.getHeight();
+        const int gridHeight = canvas.height();
         const float scrollOffsetRows = static_cast<float>(
             std::fmod(elapsedSeconds * static_cast<double>(scrollRowsPerSecond), static_cast<double>(fieldHeightRows)));
 
@@ -238,13 +150,17 @@ public:
             // is exact - the photo's top and bottom edges never matched, which
             // put a visible tear through the panel once per loop.
             float wrappedRow = std::fmod(currentStar.rowPosition + scrollOffsetRows, fieldHeightRows);
-            if (wrappedRow < 0.0f) wrappedRow += fieldHeightRows;
+            if (wrappedRow < 0.0f) {
+                wrappedRow += fieldHeightRows;
+            }
 
             const float twinkleWave = static_cast<float>(
                 std::sin(elapsedSeconds * static_cast<double>(currentStar.twinkleRate) + currentStar.twinklePhase));
             const float twinkleScale = 1.0f - currentStar.twinkleDepth * (0.5f - 0.5f * twinkleWave);
             const float starBrightness = currentStar.baseBrightness * twinkleScale;
-            if (starBrightness <= 0.0f) continue;
+            if (starBrightness <= 0.0f) {
+                continue;
+            }
 
             // Split each star across the two rows it straddles so the scroll is a
             // smooth drift rather than a jump from one row to the next.
@@ -253,14 +169,10 @@ public:
             const float lowerWeight = wrappedRow - flooredRow;
             const int lowerRow = (upperRow + 1) % gridHeight;
 
-            displayBuffer.addPixelColor(currentStar.gridColumn, upperRow, currentStar.tintColor,
-                                        starBrightness * (1.0f - lowerWeight));
-            displayBuffer.addPixelColor(currentStar.gridColumn, lowerRow, currentStar.tintColor,
-                                        starBrightness * lowerWeight);
+            canvas.addPixel(currentStar.gridColumn, upperRow, currentStar.tintColor, starBrightness * (1.0f - lowerWeight));
+            canvas.addPixel(currentStar.gridColumn, lowerRow, currentStar.tintColor, starBrightness * lowerWeight);
         }
     }
-
-    size_t getStarCount() const { return stars.size(); }
 
 private:
     struct Star {
@@ -270,7 +182,7 @@ private:
         float twinklePhase;
         float twinkleRate;
         float twinkleDepth;
-        PixelColor tintColor;
+        RgbColor tintColor;
     };
 
     std::vector<Star> stars;
@@ -294,12 +206,16 @@ public:
         binMagnitudes.assign(fftSize / 2 + 1, 0.0f);
     }
 
+    // The bands the frequency range holds bins for: at most the count asked for.
     int getUsableBandCount() const { return static_cast<int>(bandBinRanges.size()); }
 
-    // Returns one averaged magnitude per band.
+    // Writes one averaged magnitude per band of `audioSamples` into
+    // `bandAmplitudesOut`, all 0 for a block shorter than the transform.
     void analyzeBlock(const std::vector<int16_t>& audioSamples, std::vector<float>& bandAmplitudesOut) {
         bandAmplitudesOut.assign(bandBinRanges.size(), 0.0f);
-        if (static_cast<int>(audioSamples.size()) < fftSize) return;
+        if (static_cast<int>(audioSamples.size()) < fftSize) {
+            return;
+        }
 
         // Remove DC before windowing. Without this, any bias on the capture
         // device lands in bin 0, which the lowest band was reading directly -
@@ -343,6 +259,7 @@ private:
         int firstBin, lastBin;  // half-open
     };
 
+    // The Hamming window, once.
     void buildWindowTable() {
         // Was recomputed with a cos() call per sample per frame: 60k transcendental
         // calls a second on a Pi for a table that never changes.
@@ -354,6 +271,7 @@ private:
         }
     }
 
+    // The transform's rotation factors, once.
     void buildTwiddleTables() {
         twiddleCosine.resize(fftSize / 2);
         twiddleSine.resize(fftSize / 2);
@@ -364,12 +282,16 @@ private:
         }
     }
 
+    // Each index's bit-reversed partner, for the transform's first pass.
     void buildBitReversalTable() {
         bitReversalTable.resize(fftSize);
         int reversedIndex = 0;
         for (int currentIndex = 1; currentIndex < fftSize; ++currentIndex) {
             int halfSizeBitMask = fftSize >> 1;
-            for (; reversedIndex & halfSizeBitMask; halfSizeBitMask >>= 1) reversedIndex ^= halfSizeBitMask;
+            while ((reversedIndex & halfSizeBitMask) != 0) {
+                reversedIndex ^= halfSizeBitMask;
+                halfSizeBitMask >>= 1;
+            }
             reversedIndex ^= halfSizeBitMask;
             bitReversalTable[currentIndex] = reversedIndex;
         }
@@ -402,7 +324,9 @@ private:
 
             // Out of bins: the remaining bands would be empty, so stop here
             // rather than emitting bars that can never move.
-            if (startBin >= highestBin) break;
+            if (startBin >= highestBin) {
+                break;
+            }
 
             bandBinRanges.push_back({startBin, endBin});
             previousEndBin = endBin;
@@ -425,6 +349,7 @@ private:
         }
     }
 
+    // An in-place radix-2 FFT of realComponents and imaginaryComponents.
     void runTransform() {
         for (int currentIndex = 1; currentIndex < fftSize; ++currentIndex) {
             const int reversedIndex = bitReversalTable[currentIndex];
@@ -477,16 +402,6 @@ private:
 // Effect
 // ---------------------------------------------------------------------------
 
-// Clamps a layout's logical size into a grid size, with the fallback for none:
-// gridDimensionFor(16) -> 16, gridDimensionFor(0) -> 16
-int gridDimensionFor(int logicalDimension) {
-    int requestedDimension = FALLBACK_GRID_DIMENSION;
-    if (logicalDimension > 0) {
-        requestedDimension = logicalDimension;
-    }
-    return std::clamp(requestedDimension, 1, MAX_GRID_DIMENSION);
-}
-
 // The settings as the program before clamped them: the band count can be no
 // more than the grid's width, the top frequency no more than half the rate.
 struct SpectroSettings {
@@ -499,6 +414,7 @@ struct SpectroSettings {
     float dynamicRangeDecibels;
 };
 
+// The settings for a grid `configuredGridWidth` wide.
 SpectroSettings spectroSettingsFor(int configuredGridWidth) {
     SpectroSettings settings;
     settings.verticalZoom = std::max(0.01f, VERTICAL_ZOOM);
@@ -512,45 +428,28 @@ SpectroSettings spectroSettingsFor(int configuredGridWidth) {
     return settings;
 }
 
-// Where one LED reads the grid and writes the frame.
-struct LedRoute {
-    size_t payloadByteOffset;
-    int gridColumn, gridRow;
-};
-
 class SpectroEffect : public Effect {
 public:
+    // Throws std::invalid_argument for a layout with no LEDs, or a frequency
+    // range with no FFT bins.
     explicit SpectroEffect(const LedLayout& mappedLayout)
-        : configuredGridWidth(gridDimensionFor(mappedLayout.getLogicalWidth())),
-          configuredGridHeight(gridDimensionFor(mappedLayout.getLogicalHeight())),
+        : configuredGridWidth(gridDimensionFor(mappedLayout.getLogicalWidth(), FALLBACK_GRID_DIMENSION)),
+          configuredGridHeight(gridDimensionFor(mappedLayout.getLogicalHeight(), FALLBACK_GRID_DIMENSION)),
           settings(spectroSettingsFor(configuredGridWidth)),
           spectrumAnalyzer(AUDIO_BLOCK_SIZE, settings.requestedBandCount, settings.minimumFrequencyThreshold,
                            settings.maximumFrequencyThreshold, AUDIO_SAMPLE_RATE),
           octaveBands(spectrumAnalyzer.getUsableBandCount()),
-          activeDisplayBuffer(configuredGridWidth, configuredGridHeight),
-          outgoingNetworkPayload(mappedLayout.getFrameBytes(), 0) {
+          canvas(configuredGridWidth, configuredGridHeight),
+          ledMap(LedGridMap::proportional(mappedLayout, configuredGridWidth, configuredGridHeight)),
+          frame(mappedLayout) {
         if (octaveBands <= 0) {
             throw std::invalid_argument("the frequency range contains no usable FFT bins");
         }
-        const std::vector<LedPixel>& layoutPixels = mappedLayout.getPixels();
-        if (layoutPixels.empty()) {
+        if (mappedLayout.getPixels().empty() == true) {
             throw std::invalid_argument("layout produced no pixels, nothing to render");
         }
 
         starField.generateStars(configuredGridWidth, configuredGridHeight);
-
-        // The grid cell each LED reads from never changes, so resolve it up front and
-        // leave the per-frame send loop as a straight copy.
-        ledRoutes.reserve(layoutPixels.size());
-        for (const LedPixel& physicalPixel : layoutPixels) {
-            LedRoute route;
-            route.payloadByteOffset = static_cast<size_t>(physicalPixel.opcIndex) * COLOR_CHANNELS;
-            route.gridColumn =
-                std::clamp(static_cast<int>(physicalPixel.normX * configuredGridWidth), 0, configuredGridWidth - 1);
-            route.gridRow =
-                std::clamp(static_cast<int>(physicalPixel.normY * configuredGridHeight), 0, configuredGridHeight - 1);
-            ledRoutes.push_back(route);
-        }
     }
 
     void run(EffectContext& context) override {
@@ -608,14 +507,14 @@ public:
             }
             autoGainMaxPeak = std::max(autoGainMaxPeak, minimumAgcThreshold);
 
-            starField.renderInto(activeDisplayBuffer, elapsedExecutionSeconds, scrollRowsPerSecond);
+            starField.renderInto(canvas, elapsedExecutionSeconds, scrollRowsPerSecond);
 
             // Time based rather than one hue step per frame, so the colour cycle runs
             // at the same speed whatever the loop is doing.
             const int activeGlobalHueState = static_cast<int>(
                 std::fmod(elapsedExecutionSeconds * HUE_UNITS_PER_SECOND, static_cast<double>(MAX_COLOR_VALUE + 1)));
-            const PixelColor activeBarDrawColor =
-                convertHsvToRgb(activeGlobalHueState, MAX_COLOR_VALUE, MAX_COLOR_VALUE);
+            const RgbColor activeBarDrawColor =
+                colormath::hsv255ToRgb(activeGlobalHueState, MAX_COLOR_VALUE, MAX_COLOR_VALUE);
 
             const float peakDecayFactor = std::pow(PEAK_FRACTION_RETAINED_PER_SECOND, deltaSeconds);
 
@@ -643,7 +542,9 @@ public:
                 const int drawnHeight =
                     std::clamp(static_cast<int>(audioColumnPeakValues[bandIndex]), 0, configuredGridHeight);
                 tallestBarThisSecond = std::max(tallestBarThisSecond, drawnHeight);
-                if (drawnHeight <= 0) continue;
+                if (drawnHeight <= 0) {
+                    continue;
+                }
 
                 const int startColumn = static_cast<int>(bandIndex * columnsPerBand);
                 // The last band now runs to the edge; previously a band count that did
@@ -653,14 +554,16 @@ public:
                                           : static_cast<int>((bandIndex + 1) * columnsPerBand);
 
                 for (int currentColumn = startColumn; currentColumn < endColumn; ++currentColumn) {
-                    activeDisplayBuffer.drawVerticalFrequencyBar(currentColumn, drawnHeight, activeBarDrawColor);
+                    canvas.drawVerticalBar(currentColumn, drawnHeight, activeBarDrawColor);
                 }
             }
 
             if (debugOutputEnabled && currentRenderingTimestamp >= nextDebugReportTime) {
                 nextDebugReportTime = currentRenderingTimestamp + std::chrono::seconds(1);
                 float loudestBand = 0.0f;
-                for (float bandAmplitude : rawBandAmplitudes) loudestBand = std::max(loudestBand, bandAmplitude);
+                for (float bandAmplitude : rawBandAmplitudes) {
+                    loudestBand = std::max(loudestBand, bandAmplitude);
+                }
                 std::cerr << "[debug] blocks=" << audioCapture.getBlocksCaptured()
                           << " recoveries=" << audioCapture.getRecoveryCount()
                           << " peakSample=" << audioCapture.getLastPeakSampleLevel() << "/32767"
@@ -670,15 +573,8 @@ public:
                 tallestBarThisSecond = 0;
             }
 
-            for (const LedRoute& route : ledRoutes) {
-                const PixelColor& selectedPixelColor =
-                    activeDisplayBuffer.readPixel(route.gridColumn, route.gridRow);
-                outgoingNetworkPayload[route.payloadByteOffset] = selectedPixelColor.redIntensity;
-                outgoingNetworkPayload[route.payloadByteOffset + 1] = selectedPixelColor.greenIntensity;
-                outgoingNetworkPayload[route.payloadByteOffset + 2] = selectedPixelColor.blueIntensity;
-            }
-
-            context.showFrame(outgoingNetworkPayload);
+            ledMap.copyToFrame(canvas.cells(), frame);
+            context.showFrame(frame.bytes());
         } while (frameTimer.waitForNextFrame(context));
 
         audioCapture.stopCapture();
@@ -691,9 +587,9 @@ private:
     SpectrumAnalyzer spectrumAnalyzer;
     const int octaveBands;
     StarField starField;
-    DisplayBuffer activeDisplayBuffer;
-    std::vector<LedRoute> ledRoutes;
-    std::vector<uint8_t> outgoingNetworkPayload;
+    GridCanvas canvas;
+    const LedGridMap ledMap;
+    LedFrame frame;
 };
 
 }  // namespace

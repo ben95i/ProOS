@@ -1,5 +1,6 @@
-#ifndef FONTLIBRARY_H
-#define FONTLIBRARY_H
+// fontlibrary.h — the text scroller's three bitmap fonts (3x5, 5x7, 8x8)
+
+#pragma once
 
 #include <cstdint>
 
@@ -191,5 +192,3 @@ namespace FontLibrary {
         {0x02, 0x03, 0x01, 0x03, 0x02, 0x03, 0x01, 0x00}  // ~
     };
 }
-
-#endif // FONTLIBRARY_H

@@ -11,8 +11,11 @@
 #include <string>
 #include <vector>
 
+#include "colormath.h"
 #include "effect.h"
+#include "effectclock.h"
 #include "fontlibrary.h"
+#include "ledframe.h"
 
 namespace {
 
@@ -52,25 +55,10 @@ const int MAX_PITCH_SAMPLE_LEDS = 512;
 // -------------------------------------------------------------------------
 
 /**
- * Represents a standard RGB color using 8-bit channels.
- */
-struct ColorRgb {
-    uint8_t r;
-    uint8_t g;
-    uint8_t b;
-
-    ColorRgb() {
-        r = 0;
-        g = 0;
-        b = 0;
-    }
-};
-
-/**
  * Where one LED looks into the text canvas, in font pixels, before scrolling.
  */
 struct LedSample {
-    size_t bufferIndex;
+    size_t frameByteOffset;
     float fontX;
     float fontY;
 };
@@ -97,43 +85,45 @@ struct RenderPlan {
 // UTILITY CLASSES
 // -------------------------------------------------------------------------
 
-class ColorProcessor {
-public:
-    static ColorRgb fromHex(std::string hexString) {
-        ColorRgb resultColor;
+/**
+ * The text colour from RRGGBB, with or without a leading '#': black when it is not
+ * six characters long, white when they are not hex digits.
+ * parseTextColor("#ff8800") -> {255, 136, 0}
+ */
+RgbColor parseTextColor(std::string hexString) {
+    RgbColor resultColor = {0, 0, 0};
 
-        bool isEmptyString = hexString.empty();
-        if (isEmptyString == false) {
-            bool hasHashPrefix = (hexString.at(0) == '#');
-            if (hasHashPrefix == true) {
-                hexString = hexString.substr(1);
-            }
+    bool isEmptyString = hexString.empty();
+    if (isEmptyString == false) {
+        bool hasHashPrefix = (hexString.at(0) == '#');
+        if (hasHashPrefix == true) {
+            hexString = hexString.substr(1);
         }
-
-        bool isCorrectLength = (hexString.length() == 6);
-        if (isCorrectLength == true) {
-            try {
-                std::string redString = hexString.substr(0, 2);
-                std::string greenString = hexString.substr(2, 2);
-                std::string blueString = hexString.substr(4, 2);
-
-                int redInt = std::stoi(redString, nullptr, 16);
-                int greenInt = std::stoi(greenString, nullptr, 16);
-                int blueInt = std::stoi(blueString, nullptr, 16);
-
-                resultColor.r = static_cast<uint8_t>(redInt);
-                resultColor.g = static_cast<uint8_t>(greenInt);
-                resultColor.b = static_cast<uint8_t>(blueInt);
-            } catch (...) {
-                std::cerr << "Warning: Invalid hex format. Defaulting to white.\n";
-                resultColor.r = 255;
-                resultColor.g = 255;
-                resultColor.b = 255;
-            }
-        }
-        return resultColor;
     }
-};
+
+    bool isCorrectLength = (hexString.length() == 6);
+    if (isCorrectLength == true) {
+        try {
+            std::string redString = hexString.substr(0, 2);
+            std::string greenString = hexString.substr(2, 2);
+            std::string blueString = hexString.substr(4, 2);
+
+            int redInt = std::stoi(redString, nullptr, 16);
+            int greenInt = std::stoi(greenString, nullptr, 16);
+            int blueInt = std::stoi(blueString, nullptr, 16);
+
+            resultColor.red = static_cast<uint8_t>(redInt);
+            resultColor.green = static_cast<uint8_t>(greenInt);
+            resultColor.blue = static_cast<uint8_t>(blueInt);
+        } catch (...) {
+            std::cerr << "Warning: Invalid hex format. Defaulting to white.\n";
+            resultColor.red = 255;
+            resultColor.green = 255;
+            resultColor.blue = 255;
+        }
+    }
+    return resultColor;
+}
 
 class FontManager {
 private:
@@ -483,7 +473,7 @@ RenderPlan buildRenderPlan(const LedLayout& hardwareLayout, const FontManager& t
             int rowIndex = toLatticeIndex(activePixel.normY, layoutHeight);
 
             LedSample ledSample;
-            ledSample.bufferIndex = static_cast<size_t>(activePixel.opcIndex) * 3;
+            ledSample.frameByteOffset = activePixel.frameByteOffset();
             ledSample.fontX = (static_cast<float>(columnIndex) + 0.5f) / scaleFloat;
             ledSample.fontY = (static_cast<float>(rowIndex - topMarginRows) + 0.5f) / scaleFloat;
             plan.samples.push_back(ledSample);
@@ -542,7 +532,7 @@ RenderPlan buildRenderPlan(const LedLayout& hardwareLayout, const FontManager& t
         float worldY = activePixel.normY * heightFloat;
 
         LedSample ledSample;
-        ledSample.bufferIndex = static_cast<size_t>(activePixel.opcIndex) * 3;
+        ledSample.frameByteOffset = activePixel.frameByteOffset();
         ledSample.fontX = (worldX - centreX) / fontPixelSize + 0.5f + centreToLeftColumns;
         ledSample.fontY = (worldY - centreY) / fontPixelSize + capitalCentreRow;
         plan.samples.push_back(ledSample);
@@ -641,12 +631,12 @@ public:
                      const std::string& hexColorString, const std::string& fontChoiceString,
                      float scrollVelocityPixelsPerSecond)
         : textFont(fontChoiceString),
-          messageTextColor(ColorProcessor::fromHex(hexColorString)),
+          messageTextColor(parseTextColor(hexColorString)),
           renderPlan(buildRenderPlan(hardwareLayout, textFont)),
           // The blank gap is exactly the display's width, so the first letter of the next
           // pass touches the right edge as the last letter of this one leaves the left.
           textCanvas(limitMessage(textMessage), textFont, renderPlan.visibleFontColumns),
-          frameNetworkBuffer(renderPlan.samples.size() * 3, 0) {
+          frame(hardwareLayout) {
         stepsPerLoop = static_cast<long long>(textCanvas.getWidth()) * renderPlan.stepsPerFontPixel;
 
         // The text moves in whole steps (one LED on a grid, one font pixel on the ring),
@@ -694,7 +684,7 @@ public:
             }
 
             drawFrame(completedSteps);
-            context.showFrame(frameNetworkBuffer);
+            context.showFrame(frame.bytes());
 
             // Wake for the next frame, or sooner if the next step is due first.
             SteadyClock::time_point nextFrameTime = frameTime + std::chrono::duration_cast<SteadyClock::duration>(frameInterval);
@@ -724,7 +714,7 @@ private:
         }
         float scrollFontPixels = static_cast<float>(currentStep) / static_cast<float>(renderPlan.stepsPerFontPixel);
 
-        std::fill(frameNetworkBuffer.begin(), frameNetworkBuffer.end(), 0);
+        frame.clear();
 
         for (size_t sampleIndex = 0; sampleIndex < renderPlan.samples.size(); sampleIndex = sampleIndex + 1) {
             const LedSample& ledSample = renderPlan.samples[sampleIndex];
@@ -734,25 +724,21 @@ private:
                 continue;
             }
 
-            size_t bufferMemoryIndex = ledSample.bufferIndex;
-            bool isSafeMemoryWrite = ((bufferMemoryIndex + 2) < frameNetworkBuffer.size());
-            if (isSafeMemoryWrite == true) {
-                float finalRedFloat = static_cast<float>(messageTextColor.r) * ledIntensity;
-                float finalGreenFloat = static_cast<float>(messageTextColor.g) * ledIntensity;
-                float finalBlueFloat = static_cast<float>(messageTextColor.b) * ledIntensity;
-
-                frameNetworkBuffer[bufferMemoryIndex] = static_cast<uint8_t>(std::round(finalRedFloat));
-                frameNetworkBuffer[bufferMemoryIndex + 1] = static_cast<uint8_t>(std::round(finalGreenFloat));
-                frameNetworkBuffer[bufferMemoryIndex + 2] = static_cast<uint8_t>(std::round(finalBlueFloat));
-            }
+            float finalRedFloat = static_cast<float>(messageTextColor.red) * ledIntensity;
+            float finalGreenFloat = static_cast<float>(messageTextColor.green) * ledIntensity;
+            float finalBlueFloat = static_cast<float>(messageTextColor.blue) * ledIntensity;
+            RgbColor ledColor = {static_cast<uint8_t>(std::round(finalRedFloat)),
+                                 static_cast<uint8_t>(std::round(finalGreenFloat)),
+                                 static_cast<uint8_t>(std::round(finalBlueFloat))};
+            frame.setLedAt(ledSample.frameByteOffset, ledColor);
         }
     }
 
     const FontManager textFont;
-    const ColorRgb messageTextColor;
+    const RgbColor messageTextColor;
     const RenderPlan renderPlan;
     const TextBitmap textCanvas;
-    std::vector<uint8_t> frameNetworkBuffer;
+    LedFrame frame;
     long long stepsPerLoop;
     float stepsPerSecond;
     long long scrollDirection;

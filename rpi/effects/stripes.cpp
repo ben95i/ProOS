@@ -1,8 +1,10 @@
 // stripes.cpp — colour waves across the display with a white spark running
 // along the LEDs in order
 
-#include "colorutils.h"
+#include "colormath.h"
 #include "effect.h"
+#include "effectclock.h"
+#include "ledframe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,16 +14,26 @@ namespace {
 
 // 1000 / 60 whole milliseconds, so 62.5 frames a second, as the program before
 constexpr std::chrono::milliseconds STRIPES_FRAME_PERIOD(1000 / 60);
-constexpr int COLOR_CHANNELS_COUNT = 3;
+
+// One colour wave every WAVE_PERIOD_SECONDS; the spark runs SPARK_LEDS_PER_SECOND.
+constexpr double WAVE_PERIOD_SECONDS = 4.0;
+constexpr double SPARK_LEDS_PER_SECOND = 80.0;
+// The waves' brightest level, before the contrast stretch.
+constexpr float WAVE_PEAK_LEVEL = 0.7f;
+// The contrast stretch around mid grey.
+constexpr float CONTRAST_CENTER = 0.5f;
+constexpr float CONTRAST_MULTIPLIER = 2.0f;
+// The spark's half width, in LEDs, and how hard it saturates to white.
+constexpr float SPARK_RADIUS_LEDS = 8.0f;
+constexpr float SPARK_GAIN = 2.0f;
 
 class StripesEffect : public Effect {
 public:
-    explicit StripesEffect(const LedLayout& layout)
-        : layoutPixels(layout.getPixels()),
-          outgoingNetworkPayloadBuffer(layout.getFrameBytes(), 0) {}
+    explicit StripesEffect(const LedLayout& layout) : layoutPixels(layout.getPixels()), frame(layout) {}
 
     void run(EffectContext& context) override {
-        const int totalSystemPixels = static_cast<int>(layoutPixels.size());
+        const int ledCount = static_cast<int>(layoutPixels.size());
+        const float ledCountFloat = static_cast<float>(ledCount);
         // the animation's time, run at the speed the website sets
         EffectClock effectClock(context);
         FrameTimer frameTimer(STRIPES_FRAME_PERIOD);
@@ -29,43 +41,44 @@ public:
         do {
             // Kept as a double and wrapped before narrowing: a float running total loses
             // its fine steps after about a day, which made the animation visibly jerky.
-            double elapsedSecondsCount = effectClock.elapsedSeconds();
-            float colorWavePhase = static_cast<float>(std::fmod(elapsedSecondsCount / 4.0, 1.0));
-            float activeSparkIndexTracker = static_cast<float>(std::fmod(elapsedSecondsCount * 80.0, static_cast<double>(totalSystemPixels)));
+            const double elapsedSeconds = effectClock.elapsedSeconds();
+            const float colorWavePhase = static_cast<float>(std::fmod(elapsedSeconds / WAVE_PERIOD_SECONDS, 1.0));
+            const double sparkTravel = elapsedSeconds * SPARK_LEDS_PER_SECOND;
+            const float sparkPosition = static_cast<float>(std::fmod(sparkTravel, static_cast<double>(ledCount)));
+            // The blue wave sits at coordinate 0 for every LED, so it is one level a frame.
+            const float blueWaveLevel = colormath::waveCosine(0.0f, colorWavePhase, 1.0f, 0.0f, WAVE_PEAK_LEVEL);
 
-            std::fill(outgoingNetworkPayloadBuffer.begin(), outgoingNetworkPayloadBuffer.end(), 0);
+            for (int ledIndex = 0; ledIndex < ledCount; ++ledIndex) {
+                const LedPixel& pixel = layoutPixels[ledIndex];
 
-            for (int pixelIteratorIndex = 0; pixelIteratorIndex < totalSystemPixels; ++pixelIteratorIndex) {
-                const LedPixel& specificTargetPixel = layoutPixels[pixelIteratorIndex];
+                float redLevel = colormath::waveCosine(pixel.normX, colorWavePhase, 1.0f, 0.0f, WAVE_PEAK_LEVEL);
+                float greenLevel = colormath::waveCosine(pixel.normY, colorWavePhase, 1.0f, 0.0f, WAVE_PEAK_LEVEL);
+                float blueLevel = blueWaveLevel;
+                colormath::applyContrast(redLevel, greenLevel, blueLevel, CONTRAST_CENTER, CONTRAST_MULTIPLIER);
 
-                float calculatedRedChannel = ColorUtils::waveCosine(specificTargetPixel.normX, colorWavePhase, 1.0f, 0.0f, 0.7f);
-                float calculatedGreenChannel = ColorUtils::waveCosine(specificTargetPixel.normY, colorWavePhase, 1.0f, 0.0f, 0.7f);
-                float calculatedBlueChannel = ColorUtils::waveCosine(0.0f, colorWavePhase, 1.0f, 0.0f, 0.7f);
+                // a moving white spark showing the LEDs' order
+                const float ledPosition = static_cast<float>(ledIndex);
+                const float sparkDistance = colormath::modularDistance(ledPosition, sparkPosition, ledCountFloat);
+                const float sparkFalloff = (SPARK_RADIUS_LEDS - sparkDistance) / SPARK_RADIUS_LEDS;
+                const float sparkLevel = std::max(0.0f, sparkFalloff);
+                const float sparkBoost = std::min(1.0f, sparkLevel * SPARK_GAIN);
 
-                ColorUtils::applyContrast(calculatedRedChannel, calculatedGreenChannel, calculatedBlueChannel, 0.5f, 2.0f);
+                redLevel += sparkBoost;
+                greenLevel += sparkBoost;
+                blueLevel += sparkBoost;
 
-                // Make a moving white dot showing pixel index sequence
-                float structuralSparkRadius = 8.0f;
-                float derivedSparkValue = std::max(0.0f, (structuralSparkRadius - ColorUtils::modularDistance(static_cast<float>(pixelIteratorIndex), activeSparkIndexTracker, static_cast<float>(totalSystemPixels))) / structuralSparkRadius);
-                derivedSparkValue = std::min(1.0f, derivedSparkValue * 2.0f);
-
-                calculatedRedChannel += derivedSparkValue;
-                calculatedGreenChannel += derivedSparkValue;
-                calculatedBlueChannel += derivedSparkValue;
-
-                int targetVectorBaseIndex = specificTargetPixel.opcIndex * COLOR_CHANNELS_COUNT;
-                outgoingNetworkPayloadBuffer[targetVectorBaseIndex] = ColorUtils::floatToByte(calculatedRedChannel);
-                outgoingNetworkPayloadBuffer[targetVectorBaseIndex + 1] = ColorUtils::floatToByte(calculatedGreenChannel);
-                outgoingNetworkPayloadBuffer[targetVectorBaseIndex + 2] = ColorUtils::floatToByte(calculatedBlueChannel);
+                const RgbColor ledColor = {colormath::floatToByte(redLevel), colormath::floatToByte(greenLevel),
+                                           colormath::floatToByte(blueLevel)};
+                frame.setLed(pixel, ledColor);
             }
 
-            context.showFrame(outgoingNetworkPayloadBuffer);
+            context.showFrame(frame.bytes());
         } while (frameTimer.waitForNextFrame(context));
     }
 
 private:
     const std::vector<LedPixel>& layoutPixels;
-    std::vector<uint8_t> outgoingNetworkPayloadBuffer;
+    LedFrame frame;
 };
 
 }  // namespace

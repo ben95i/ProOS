@@ -11,7 +11,11 @@
 #include <system_error>
 #include <vector>
 
+#include <sys/eventfd.h>
+#include <unistd.h>
+
 #include "effectspeed.h"
+#include "ledframe.h"
 
 namespace {
 
@@ -96,7 +100,16 @@ std::string jsonStringOrNull(const std::string& text) {
 // ---------------------------------------------------------------------------
 
 EffectRunner::RunContext::RunContext(FrameStore& frameStoreTarget, const PixelLevels& levelSource)
-    : frameStore(frameStoreTarget), levels(levelSource) {}
+    : frameStore(frameStoreTarget), levels(levelSource) {
+    // Without it an audio effect still stops, after its next read.
+    stopEventDescriptor = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+}
+
+EffectRunner::RunContext::~RunContext() {
+    if (stopEventDescriptor >= 0) {
+        close(stopEventDescriptor);
+    }
+}
 
 void EffectRunner::RunContext::showFrame(const uint8_t* frameBytes, size_t byteCount) {
     // A frame drawn after the stop could land over the picture that follows.
@@ -122,12 +135,21 @@ double EffectRunner::RunContext::speedFactor() const {
     return effectspeed::speedFactorForLevel(speedLevel);
 }
 
+int EffectRunner::RunContext::stopWakeDescriptor() const {
+    return stopEventDescriptor;
+}
+
 void EffectRunner::RunContext::requestStop() {
     {
         std::lock_guard<std::mutex> stopLock(stopMutex);
         isStopRequested = true;
     }
     stopSignal.notify_all();
+    if (stopEventDescriptor >= 0) {
+        const uint64_t stopCount = 1;
+        ssize_t writtenBytes = write(stopEventDescriptor, &stopCount, sizeof(stopCount));
+        (void)writtenBytes;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -300,14 +322,12 @@ void EffectRunner::publishSolidColor(uint32_t rgbColor) {
     const uint8_t blueLevel = static_cast<uint8_t>(rgbColor & 0xFF);
 
     // Unmapped indexes stay black.
-    std::vector<uint8_t> solidFrame(layout.getFrameBytes(), 0);
+    LedFrame solidFrame(layout);
+    const RgbColor solidColor = {redLevel, greenLevel, blueLevel};
     for (const LedPixel& mappedPixel : layout.getPixels()) {
-        size_t byteOffset = static_cast<size_t>(mappedPixel.opcIndex) * 3;
-        solidFrame[byteOffset] = redLevel;
-        solidFrame[byteOffset + 1] = greenLevel;
-        solidFrame[byteOffset + 2] = blueLevel;
+        solidFrame.setLed(mappedPixel, solidColor);
     }
-    frameStore.publish(solidFrame.data(), solidFrame.size());
+    frameStore.publish(solidFrame.bytes().data(), solidFrame.bytes().size());
 }
 
 void EffectRunner::recordStatus(const std::string& state, const std::string& effect, const std::string& color) {

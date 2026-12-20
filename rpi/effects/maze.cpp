@@ -3,7 +3,10 @@
 // Each maze is generated for the display's own grid, drawn in a palette chosen
 // for contrast, and solved from entrance to exit, backtracking included.
 
+#include "colormath.h"
 #include "effect.h"
+#include "effectclock.h"
+#include "ledframe.h"
 
 #include <algorithm>
 #include <chrono>
@@ -23,7 +26,6 @@ namespace {
 // ============================================================================
 
 constexpr float HSB_MAXIMUM_VALUE = 100.0f;
-constexpr float RGB_MAXIMUM_VALUE = 255.0f;
 
 // The settings the maze runs with: the program before took these as command line
 // options, and the website never gave any.
@@ -111,21 +113,12 @@ constexpr int MAXIMUM_SPARSE_RESOLUTION = 256;
 // ============================================================================
 
 /**
- * @brief Represents the standard Red, Green, and Blue intensities for a pixel.
- */
-struct PixelColorState {
-    uint8_t redIntensity;
-    uint8_t greenIntensity;
-    uint8_t blueIntensity;
-};
-
-/**
  * @brief The three colours used to draw one maze.
  */
 struct MazeColorPalette {
-    PixelColorState wallColorState;
-    PixelColorState backgroundColorState;
-    PixelColorState trailColorState;
+    RgbColor wallColorState;
+    RgbColor backgroundColorState;
+    RgbColor trailColorState;
 };
 
 /**
@@ -186,139 +179,37 @@ struct MazeFrame {
     MazeColorPalette assignedColorPalette;
 };
 
-/**
- * @brief Precomputed link between one grid cell and the payload bytes it drives.
- * Building these once at startup removes all per frame index arithmetic and all
- * per frame bounds checking from the hot path.
- */
-struct PixelRenderTarget {
-    int32_t gridFlatIndex;
-    int32_t payloadByteOffset;
-};
-
 // ============================================================================
-// COLOR UTILITY CLASS
+// COLOUR BLENDING
 // ============================================================================
 
 /**
- * @brief Handles conversion of colors between different mathematical models.
- * Kept identical in behaviour to the converter used by the noise effect so that
- * both programs produce matching colours for matching inputs.
+ * @brief Mixes two colours by a 0..255 weight, entirely in integer arithmetic.
+ * This runs once per partially lit pixel per frame, so it deliberately avoids
+ * floating point and division by anything but a compile time constant.
  */
-class ColorConverter {
-public:
-    /**
-     * @brief Converts Hue, Saturation, and Brightness directly into RGB intensities.
-     */
-    static PixelColorState calculateHsbToRgb(float inputHueAngle, float inputSaturationPercentage,
-                                             float inputBrightnessPercentage) {
+RgbColor blendColorStates(const RgbColor& originColorState, const RgbColor& targetColorState, uint8_t blendWeight) {
 
-        float hueModulo = fmodf(inputHueAngle, HSB_MAXIMUM_VALUE);
-        if (hueModulo < 0.0f) {
-            hueModulo = hueModulo + HSB_MAXIMUM_VALUE;
-        }
-        float normalizedHue = hueModulo / HSB_MAXIMUM_VALUE;
+    int weightAsInteger = static_cast<int>(blendWeight);
 
-        float normalizedSaturationRaw = inputSaturationPercentage / HSB_MAXIMUM_VALUE;
-        float normalizedSaturation = std::clamp(normalizedSaturationRaw, 0.0f, 1.0f);
+    int originRed = static_cast<int>(originColorState.red);
+    int originGreen = static_cast<int>(originColorState.green);
+    int originBlue = static_cast<int>(originColorState.blue);
 
-        float normalizedBrightnessRaw = inputBrightnessPercentage / HSB_MAXIMUM_VALUE;
-        float normalizedBrightness = std::clamp(normalizedBrightnessRaw, 0.0f, 1.0f);
+    int redDifference = static_cast<int>(targetColorState.red) - originRed;
+    int greenDifference = static_cast<int>(targetColorState.green) - originGreen;
+    int blueDifference = static_cast<int>(targetColorState.blue) - originBlue;
 
-        if (normalizedSaturation == 0.0f) {
-            float grayscaleFloatValue = normalizedBrightness * RGB_MAXIMUM_VALUE;
-            uint8_t grayscaleCalculatedValue = static_cast<uint8_t>(grayscaleFloatValue);
-            return { grayscaleCalculatedValue, grayscaleCalculatedValue, grayscaleCalculatedValue };
-        }
+    int redShift = (redDifference * weightAsInteger) / 255;
+    int greenShift = (greenDifference * weightAsInteger) / 255;
+    int blueShift = (blueDifference * weightAsInteger) / 255;
 
-        float colorSectorPosition = normalizedHue * 6.0f;
-        float sectorFloorValue = floorf(colorSectorPosition);
-        int sectorBaseIndex = static_cast<int>(sectorFloorValue);
-
-        float factorialFractionalPart = colorSectorPosition - sectorFloorValue;
-
-        float inverseSaturation = 1.0f - normalizedSaturation;
-        float intermediateValueP = normalizedBrightness * inverseSaturation;
-
-        float partialSaturationQ = 1.0f - (normalizedSaturation * factorialFractionalPart);
-        float intermediateValueQ = normalizedBrightness * partialSaturationQ;
-
-        float inverseFractionalPart = 1.0f - factorialFractionalPart;
-        float partialSaturationT = 1.0f - (normalizedSaturation * inverseFractionalPart);
-        float intermediateValueT = normalizedBrightness * partialSaturationT;
-
-        float finalRedFloat;
-        float finalGreenFloat;
-        float finalBlueFloat;
-
-        int switchCondition = sectorBaseIndex % 6;
-
-        switch (switchCondition) {
-            case 0:
-                finalRedFloat = normalizedBrightness;
-                finalGreenFloat = intermediateValueT;
-                finalBlueFloat = intermediateValueP;
-                break;
-            case 1:
-                finalRedFloat = intermediateValueQ;
-                finalGreenFloat = normalizedBrightness;
-                finalBlueFloat = intermediateValueP;
-                break;
-            case 2:
-                finalRedFloat = intermediateValueP;
-                finalGreenFloat = normalizedBrightness;
-                finalBlueFloat = intermediateValueT;
-                break;
-            case 3:
-                finalRedFloat = intermediateValueP;
-                finalGreenFloat = intermediateValueQ;
-                finalBlueFloat = normalizedBrightness;
-                break;
-            case 4:
-                finalRedFloat = intermediateValueT;
-                finalGreenFloat = intermediateValueP;
-                finalBlueFloat = normalizedBrightness;
-                break;
-            default:
-                finalRedFloat = normalizedBrightness;
-                finalGreenFloat = intermediateValueP;
-                finalBlueFloat = intermediateValueQ;
-                break;
-        }
-
-        uint8_t finalRedInt = static_cast<uint8_t>(finalRedFloat * RGB_MAXIMUM_VALUE);
-        uint8_t finalGreenInt = static_cast<uint8_t>(finalGreenFloat * RGB_MAXIMUM_VALUE);
-        uint8_t finalBlueInt = static_cast<uint8_t>(finalBlueFloat * RGB_MAXIMUM_VALUE);
-
-        return { finalRedInt, finalGreenInt, finalBlueInt };
-    }
-
-    /**
-     * @brief Mixes two colours by a 0..255 weight, entirely in integer arithmetic.
-     * This runs once per partially lit pixel per frame, so it deliberately avoids
-     * floating point and division by anything but a compile time constant.
-     */
-    static PixelColorState blendColorStates(const PixelColorState& originColorState,
-                                            const PixelColorState& targetColorState,
-                                            uint8_t blendWeight) {
-
-        int weightAsInteger = static_cast<int>(blendWeight);
-
-        int originRed = static_cast<int>(originColorState.redIntensity);
-        int originGreen = static_cast<int>(originColorState.greenIntensity);
-        int originBlue = static_cast<int>(originColorState.blueIntensity);
-
-        int redDifference = static_cast<int>(targetColorState.redIntensity) - originRed;
-        int greenDifference = static_cast<int>(targetColorState.greenIntensity) - originGreen;
-        int blueDifference = static_cast<int>(targetColorState.blueIntensity) - originBlue;
-
-        PixelColorState blendedColorState;
-        blendedColorState.redIntensity = static_cast<uint8_t>(originRed + ((redDifference * weightAsInteger) / 255));
-        blendedColorState.greenIntensity = static_cast<uint8_t>(originGreen + ((greenDifference * weightAsInteger) / 255));
-        blendedColorState.blueIntensity = static_cast<uint8_t>(originBlue + ((blueDifference * weightAsInteger) / 255));
-        return blendedColorState;
-    }
-};
+    RgbColor blendedColorState;
+    blendedColorState.red = static_cast<uint8_t>(originRed + redShift);
+    blendedColorState.green = static_cast<uint8_t>(originGreen + greenShift);
+    blendedColorState.blue = static_cast<uint8_t>(originBlue + blueShift);
+    return blendedColorState;
+}
 
 // ============================================================================
 // CONTRASTING PALETTE GENERATOR CLASS
@@ -332,8 +223,8 @@ public:
  *
  *  1. Brightness separation. One element is always drawn from the bright band and
  *     the other from the dark band, so the ratio of their HSB values is never below
- *     roughly three to one. Because the OPC server applies its own gamma curve on
- *     the way to the LEDs, that ratio widens considerably in emitted light.
+ *     roughly three to one. Because the output applies a gamma curve on the way
+ *     to the LEDs, that ratio widens considerably in emitted light.
  *
  *  2. Perceptual distance. A weighted RGB distance ("redmean") is evaluated on the
  *     final byte values and the darker element is pushed further down until the
@@ -357,18 +248,18 @@ private:
     /**
      * @brief Weighted RGB difference approximating perceived colour distance.
      */
-    static float calculatePerceptualDistance(const PixelColorState& firstColorState,
-                                             const PixelColorState& secondColorState) {
+    static float calculatePerceptualDistance(const RgbColor& firstColorState,
+                                             const RgbColor& secondColorState) {
 
-        float firstRedValue = static_cast<float>(firstColorState.redIntensity);
-        float secondRedValue = static_cast<float>(secondColorState.redIntensity);
+        float firstRedValue = static_cast<float>(firstColorState.red);
+        float secondRedValue = static_cast<float>(secondColorState.red);
         float averagedRedLevel = (firstRedValue + secondRedValue) * 0.5f;
 
         float differenceRed = firstRedValue - secondRedValue;
-        float differenceGreen = static_cast<float>(firstColorState.greenIntensity)
-                              - static_cast<float>(secondColorState.greenIntensity);
-        float differenceBlue = static_cast<float>(firstColorState.blueIntensity)
-                             - static_cast<float>(secondColorState.blueIntensity);
+        float differenceGreen = static_cast<float>(firstColorState.green)
+                              - static_cast<float>(secondColorState.green);
+        float differenceBlue = static_cast<float>(firstColorState.blue)
+                             - static_cast<float>(secondColorState.blue);
 
         float redWeight = 2.0f + (averagedRedLevel / 256.0f);
         float greenWeight = 4.0f;
@@ -390,9 +281,9 @@ private:
      * weakest distance to either existing colour, so the trail stays legible
      * whether the maze it explores is bright on dark or dark on bright.
      */
-    PixelColorState selectOpposingTrailColor(float wallHueAngle, float backgroundHueAngle,
-                                             const PixelColorState& wallColorState,
-                                             const PixelColorState& backgroundColorState) {
+    RgbColor selectOpposingTrailColor(float wallHueAngle, float backgroundHueAngle,
+                                             const RgbColor& wallColorState,
+                                             const RgbColor& backgroundColorState) {
 
         float forwardArcSize = fmodf((backgroundHueAngle - wallHueAngle) + HSB_MAXIMUM_VALUE, HSB_MAXIMUM_VALUE);
         float backwardArcSize = HSB_MAXIMUM_VALUE - forwardArcSize;
@@ -408,7 +299,7 @@ private:
         static constexpr float candidateSaturationLevels[3] = { 100.0f, 70.0f, 30.0f };
         static constexpr float candidateBrightnessLevels[3] = { 100.0f, 80.0f, 55.0f };
 
-        PixelColorState bestCandidateColor = ColorConverter::calculateHsbToRgb(opposingHueAngle, 100.0f, 100.0f);
+        RgbColor bestCandidateColor = colormath::hsbPercentToRgb(opposingHueAngle, 100.0f, 100.0f);
         float bestCandidateScore = -1.0f;
 
         for (int hueIterator = 0; hueIterator < 3; ++hueIterator) {
@@ -417,7 +308,7 @@ private:
             for (int saturationIterator = 0; saturationIterator < 3; ++saturationIterator) {
                 for (int brightnessIterator = 0; brightnessIterator < 3; ++brightnessIterator) {
 
-                    PixelColorState candidateColorState = ColorConverter::calculateHsbToRgb(
+                    RgbColor candidateColorState = colormath::hsbPercentToRgb(
                         candidateHueAngle,
                         candidateSaturationLevels[saturationIterator],
                         candidateBrightnessLevels[brightnessIterator]);
@@ -473,9 +364,9 @@ public:
         float permittedBrightnessFloor = trailIsSwitchedOff ? LIT_FIELD_MINIMUM_BRIGHTNESS
                                                             : ABSOLUTE_MINIMUM_BRIGHTNESS;
 
-        PixelColorState resolvedWallColor = ColorConverter::calculateHsbToRgb(
+        RgbColor resolvedWallColor = colormath::hsbPercentToRgb(
             wallHueAngle, wallSaturationLevel, wallBrightnessLevel);
-        PixelColorState resolvedBackgroundColor = ColorConverter::calculateHsbToRgb(
+        RgbColor resolvedBackgroundColor = colormath::hsbPercentToRgb(
             backgroundHueAngle, backgroundSaturationLevel, backgroundBrightnessLevel);
 
         for (int refinementStep = 0; refinementStep < MAXIMUM_PALETTE_REFINEMENT_STEPS; ++refinementStep) {
@@ -496,9 +387,9 @@ public:
                 backgroundBrightnessLevel = std::min(HSB_MAXIMUM_VALUE, backgroundBrightnessLevel * 1.05f);
             }
 
-            resolvedWallColor = ColorConverter::calculateHsbToRgb(
+            resolvedWallColor = colormath::hsbPercentToRgb(
                 wallHueAngle, wallSaturationLevel, wallBrightnessLevel);
-            resolvedBackgroundColor = ColorConverter::calculateHsbToRgb(
+            resolvedBackgroundColor = colormath::hsbPercentToRgb(
                 backgroundHueAngle, backgroundSaturationLevel, backgroundBrightnessLevel);
         }
 
@@ -506,7 +397,7 @@ public:
         assembledPalette.wallColorState = resolvedWallColor;
         assembledPalette.backgroundColorState = resolvedBackgroundColor;
         assembledPalette.trailColorState = trailIsSwitchedOff
-            ? PixelColorState{ 0, 0, 0 }
+            ? RgbColor{ 0, 0, 0 }
             : selectOpposingTrailColor(wallHueAngle, backgroundHueAngle,
                                        resolvedWallColor, resolvedBackgroundColor);
         return assembledPalette;
@@ -581,18 +472,12 @@ public:
     const char* getMappingModeName() const { return selectedMappingModeName; }
 
     /**
-     * @brief Derives the grid from the layout and returns one render target per
-     * LED whose OPC address actually fits inside the payload buffer.
-     *
-     * The pixel list is taken by reference because LedLayout::getPixels() returns
-     * a fresh, mutex guarded copy on every call. It is fetched once, at startup,
-     * and nothing in the render loop ever touches the layout again.
+     * @brief Derives the grid from the layout and returns the map from each
+     * LED whose frame bytes fit inside a frame of `frameSizeInBytes` to its cell,
+     * worked out once so nothing in the render loop touches the layout again.
      */
-    std::vector<PixelRenderTarget> buildRenderTargets(const std::vector<LedPixel>& layoutPixelCollection,
-                                                      size_t payloadSizeInBytes,
-                                                      bool verticalAxisIsFlipped,
-                                                      int requestedGridWidth,
-                                                      int requestedGridHeight) {
+    LedGridMap buildLedMap(const std::vector<LedPixel>& layoutPixelCollection, size_t frameSizeInBytes,
+                           bool verticalAxisIsFlipped, int requestedGridWidth, int requestedGridHeight) {
 
         size_t layoutPixelCount = layoutPixelCollection.size();
 
@@ -647,8 +532,7 @@ public:
             }
         }
 
-        std::vector<PixelRenderTarget> assembledRenderTargets;
-        assembledRenderTargets.reserve(layoutPixelCount);
+        LedGridMap assembledLedMap;
 
         for (const LedPixel& inspectedPixel : layoutPixelCollection) {
             int derivedColumnIndex;
@@ -669,24 +553,21 @@ public:
                 derivedRowIndex = (resolvedGridHeight - 1) - derivedRowIndex;
             }
 
-            // Discard any LED whose OPC address cannot be written safely. Doing it
+            // Discard any LED whose frame bytes cannot be written safely. Doing it
             // here means the render loop never has to test a single index again.
-            long long payloadByteOffset = static_cast<long long>(inspectedPixel.opcIndex) * 3;
-            if (payloadByteOffset < 0) {
+            long long frameByteOffset = static_cast<long long>(inspectedPixel.frameIndex) * 3;
+            if (frameByteOffset < 0) {
                 continue;
             }
-            if ((payloadByteOffset + 2) >= static_cast<long long>(payloadSizeInBytes)) {
+            if ((frameByteOffset + 2) >= static_cast<long long>(frameSizeInBytes)) {
                 continue;
             }
 
-            PixelRenderTarget assembledTarget;
-            assembledTarget.gridFlatIndex = (derivedRowIndex * resolvedGridWidth) + derivedColumnIndex;
-            assembledTarget.payloadByteOffset = static_cast<int32_t>(payloadByteOffset);
-            assembledRenderTargets.push_back(assembledTarget);
+            int cellIndex = (derivedRowIndex * resolvedGridWidth) + derivedColumnIndex;
+            assembledLedMap.addLed(static_cast<size_t>(frameByteOffset), cellIndex);
         }
 
-        assembledRenderTargets.shrink_to_fit();
-        return assembledRenderTargets;
+        return assembledLedMap;
     }
 };
 
@@ -1176,8 +1057,8 @@ private:
     int committedTrailSliceCount;
     float trailSlicesPerSecond;
 
-    // Composed once per frame, then read by both the OPC path and the preview.
-    std::vector<PixelColorState> gridColorBuffer;
+    // Composed once per frame, then copied to the LEDs.
+    std::vector<RgbColor> gridColorBuffer;
 
     /**
      * @brief Fills one maze structure and gives it a fresh palette.
@@ -1351,7 +1232,7 @@ public:
 
         size_t totalPixelCount = static_cast<size_t>(animationGridWidth) * static_cast<size_t>(animationGridHeight);
         trailIntensityBuffer.assign(totalPixelCount, TRAIL_INTENSITY_ABSENT);
-        gridColorBuffer.assign(totalPixelCount, PixelColorState{ 0, 0, 0 });
+        gridColorBuffer.assign(totalPixelCount, RgbColor{ 0, 0, 0 });
 
         // Both frames are built up front so the compositor never sees an empty
         // buffer, and so no maze has to be generated mid scroll.
@@ -1431,7 +1312,7 @@ public:
             const MazeColorPalette& activePalette = sourceFrame->assignedColorPalette;
             const uint8_t* wallRowPointer = sourceFrame->wallOccupancyMask.data()
                                           + (static_cast<size_t>(sourceRow) * animationGridWidth);
-            PixelColorState* destinationRowPointer = gridColorBuffer.data()
+            RgbColor* destinationRowPointer = gridColorBuffer.data()
                                                    + (static_cast<size_t>(displayRow) * animationGridWidth);
 
             for (int displayColumn = 0; displayColumn < animationGridWidth; ++displayColumn) {
@@ -1448,35 +1329,18 @@ public:
                 } else if (trailIntensity == TRAIL_INTENSITY_FULL) {
                     destinationRowPointer[displayColumn] = activePalette.trailColorState;
                 } else {
-                    destinationRowPointer[displayColumn] = ColorConverter::blendColorStates(
+                    destinationRowPointer[displayColumn] = blendColorStates(
                         activePalette.backgroundColorState, activePalette.trailColorState, trailIntensity);
                 }
             }
         }
     }
 
-    const std::vector<PixelColorState>& getGridColorBuffer() const {
-        return gridColorBuffer;
-    }
-
     /**
-     * @brief Copies the composed grid into the outgoing OPC payload.
-     * Every target was validated at startup, so this loop contains no branches.
+     * @brief The grid composed by composeGridColorBuffer(), row after row.
      */
-    void writePayloadFromComposedGrid(const std::vector<PixelRenderTarget>& renderTargets,
-                                      std::vector<uint8_t>& outgoingNetworkPayloadBuffer) const {
-
-        const PixelColorState* composedGridData = gridColorBuffer.data();
-        uint8_t* payloadData = outgoingNetworkPayloadBuffer.data();
-
-        for (const PixelRenderTarget& inspectedTarget : renderTargets) {
-            const PixelColorState& resolvedColor = composedGridData[inspectedTarget.gridFlatIndex];
-            uint8_t* payloadCursor = payloadData + inspectedTarget.payloadByteOffset;
-
-            payloadCursor[0] = resolvedColor.redIntensity;
-            payloadCursor[1] = resolvedColor.greenIntensity;
-            payloadCursor[2] = resolvedColor.blueIntensity;
-        }
+    const std::vector<RgbColor>& getGridColorBuffer() const {
+        return gridColorBuffer;
     }
 };
 
@@ -1487,11 +1351,11 @@ public:
 class MazeEffect : public Effect {
 public:
     explicit MazeEffect(const LedLayout& hardwareDisplayLayout)
-        : outgoingNetworkPayloadBuffer(hardwareDisplayLayout.getFrameBytes(), 0),
+        : frame(hardwareDisplayLayout),
           // Derive the discrete grid from the layout itself, so the maze sizes itself
           // to whichever LED type was requested without any per-panel constants. Every
           // index the render loop will use is resolved and validated right here.
-          pixelRenderTargets(buildTargets(hardwareDisplayLayout, displayGridMapper, outgoingNetworkPayloadBuffer.size())),
+          ledMap(buildLedMap(hardwareDisplayLayout, displayGridMapper, frame.bytes().size())),
           sharedRandomEngine(std::random_device{}()),
           scrollingMazeAnimator(
               sharedRandomEngine,
@@ -1516,17 +1380,16 @@ public:
 
             scrollingMazeAnimator.advanceAnimationState(elapsedDeltaSeconds);
             scrollingMazeAnimator.composeGridColorBuffer();
-            scrollingMazeAnimator.writePayloadFromComposedGrid(pixelRenderTargets, outgoingNetworkPayloadBuffer);
-            context.showFrame(outgoingNetworkPayloadBuffer);
+            ledMap.copyToFrame(scrollingMazeAnimator.getGridColorBuffer(), frame);
+            context.showFrame(frame.bytes());
         } while (frameTimer.waitForNextFrame(context));
     }
 
 private:
-    // The LEDs the maze draws, each with its grid cell and frame byte offset.
-    // Throws std::invalid_argument for a layout with no LEDs.
-    static std::vector<PixelRenderTarget> buildTargets(const LedLayout& hardwareDisplayLayout,
-                                                       DisplayGridMapper& gridMapper,
-                                                       size_t payloadSizeInBytes) {
+    // The LEDs the maze draws, each with its grid cell, for frames of
+    // `frameSizeInBytes`. Throws std::invalid_argument for a layout with no LEDs.
+    static LedGridMap buildLedMap(const LedLayout& hardwareDisplayLayout, DisplayGridMapper& gridMapper,
+                                  size_t frameSizeInBytes) {
         const std::vector<LedPixel>& layoutPixelCollection = hardwareDisplayLayout.getPixels();
         if (layoutPixelCollection.empty() == true) {
             throw std::invalid_argument("layout produced no pixels");
@@ -1534,15 +1397,15 @@ private:
         const bool verticalAxisIsFlipped = false;
         const int noGridWidthOverride = 0;
         const int noGridHeightOverride = 0;
-        return gridMapper.buildRenderTargets(layoutPixelCollection, payloadSizeInBytes,
-                                             verticalAxisIsFlipped, noGridWidthOverride, noGridHeightOverride);
+        return gridMapper.buildLedMap(layoutPixelCollection, frameSizeInBytes, verticalAxisIsFlipped,
+                                      noGridWidthOverride, noGridHeightOverride);
     }
 
-    // Declared in the order they are made: the targets fill in the mapper's grid
+    // Declared in the order they are made: the map fills in the mapper's grid
     // size, and the animator keeps a reference to the random engine.
     DisplayGridMapper displayGridMapper;
-    std::vector<uint8_t> outgoingNetworkPayloadBuffer;
-    std::vector<PixelRenderTarget> pixelRenderTargets;
+    LedFrame frame;
+    LedGridMap ledMap;
     std::mt19937 sharedRandomEngine;
     ScrollingMazeAnimator scrollingMazeAnimator;
 };
