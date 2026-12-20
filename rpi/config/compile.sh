@@ -92,7 +92,7 @@ fi
 
 ## LED Pixels #########################################
 # pixelserver is one program: the effects, the videos, the output to the LEDs
-# (a Fadecandy through fcserver, or WS2812s on GPIO through the ws281x library)
+# (a Fadecandy over USB through libusb, or WS2812s on GPIO through the ws281x library)
 # and the control API the node API calls. Every source below is compiled into
 # it, so a change to any of them rebuilds it. The videos need only the OpenCV
 # core and videoio modules, so the Pi needs libopencv-core-dev and
@@ -102,13 +102,13 @@ fi
 OPENCV_LIBS="-I/usr/include/opencv4 -I/usr/include/$(gcc -dumpmachine)/opencv4 \
              -lopencv_core -lopencv_videoio"
 pixelSources=""
-for pixelModule in controlserver effectrunner effects pixeloutput fcoutput ws281xoutput \
+for pixelModule in controlserver effectrunner effects pixeloutput fcoutput fcdevice ws281xoutput \
                    opcutils ledlayout audiocapture video \
                    chase maze miami noise orbits oscope spectro stripes textscroll; do
   pixelSources="$pixelSources $LED_EF/$pixelModule.cpp"
 done
 pixelHeaders=""
-for pixelHeader in controlserver effectrunner effect effectspeed pixeloutput opcutils \
+for pixelHeader in controlserver effectrunner effect effectspeed pixeloutput fcdevice opcutils \
                    ledlayout audiocapture colorutils fontlibrary; do
   pixelHeaders="$pixelHeaders $LED_EF/$pixelHeader.h"
 done
@@ -117,7 +117,8 @@ SHARED_DEPS="$pixelSources $pixelHeaders"
 build "LED Pixel Server" "$LED_EF/pixelserver.cpp" "$LED_EF/pixelserver" \
   g++ -std=c++17 -O3 -march=native -mtune=native -Wall \
       "$LED_EF/pixelserver.cpp" $pixelSources \
-      -o "$LED_EF/pixelserver" $OPENCV_LIBS -lws2811 -lasound -pthread
+      -o "$LED_EF/pixelserver" $OPENCV_LIBS $(pkg-config --cflags --libs libusb-1.0) \
+      -lws2811 -lasound -pthread
 
 archive_deps $SHARED_DEPS
 SHARED_DEPS=""

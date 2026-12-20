@@ -6,7 +6,7 @@ import { registerListeners, dropdownButtonTemplate, sendCmd, requestThrottle, pr
   onDemandModule } from './utils.js';
 import { volumeButtonsTemplate, volumeButtonListeners } from './volctrl.js';
 import { showPowerMenu, powerButtonTemplate, powerListeners, spinnerIds, showDynAPIMenu,
-  showInputMenu } from './dropdowns.js';
+  showInputMenu, INPUT_ICONS } from './dropdowns.js';
 
 // the colour picker, loaded by its first use
 const loadColorPrompt = onDemandModule(() => import('./colorprompt.js'), 'the colour picker');
@@ -36,12 +36,14 @@ export const BEDROOM_CONFIG = {
   template: bedroomGridTemplate
 };
 
-// Amp inputs in menu order; code is the amp's answer while that input is live.
+// Amp inputs in menu order; code is the amp's answer while that input is live, icon the
+// one drawn before its label. cmd is the amp's own name for the input, so the icons go by
+// label.
 const BEDROOM_INPUTS = [
-  { code: '2', cmd: 'opt-a', label: 'USB' },
-  { code: '3', cmd: 'coaxial', label: 'Coaxial' },
-  { code: '1', cmd: 'opt-b', label: 'Optical' },
-  { code: '4', cmd: 'aux', label: 'Aux' }
+  { code: '2', cmd: 'opt-a', label: 'USB', icon: INPUT_ICONS.USB },
+  { code: '3', cmd: 'coaxial', label: 'Coaxial', icon: INPUT_ICONS.Coaxial },
+  { code: '1', cmd: 'opt-b', label: 'Optical', icon: INPUT_ICONS.Optical },
+  { code: '4', cmd: 'aux', label: 'Aux', icon: INPUT_ICONS.Aux }
 ];
 
 // the amp's answer in place of an input while off

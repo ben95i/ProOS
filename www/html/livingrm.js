@@ -6,7 +6,7 @@ import { registerListeners, gridButtonTemplate, dropdownButtonTemplate,
 import { volumeButtonsTemplate, volumeButtonListeners, registerVolumeButtons,
   sendVolume } from './volctrl.js';
 import { powerButtonTemplate, powerListeners, spinnerIds, openDeviceMenu, showInputMenu,
-  menuErrorRow, menuOfflineRow } from './dropdowns.js';
+  menuErrorRow, menuOfflineRow, INPUT_ICONS } from './dropdowns.js';
 
 // The room's API routes (nodeapi/livingrm.js), one per device below /api/livingrm/
 const ROOM_API_NAME = 'livingrm';
@@ -32,14 +32,15 @@ export const LIVING_ROOM_CONFIG = {
   template: livingRoomGridTemplate
 };
 
-// Amp inputs in menu order; code is the amp's answer while that input is live.
+// Amp inputs in menu order; code is the amp's answer while that input is live, icon the
+// one drawn before its label.
 const HIFI_INPUTS = [
-  { code: '6', cmd: 'autodac', label: 'Auto' },
-  { code: '1', cmd: 'usb', label: 'USB' },
-  { code: '3', cmd: 'phono', label: 'Phono' },
-  { code: '5', cmd: 'opt', label: 'Optical' },
-  { code: '4', cmd: 'coax', label: 'Coaxial' },
-  { code: '2', cmd: 'aux', label: 'Aux' }
+  { code: '6', cmd: 'autodac', label: 'Auto', icon: INPUT_ICONS.Auto },
+  { code: '1', cmd: 'usb', label: 'USB', icon: INPUT_ICONS.USB },
+  { code: '3', cmd: 'phono', label: 'Phono', icon: INPUT_ICONS.Phono },
+  { code: '5', cmd: 'opt', label: 'Optical', icon: INPUT_ICONS.Optical },
+  { code: '4', cmd: 'coax', label: 'Coaxial', icon: INPUT_ICONS.Coaxial },
+  { code: '2', cmd: 'aux', label: 'Aux', icon: INPUT_ICONS.Aux }
 ];
 
 // the amp's answer in place of a state while off, and while muted

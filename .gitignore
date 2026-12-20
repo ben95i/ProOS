@@ -23,9 +23,13 @@ vzdump-*
 *.rsa
 *.pub
 *.pdf
-wkst/snowleopard/sources
-wkst/snowleopard
-wkst/snowleodock
+.claude
+wkst/snowleo
+www/fontawesome/webfonts
+www/mockups
+unifi/
+kexts/
+router/
 pico/*/build
 pico/*/output
 pico/*/test/build
@@ -34,7 +38,3 @@ esp32/*/build
 esp32/*/output
 esp32/*/test/build
 esp32/*/test/output
-www/fontawesome/webfonts
-www/mockups
-unifi/
-router/

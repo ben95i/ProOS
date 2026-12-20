@@ -1,6 +1,7 @@
 // Automate - dropdown menus: opening and closing, drawing rows from text (drawMenu /
 // createListItem), the request token that keeps a late reply out of the wrong menu, and
-// the device menus. Rows are text, HOST|TYPE|NAME per line (menuRow() in utils.js).
+// the device menus. Rows are text, HOST|TYPE|NAME per line, or HOST|TYPE|NAME|ICON for a
+// row with an icon before its label (menuRow() in utils.js).
 // What only the page knows is handed in through configureMenus().
 
 import { classDisplay, cleanString, splitMenuData, isNumeric, splitByDelimiter,
@@ -126,9 +127,9 @@ export function destroyActiveSwitches() {
 
 //// drawing a menu ////
 
-// Draws a menu from HOST|TYPE|NAME rows. MenuScroll false is for redrawing a menu already
-// on screen (its scroll step measures a fixed menu against the page offset, walking the
-// page down).
+// Draws a menu from HOST|TYPE|NAME rows, or HOST|TYPE|NAME|ICON for a row with an icon
+// before its label. MenuScroll false is for redrawing a menu already on screen (its
+// scroll step measures a fixed menu against the page offset, walking the page down).
 export function drawMenu(data, menuId, { MenuScroll = true } = {}) {
   removeDynMenus();
   if (data === null || data === undefined) {
@@ -155,11 +156,15 @@ export function drawMenu(data, menuId, { MenuScroll = true } = {}) {
       continue;
     }
     const rowColumns = rowLine.split("|");
-    // 0=Host, 1=Type, 2=Name
+    // 0=Host, 1=Type, 2=Name, 3=Icon (optional)
     const hostColumn = rowColumns[0];
     const rowType = rowColumns[1];
     const rowLabel = rowColumns[2].trim();
-    const rowElement = createListItem(hostColumn, rowType, rowLabel, rowIndex);
+    let rowIcon = '';
+    if (rowColumns.length > 3) {
+      rowIcon = rowColumns[3].trim();
+    }
+    const rowElement = createListItem(hostColumn, rowType, rowLabel, rowIndex, rowIcon);
     App.dynMenuNodes.push(rowElement);
     fragment.appendChild(rowElement);
   }
@@ -291,12 +296,17 @@ const ROW_BUILDERS = {
 
 // Builds one row. hostColumn is plain data, or VALUE~HOST~COMMAND for rows that send,
 // HOST being the device's route; a 'cmd' row may add ~COMMANDVALUE, the value its
-// command is sent with (cmd~bathrm/light~bthr-light1_main_mode_set~2).
-function createListItem(hostColumn, rowType, rowLabel, rowIndex) {
+// command is sent with (cmd~bathrm/light~bthr-light1_main_mode_set~2). rowIcon, when
+// given, is an icon's classes drawn before the label ('fad fa-turntable').
+function createListItem(hostColumn, rowType, rowLabel, rowIndex, rowIcon = '') {
   const rowElement = document.createElement('a');
   const [value, host, command, commandValue = ''] = hostColumn.split("~");
   rowElement.id = "menu-" + rowIndex;
-  rowElement.innerText = rowLabel;
+  if (rowIcon === '') {
+    rowElement.innerText = rowLabel;
+  } else {
+    rowElement.appendChild(iconLabel(rowIcon, rowLabel));
+  }
   const row = {
     element: rowElement,
     type: rowType,
@@ -312,6 +322,15 @@ function createListItem(hostColumn, rowType, rowLabel, rowIndex) {
   }
   buildRow(row);
   return rowElement;
+}
+
+// A row's label with its icon before it, the icon in a fixed-width column so the labels
+// of a menu line up: <span class="menu-icon-label"><i class="fad fa-turntable"></i>Phono</span>
+function iconLabel(iconClasses, labelText) {
+  const labelElement = makeElement('span', 'menu-icon-label');
+  labelElement.appendChild(makeElement('i', iconClasses));
+  labelElement.appendChild(document.createTextNode(labelText));
+  return labelElement;
 }
 
 // the server's answer when LED hosts did not take a command, then their names
@@ -541,9 +560,21 @@ export function menuOfflineRow(menuId) {
   return menuRow(`${menuId}-offline`, 'blkind', 'Offline');
 }
 
+// The icon an amp's input shows before its label, by the input's label. Both amp rooms'
+// inputs (HIFI_INPUTS, BEDROOM_INPUTS) take theirs from here.
+export const INPUT_ICONS = {
+  Auto: 'fad fa-random',
+  USB: 'fad fa-computer-speaker',
+  Phono: 'fad fa-turntable',
+  Optical: 'fad fa-tv-music',
+  Coaxial: 'fab fa-raspberry-pi',
+  Aux: 'fad fa-cassette-tape'
+};
+
 // One row per choice, green on the selected one. choices: [{ code, cmd, label }], where
 // code is what the device answers while that choice is live, plus value when the
-// command is sent with one. selectedIndicator is the selected row's indicator type when
+// command is sent with one, and icon when the row shows one before its label
+// ('fad fa-turntable'). selectedIndicator is the selected row's indicator type when
 // it is not green ('ylwind' for yellow).
 export function inputMenuRows(target, selectedCode, choices, selectedIndicator = indicator(true)) {
   let rows = '';
@@ -556,7 +587,7 @@ export function inputMenuRows(target, selectedCode, choices, selectedIndicator =
     if (choice.value !== undefined) {
       commandColumn = `${commandColumn}~${choice.value}`;
     }
-    rows += menuRow(commandColumn, rowIndicator, choice.label);
+    rows += menuRow(commandColumn, rowIndicator, choice.label, choice.icon);
   });
   return rows;
 }

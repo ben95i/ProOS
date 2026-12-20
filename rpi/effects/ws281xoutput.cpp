@@ -43,7 +43,7 @@ constexpr int LED_STRIP_TYPE = WS2811_STRIP_GRB;
 constexpr int INITIAL_BRIGHTNESS = 255;
 // Range 1-1024. Rejects an implausible WxH before it reaches the mapping tables.
 constexpr int MAX_MATRIX_DIMENSION = 512;
-// Range 1-21845 (the OPC payload ceiling of 65535 bytes / 3). The practical
+// Range 1-21845 (the largest frame LedLayout makes, 65535 bytes / 3). The practical
 // limit is far lower: wire time is 30 us per LED, so 2000 LEDs alone caps the
 // refresh near 16 Hz.
 constexpr int MAX_TOTAL_LED_COUNT = 4096;

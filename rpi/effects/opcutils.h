@@ -1,8 +1,9 @@
 // opcutils.h — what pixelserver's outputs and control server share
 //
-// Covers the OPC header written to fcserver, socket plumbing, signal handling,
-// the perceptual brightness curve, frame blending, frame pacing and the
-// spatiotemporal dithering pipeline.
+// Covers the control server's listening socket, signal handling, the
+// perceptual brightness curve, frame blending, frame pacing and the
+// spatiotemporal dithering pipeline (the WS2812 output's; a Fadecandy dithers
+// in its firmware).
 
 #pragma once
 
@@ -16,32 +17,13 @@
 namespace opcutils {
 
 // ---------------------------------------------------------------------------
-// Open Pixel Control protocol
-// ---------------------------------------------------------------------------
-
-constexpr size_t OPC_HEADER_LEN = 4;
-constexpr uint8_t OPC_COMMAND_SET_PIXELS = 0;
-constexpr size_t OPC_MAX_PAYLOAD = 65535;
-
-// Fills a 4-byte OPC header for a set-pixels message.
-void writePixelHeader(uint8_t header[OPC_HEADER_LEN], uint8_t channel, size_t payloadLength);
-
-// ---------------------------------------------------------------------------
 // Sockets
 // ---------------------------------------------------------------------------
 
 bool setSocketNonBlocking(int socketDescriptor);
-bool setSocketNoDelay(int socketDescriptor);
-
-// Writes the whole buffer, retrying on partial writes, EINTR and EAGAIN.
-// Returns false on a real error, a closed peer or timeout expiry.
-bool sendAll(int socketDescriptor, const void* data, size_t length, int timeoutMs = 2000);
 
 // hostOrderAddress: INADDR_LOOPBACK or INADDR_ANY. Returns -1 on failure.
 int createListenSocket(uint32_t hostOrderAddress, uint16_t port, int backlog);
-
-// Blocking connect with a bounded timeout. Returns -1 on failure.
-int connectTo(const char* dottedIp, uint16_t port, int timeoutMs);
 
 // ---------------------------------------------------------------------------
 // Process lifecycle
@@ -52,8 +34,6 @@ extern std::atomic<bool> isRunning;
 // SIGINT/SIGTERM clear isRunning; SIGPIPE ignored. Handlers are installed
 // without SA_RESTART so blocking syscalls return EINTR and loops can exit.
 void installSignalHandlers();
-
-bool dropProcessPrivileges(const char* userName);
 
 // ---------------------------------------------------------------------------
 // Brightness and tone

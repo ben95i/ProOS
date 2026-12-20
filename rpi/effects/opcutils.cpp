@@ -8,30 +8,14 @@
 #include <iostream>
 #include <thread>
 
-#include <arpa/inet.h>
 #include <fcntl.h>
-#include <grp.h>
 #include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <pwd.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 namespace opcutils {
 
 std::atomic<bool> isRunning{true};
-
-// ---------------------------------------------------------------------------
-// OPC protocol (the output to fcserver)
-// ---------------------------------------------------------------------------
-
-void writePixelHeader(uint8_t header[OPC_HEADER_LEN], uint8_t channel, size_t payloadLength) {
-    header[0] = channel;
-    header[1] = OPC_COMMAND_SET_PIXELS;
-    header[2] = static_cast<uint8_t>((payloadLength >> 8) & 0xFF);
-    header[3] = static_cast<uint8_t>(payloadLength & 0xFF);
-}
 
 // ---------------------------------------------------------------------------
 // Sockets
@@ -43,40 +27,6 @@ bool setSocketNonBlocking(int socketDescriptor) {
         return false;
     }
     return fcntl(socketDescriptor, F_SETFL, currentFlags | O_NONBLOCK) == 0;
-}
-
-bool setSocketNoDelay(int socketDescriptor) {
-    int enabled = 1;
-    return setsockopt(socketDescriptor, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled)) == 0;
-}
-
-bool sendAll(int socketDescriptor, const void* data, size_t length, int timeoutMs) {
-    const uint8_t* cursor = static_cast<const uint8_t*>(data);
-    size_t remaining = length;
-
-    while (remaining > 0) {
-        const ssize_t written = send(socketDescriptor, cursor, remaining, MSG_NOSIGNAL);
-        if (written > 0) {
-            cursor += written;
-            remaining -= static_cast<size_t>(written);
-            continue;
-        }
-        if (written == 0) {
-            return false;
-        }
-        if (errno == EINTR) {
-            if (!isRunning.load(std::memory_order_relaxed)) return false;
-            continue;
-        }
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            pollfd descriptor{socketDescriptor, POLLOUT, 0};
-            const int ready = poll(&descriptor, 1, timeoutMs);
-            if (ready > 0) continue;
-            return false;  // timeout or error: a partial frame would desync fcserver
-        }
-        return false;
-    }
-    return true;
 }
 
 int createListenSocket(uint32_t hostOrderAddress, uint16_t port, int backlog) {
@@ -109,48 +59,6 @@ int createListenSocket(uint32_t hostOrderAddress, uint16_t port, int backlog) {
     return listenSocket;
 }
 
-int connectTo(const char* dottedIp, uint16_t port, int timeoutMs) {
-    const int outboundSocket = socket(AF_INET, SOCK_STREAM, 0);
-    if (outboundSocket < 0) {
-        return -1;
-    }
-
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(port);
-    if (inet_pton(AF_INET, dottedIp, &address.sin_addr) != 1) {
-        close(outboundSocket);
-        return -1;
-    }
-
-    // Non-blocking connect so a dead fcserver cannot stall the caller.
-    setSocketNonBlocking(outboundSocket);
-    const int result =
-        connect(outboundSocket, reinterpret_cast<sockaddr*>(&address), sizeof(address));
-
-    if (result != 0) {
-        if (errno != EINPROGRESS) {
-            close(outboundSocket);
-            return -1;
-        }
-        pollfd descriptor{outboundSocket, POLLOUT, 0};
-        if (poll(&descriptor, 1, timeoutMs) <= 0) {
-            close(outboundSocket);
-            return -1;
-        }
-        int socketError = 0;
-        socklen_t errorLength = sizeof(socketError);
-        if (getsockopt(outboundSocket, SOL_SOCKET, SO_ERROR, &socketError, &errorLength) != 0 ||
-            socketError != 0) {
-            close(outboundSocket);
-            return -1;
-        }
-    }
-
-    setSocketNoDelay(outboundSocket);
-    return outboundSocket;
-}
-
 // ---------------------------------------------------------------------------
 // Process lifecycle
 // ---------------------------------------------------------------------------
@@ -171,35 +79,6 @@ void installSignalHandlers() {
     ignoreAction.sa_handler = SIG_IGN;
     sigemptyset(&ignoreAction.sa_mask);
     sigaction(SIGPIPE, &ignoreAction, nullptr);
-}
-
-bool dropProcessPrivileges(const char* userName) {
-    struct passwd* processUser = getpwnam(userName);
-    if (processUser == nullptr) {
-        std::cerr << "Warning: user '" << userName
-                  << "' not found, continuing with current privileges\n";
-        return false;
-    }
-
-    // The user's own groups are kept (www-data is in audio, for the microphone)
-    // and every other group of root's is dropped.
-    if (initgroups(userName, processUser->pw_gid) != 0) {
-        std::cerr << "Warning: initgroups() failed: " << std::strerror(errno) << "\n";
-    }
-    if (setgid(processUser->pw_gid) != 0) {
-        std::cerr << "Warning: setgid() failed: " << std::strerror(errno) << "\n";
-        return false;
-    }
-    if (setuid(processUser->pw_uid) != 0) {
-        std::cerr << "Warning: setuid() failed: " << std::strerror(errno) << "\n";
-        return false;
-    }
-    if (setuid(0) == 0) {
-        std::cerr << "Fatal: privileges were not actually dropped\n";
-        std::abort();
-    }
-    std::cerr << "Process running as user: " << userName << "\n";
-    return true;
 }
 
 // ---------------------------------------------------------------------------

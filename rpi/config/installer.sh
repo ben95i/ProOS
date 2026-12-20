@@ -238,6 +238,22 @@ if [ ! -e "/etc/systemd/system/proinit.service" ]; then
   rm -f /etc/rpi-conf.done
 fi
 
+## Fadecandy Server (pixelserver drives the board over USB itself now)
+## A deploy's rsync deletes nothing and old rpi-* units go only on a first run,
+## so a Pi deployed before keeps fcserver, its unit and its maps until this runs.
+if [ -e "/etc/systemd/system/rpi-fcserver.service" ]; then
+  echo "Removing fcserver..."
+  systemctl stop rpi-fcserver
+  rm -f /etc/systemd/system/rpi-fcserver.service
+fi
+rm -f /opt/rpi/effects/fcserver
+rm -f /opt/rpi/effects/fc.*.json
+
+## libusb for pixelserver's Fadecandy output (in the first run's list too, for a Pi set up before it)
+if ! dpkg -s libusb-1.0-0-dev > /dev/null 2>&1; then
+  apt-get $APTARGS libusb-1.0-0-dev
+fi
+
 ## System-D Services
 chmod -fR 644 $TMPDIR/systemd/*.timer
 chown -fR root:root $TMPDIR/systemd/*.timer

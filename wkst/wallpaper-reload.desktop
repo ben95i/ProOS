@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Wallpaper slideshow reload
+Comment=Restarts the wallpaper slideshow once the files server's share is mounted
+Exec=/opt/scripts/wallpaper-reload.sh
+Terminal=false
+X-KDE-autostart-phase=2

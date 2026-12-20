@@ -479,9 +479,13 @@ export function fahrenheitText(celsius) {
   return `${fahrenheit(celsius)} °F`;
 }
 
-// one dynamic menu row: menuRow('cmd~livingrm/stereo~usb', 'grnind', 'USB')
-export function menuRow(col0, col1, col2) {
-  return `${col0}|${col1}|${col2}\n`;
+// One dynamic menu row, with an icon's classes before its label when col3 is given:
+// menuRow('cmd~livingrm/stereo~usb', 'grnind', 'USB', 'fad fa-computer-speaker')
+export function menuRow(col0, col1, col2, col3) {
+  if (col3 === undefined || col3 === '') {
+    return `${col0}|${col1}|${col2}\n`;
+  }
+  return `${col0}|${col1}|${col2}|${col3}\n`;
 }
 
 // the indicator column for an on / off row

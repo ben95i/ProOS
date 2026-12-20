@@ -53,6 +53,14 @@ systemctl daemon-reload
 systemctl enable autofs.service
 systemctl enable share-watchdog.service
 
+## Wallpaper reload: at login, waits for the slideshow's share, then restarts the slideshow
+cp "$SCRIPT_DIR/wallpaper-reload.sh" /opt/scripts/wallpaper-reload.sh
+chmod 755 /opt/scripts/wallpaper-reload.sh
+chown root:root /opt/scripts/wallpaper-reload.sh
+cp "$SCRIPT_DIR/wallpaper-reload.desktop" /etc/xdg/autostart/wallpaper-reload.desktop
+chmod 644 /etc/xdg/autostart/wallpaper-reload.desktop
+chown root:root /etc/xdg/autostart/wallpaper-reload.desktop
+
 cp "$SCRIPT_DIR/bashrc.sh" /home/ben/.bashrc
 chmod +x /home/ben/.bashrc
 chown ben:ben /home/ben/.bashrc
@@ -61,15 +69,39 @@ cp "$SCRIPT_DIR/toggle_split_screen.sh" /opt/scripts/toggle_split_screen.sh
 chmod +x /opt/scripts/toggle_split_screen.sh
 
 ## Lucida Grande, the Snow Leopard theme's font, installed for every user from the Mac's own copy
-## in the git-ignored reference folder (wkst/snowleopard/sources); skipped where that folder is missing
-fontSource="$SCRIPT_DIR/snowleopard/sources/mac/System/Library/Fonts/LucidaGrande.ttc"
+## in the git-ignored reference folder (wkst/snowleo/theme/sources); skipped where that folder is missing.
+## The Mac's copy gives a negative average character width (xAvgCharWidth in its OS/2 tables,
+## -1003 and -1071 units), which KDE apps size text by (Dolphin's small status bar cut its text
+## short), so the installed copy has it worked out again from the glyphs' widths (1298 and 1377).
+## The font is made beside the installed one and renamed over it, only when it differs: running
+## apps keep the old file mapped, and one rewritten under them draws random glyphs blank
+fontSource="$SCRIPT_DIR/snowleo/theme/sources/mac/System/Library/Fonts/LucidaGrande.ttc"
 fontDir="/usr/local/share/fonts/lucida-grande"
+fontFile="$fontDir/LucidaGrande.ttc"
+fontTemp="$fontDir/.LucidaGrande.ttc.new"
 if [ -f "$fontSource" ]; then
+    apt-get install -y --no-upgrade --ignore-missing python3-fonttools
     mkdir -p "$fontDir"
-    cp "$fontSource" "$fontDir/LucidaGrande.ttc"
-    chmod 644 "$fontDir/LucidaGrande.ttc"
-    chown root:root "$fontDir/LucidaGrande.ttc"
-    fc-cache -f "$fontDir"
+    cp "$fontSource" "$fontTemp"
+    python3 - "$fontTemp" <<'EOF'
+import sys
+from fontTools.ttLib import TTCollection
+
+# Each face's average character width from its glyphs, saved over the given collection
+fontPath = sys.argv[1]
+collection = TTCollection(fontPath)
+for font in collection.fonts:
+    font['OS/2'].recalcAvgCharWidth(font)
+collection.save(fontPath)
+EOF
+    chmod 644 "$fontTemp"
+    chown root:root "$fontTemp"
+    if cmp -s "$fontTemp" "$fontFile"; then
+        rm -f "$fontTemp"
+    else
+        mv -f "$fontTemp" "$fontFile"
+        fc-cache -f "$fontDir"
+    fi
 else
     echo "Skipping Lucida Grande: $fontSource not found."
 fi

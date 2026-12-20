@@ -5,7 +5,8 @@
 
 const bool RING_93_INVERT_Y = true; // flip image 180 degrees (93 LED rings)
 
-// One OPC message carries at most 65535 bytes, which is 21845 RGB pixels.
+// A frame holds at most 65535 bytes, 21845 RGB pixels, so a byte offset in it
+// fits in 16 bits (the Fadecandy output keeps its offsets that way).
 const int MAX_LAYOUT_LED_COUNT = 21845;
 
 // A zero or negative size divides by zero in the coordinate maths, and an absurd

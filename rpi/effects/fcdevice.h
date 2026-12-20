@@ -1,0 +1,161 @@
+// fcdevice.h — the Fadecandy board: its USB protocol, its layouts, its link
+//
+// pixelserver drives the Fadecandy itself over libusb (fcoutput.cpp), with no
+// fcserver in between. The board's firmware interpolates between frames, maps
+// each 8-bit channel through a 16-bit colour LUT and dithers the result onto
+// its WS2812 strips; this file builds what the firmware reads:
+//
+//   frame   25 packets of 21 RGB pixels: 512 pixels, 64 on each of 8 outputs
+//   LUT     25 packets of 31 little-endian entries, 257 per channel (R, G, B)
+//   config  1 packet of firmware flags (dither, interpolation, activity LED)
+//
+// Each packet is 64 bytes, its first byte a control byte (type, final bit,
+// index), sent in one bulk transfer to endpoint 1. The formats are the ones
+// fcserver (github.com/PimentNoir/fadecandy, MIT licence) sent.
+//
+//   const fadecandy::BoardLayout* boardLayout = fadecandy::findBoardLayout("3x60strips");
+//   fadecandy::FramePacker framePacker;
+//   framePacker.configure(*boardLayout, frameBytes);
+//   fadecandy::PacketBlock framePackets = fadecandy::emptyFramePackets();
+//   framePacker.pack(frame.data(), frame.size(), framePackets);
+//   fadecandy::Device device;
+//   if (device.tryOpen(now)) device.send(framePackets.data(), framePackets.size());
+
+#pragma once
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+struct libusb_context;
+struct libusb_device_handle;
+
+namespace fadecandy {
+
+// ---------------------------------------------------------------------------
+// USB protocol
+// ---------------------------------------------------------------------------
+
+constexpr size_t PACKET_BYTES = 64;
+constexpr size_t PACKETS_PER_BLOCK = 25;  // a frame or a LUT
+constexpr size_t BLOCK_BYTES = PACKET_BYTES * PACKETS_PER_BLOCK;
+constexpr int PIXELS_PER_PACKET = 21;
+constexpr int BOARD_OUTPUTS = 8;
+constexpr int PIXELS_PER_OUTPUT = 64;
+constexpr int BOARD_PIXELS = BOARD_OUTPUTS * PIXELS_PER_OUTPUT;
+
+// Firmware flags (the config packet). 0 keeps the board's defaults:
+// dithering, interpolation, and the LED lit by USB activity.
+constexpr uint8_t FLAG_NO_DITHERING = 1 << 0;
+constexpr uint8_t FLAG_NO_INTERPOLATION = 1 << 1;
+constexpr uint8_t FLAG_NO_ACTIVITY_LED = 1 << 2;
+constexpr uint8_t FLAG_LED_ON = 1 << 3;
+
+// The gamma of the colour LUT, as fc.<ledtype>.json gave fcserver.
+constexpr double LUT_GAMMA = 2.5;
+
+// A frame or a LUT as sent: 25 packets of 64 bytes.
+using PacketBlock = std::array<uint8_t, BLOCK_BYTES>;
+using ConfigPacket = std::array<uint8_t, PACKET_BYTES>;
+
+// A frame block with every pixel black and each packet's control byte set.
+PacketBlock emptyFramePackets();
+
+// The LUT block for a whitepoint (0-1, the same for each channel) and a
+// luminance scale (0-1, the brightness): entry i of each channel is
+// 65535 × scale × (whitepoint × i/256)^LUT_GAMMA. At scale 1 it is the LUT
+// fcserver sent for the same gamma and whitepoint.
+//   buildLutPackets(0.98, 0.5, lutPackets);   // half the light
+void buildLutPackets(double whitepoint, double luminanceScale, PacketBlock& lutPackets);
+
+// The config packet carrying `flags` (FLAG_... above).
+ConfigPacket buildConfigPacket(uint8_t flags);
+
+// ---------------------------------------------------------------------------
+// Layouts: where each LED of a frame sits on the board
+// ---------------------------------------------------------------------------
+
+// A run of frame pixels on consecutive board pixels, as fcserver's
+// [channel, first OPC pixel, first output pixel, count] map entries. A negative
+// count runs the board pixels backwards, for a strip mounted end-first.
+//   {60, 123, -60}   frame pixels 60-119 -> board pixels 123 down to 64
+struct MapRun {
+    int firstFramePixel;
+    int firstBoardPixel;
+    int count;
+};
+
+// One LED type's wiring and colour: its runs and its whitepoint.
+struct BoardLayout {
+    const char* ledType;
+    std::vector<MapRun> runs;
+    double whitepoint;
+};
+
+// The layout for a LED type (ledtype.txt), or nullptr when none is defined.
+const BoardLayout* findBoardLayout(const std::string& ledType);
+
+// Copies a frame's pixels into a frame block, each to its place on the board.
+// The table is built once; packing is one copy per LED.
+class FramePacker {
+public:
+    // Builds the copy table for frames of `frameBytes` bytes. False, having
+    // said why, when a run reaches past the frame or the board.
+    bool configure(const BoardLayout& boardLayout, size_t frameBytes);
+
+    // Writes the mapped pixels of `frame` into `framePackets`, leaving board
+    // pixels no run reaches black. A frame shorter than configured has only
+    // the pixels it holds copied.
+    void pack(const uint8_t* frame, size_t frameBytes, PacketBlock& framePackets) const;
+
+private:
+    struct PixelCopy {
+        uint16_t frameOffset;   // first byte of the pixel in the frame
+        uint16_t packetOffset;  // first byte of the pixel in the frame block
+    };
+    std::vector<PixelCopy> pixelCopies;
+};
+
+// ---------------------------------------------------------------------------
+// The USB link
+// ---------------------------------------------------------------------------
+
+// The first Fadecandy on the USB bus, opened and released by this one object.
+// Sends are synchronous: the firmware holds off a frame until it has taken the
+// one before, so a send waits a few milliseconds at most and frames never
+// queue. Used from one thread only (the output thread).
+class Device {
+public:
+    using TimePoint = std::chrono::steady_clock::time_point;
+
+    Device() = default;
+    ~Device();
+    Device(const Device&) = delete;
+    Device& operator=(const Device&) = delete;
+
+    bool isOpen() const { return deviceHandle != nullptr; }
+
+    // Opens the board when it is closed and the retry delay has passed. True
+    // only when it was opened by this call, so the caller sends its config,
+    // LUT and frame again.
+    bool tryOpen(TimePoint now);
+
+    // Sends `byteCount` bytes (a block or a config packet). False when they
+    // did not all go; a board that is gone or keeps failing is closed, to be
+    // opened again by tryOpen().
+    bool send(const uint8_t* bytes, size_t byteCount);
+
+private:
+    void closeDevice(const char* reason);
+
+    libusb_context* usbContext = nullptr;
+    libusb_device_handle* deviceHandle = nullptr;
+    TimePoint nextOpenTime{};
+    int failedSends = 0;
+    bool isWaitingReported = false;
+};
+
+}  // namespace fadecandy

@@ -7,23 +7,22 @@
 // of its own, and the output on another.
 //
 // Usage (rpi-pixelserver.service, as root, from /opt/rpi/effects):
-//   pixelserver fadecandy <ledtype>                       to fcserver on :7891
+//   pixelserver fadecandy <ledtype>                       to a Fadecandy over USB
 //   pixelserver ws281x <ledtype> [powerLimit] [rotation]  to WS2812s on GPIO 18
 //
-//   ledtype     93ringinv, 3x60strips, 16x16grid... (ledtype.txt)
+//   ledtype     93ringinv, 3x60strips, 16x16grid... (ledtype.txt); a Fadecandy
+//               needs a board layout for it (fcdevice.cpp)
 //   powerLimit  1-255, scales the WS2812 output (default 255)
 //   rotation    0, 90, 180 or 270 degrees for a WS2812 grid (default 0)
 //
-// It sets the output up as root (the WS2812 DMA hardware), then runs as
-// www-data. Videos are read from videos/ in the working directory.
+// It runs as root throughout, which the WS2812 DMA hardware and the Fadecandy
+// USB device need. Videos are read from videos/ in the working directory.
 
 #include <exception>
 #include <iostream>
 #include <memory>
 #include <string>
 #include <thread>
-
-#include <unistd.h>
 
 #include "controlserver.h"
 #include "effectrunner.h"
@@ -36,7 +35,6 @@ namespace {
 constexpr uint16_t CONTROL_PORT = 7892;
 const char* const OUTPUT_FADECANDY = "fadecandy";
 const char* const OUTPUT_WS281X = "ws281x";
-const char* const SERVICE_USER = "www-data";
 const char* const VIDEO_DIRECTORY = "videos";
 
 // The argument at `argumentIndex`, or empty text when it was not given:
@@ -48,13 +46,14 @@ std::string argumentOrEmpty(int argumentCount, char** argumentValues, int argume
     return "";
 }
 
-// Makes the output the first argument names; nullptr, having said why, when
-// it cannot.
+// Makes the output the first argument names, for frames of `frameBytes`
+// bytes; nullptr, having said why, when it cannot.
 std::unique_ptr<PixelOutput> makeOutput(const std::string& outputName, const std::string& ledType,
-                                        const std::string& powerLimitText, const std::string& rotationText) {
+                                        size_t frameBytes, const std::string& powerLimitText,
+                                        const std::string& rotationText) {
     try {
         if (outputName == OUTPUT_FADECANDY) {
-            return makeFadecandyOutput();
+            return makeFadecandyOutput(ledType, frameBytes);
         }
         if (outputName == OUTPUT_WS281X) {
             return makeWs281xOutput(ledType, powerLimitText, rotationText);
@@ -85,12 +84,9 @@ int main(int argumentCount, char** argumentValues) {
         std::cerr << "pixelserver: LED type '" << ledType << "' has no LEDs\n";
         return 1;
     }
-    if (layout.getFrameBytes() > opcutils::OPC_MAX_PAYLOAD) {
-        std::cerr << "pixelserver: LED type '" << ledType << "' has more LEDs than one frame can hold\n";
-        return 1;
-    }
 
-    std::unique_ptr<PixelOutput> pixelOutput = makeOutput(outputName, ledType, powerLimitText, rotationText);
+    std::unique_ptr<PixelOutput> pixelOutput =
+        makeOutput(outputName, ledType, layout.getFrameBytes(), powerLimitText, rotationText);
     if (pixelOutput == nullptr) {
         return 1;
     }
@@ -98,13 +94,6 @@ int main(int argumentCount, char** argumentValues) {
     PixelLevels levels;
     levels.brightness.store(pixelOutput->initialBrightness());
     FrameStore frameStore;
-
-    // Everything that needs root is done: the hardware is set up, and the port
-    // is above 1024. The effects run with www-data's rights, as they did when
-    // the node API started them.
-    if (geteuid() == 0) {
-        opcutils::dropProcessPrivileges(SERVICE_USER);
-    }
 
     int exitCode = 0;
     {

@@ -1,262 +1,236 @@
-// fcoutput.cpp — pixelserver's output to the Fadecandy server (fcserver)
+// fcoutput.cpp — pixelserver's output to a Fadecandy board over USB
 //
-// Frames are rescaled to the current brightness, faded in below real speed,
-// dithered and forwarded to fcserver on 127.0.0.1:7891 as OPC channel 0, as
-// fcproxy did.
+// The output thread waits for the effect's next frame and sends it the moment
+// it lands: faded in below real speed (opcutils::FrameBlender), copied to its
+// place on the board (fadecandy::FramePacker) and sent in one USB transfer
+// (fadecandy::Device). The board's firmware does the rest at about 400 Hz:
+// it interpolates between frames, maps each channel through the colour LUT
+// and dithers the 16-bit result onto the strips.
 //
-// Why brightness is a plain linear multiply here and not a gamma curve:
-// fcserver already applies its own gamma + whitepoint LUT and expands to 16-bit
-// before the Fadecandy firmware dithers it. Applying a second gamma here
-// stacks the exponents — 2.2 here on top of fcserver's 2.5 gives an effective
-// 5.5 — which is what crushes the bottom of the range. Working in fcserver's
-// code space instead, a luminance scale S is exactly a linear code multiply of
-// S^(1/gamma), because the power law commutes. At 1% luminance that leaves ~40
-// distinct codes rather than ~2, and the dither recovers the fraction below the
-// last code, so the effective depth is closer to 12 bits.
+// The brightness lives in that LUT, not in the frame. A luminance scale S
+// makes each entry 65535 × S × (whitepoint × level)^2.5: the same light
+// fcserver gave a frame whose codes were scaled by S^(1/2.5), but the firmware
+// now gets all 16 bits instead of a code already dithered to 8 bits here. A
+// brightness change sends the LUT again (1.6 kB) and no frame.
+//
+// The firmware fades each new frame in over the time between the two frames
+// before it. That smooths a stream of frames (an effect, a fade), as it did
+// through fcserver. A frame after a pause would fade in over the whole pause,
+// so it is sent twice: the second copy leaves the firmware's two frames the
+// same and shows the picture at once.
+//
+// Idle, nothing is sent, and the board keeps showing the last frame, also
+// once pixelserver has stopped.
 
-#include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
-#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
-#include <unistd.h>
-
 #include "effectspeed.h"
+#include "fcdevice.h"
 #include "opcutils.h"
 #include "pixeloutput.h"
 
 namespace {
 
-constexpr uint16_t OPC_TARGET_PORT = 7891;
-constexpr const char* LOOPBACK_IP = "127.0.0.1";
-constexpr int INITIAL_BRIGHTNESS = 175;
-constexpr int CONNECT_TIMEOUT_MS = 1000;
-constexpr int RECONNECT_BACKOFF_MS = 500;
-constexpr uint8_t OUTPUT_CHANNEL = 0;
+using SteadyClock = std::chrono::steady_clock;
 
-// The original code never let the output reach zero: at slider 0 it still
-// emitted 10% in its own post-gamma code space, which fcserver's 2.5 gamma
-// turned into roughly 0.3% luminance. Kept at that luminance so the panel
-// behaves the same at the bottom of the slider.
+constexpr int INITIAL_BRIGHTNESS = 175;
+
+// The slider never takes the output to zero: at 0 it still gives about 0.3% of
+// the light, as the output through fcserver did.
 constexpr float MIN_LUMINANCE_FLOOR = 0.003f;
 
-constexpr double OUTPUT_HZ = 60.0;
-// The gamma in fcserver's config (fc.<ledtype>.json); it must match or the
-// brightness scaling is off.
-constexpr float FCSERVER_GAMMA = 2.5f;
+// Range 30-120 Hz. How often a fade below real speed is drawn.
+constexpr double FADE_FRAMES_PER_SECOND = 60.0;
+// Range 10-100 ms. How long an idle output waits for a frame before it looks
+// at the brightness and for the board again.
+constexpr int IDLE_WAKE_MS = 25;
+// Range 30-100 ms. Frames closer together than this are a stream, which the
+// firmware interpolates; 50 ms keeps a 20 fps video smooth. A frame after a
+// longer gap is sent twice and shown at once.
+constexpr int STREAM_GAP_MS = 50;
+// The board's defaults: dithering, interpolation, and its LED lit by USB
+// activity.
+constexpr uint8_t FIRMWARE_FLAGS = 0;
 
-// Fadecandy interpolates between frames and dithers to 16 bits in firmware, so
-// a temporally dithered code never reads as flicker. That makes it safe to keep
-// almost every pixel on the temporal path, where the per-pixel time average is
-// exact and there is no spatial grain; only the darkest few codes fall back to
-// spatial diffusion, which is what preserves structure when codes run out.
-constexpr float CROSSOVER_LEVEL = 3.0f;
+// A fade is mixed in the light the LUT gives, so both use one gamma.
+static_assert(fadecandy::LUT_GAMMA == opcutils::BLEND_LIGHT_GAMMA, "the blend and the LUT must share a gamma");
 
-// Even with nothing changing, the frame is re-sent at this interval. It is
-// not needed to hold the image — fcserver keeps the last frame — but fcserver
-// times its frame interpolation from the gap between arriving frames. After a
-// long silence that estimate goes stale, and the next frame (a brightness
-// change on a still image, say) can ramp in slowly instead of applying at once.
-// Four frames a second of 1.7 kB keeps the estimate fresh for free.
-constexpr int KEEPALIVE_INTERVAL_MS = 250;
-
-// Luminance scale for the slider, floored so the output never goes fully dark.
-float sliderToLuminanceScale(int sliderValue) {
-    const float perceptual = opcutils::sliderToPerceptualScale(sliderValue);
-    return MIN_LUMINANCE_FLOOR + (perceptual * (1.0f - MIN_LUMINANCE_FLOOR));
+// Luminance scale 0-1 for a brightness slider level 0-255, floored so the
+// output never goes fully dark: sliderToLuminanceScale(255) == 1.0
+double sliderToLuminanceScale(int sliderValue) {
+    const float perceptualScale = opcutils::sliderToPerceptualScale(sliderValue);
+    const float floorShare = 1.0f - MIN_LUMINANCE_FLOOR;
+    const float flooredScale = MIN_LUMINANCE_FLOOR + (perceptualScale * floorShare);
+    return static_cast<double>(flooredScale);
 }
-
-// A luminance scale S becomes a linear multiply of S^(1/gamma) in the code space
-// fcserver expects, because its LUT raises the code to that same gamma.
-float sliderToCodeScale(int sliderValue) {
-    const float luminanceScale = sliderToLuminanceScale(sliderValue);
-    const float inverseGamma = 1.0f / std::max(1.0f, FCSERVER_GAMMA);
-    return std::pow(luminanceScale, inverseGamma);
-}
-
-// The connection to fcserver, made again after a failure at most every
-// RECONNECT_BACKOFF_MS. Output thread only.
-class FcserverLink {
-public:
-    ~FcserverLink() { dropConnection(); }
-
-    // Sends one set-pixels message; false when fcserver could not take it.
-    bool sendPixels(const uint8_t* payload, size_t payloadLength) {
-        if (ensureConnected() == false) {
-            return false;
-        }
-        uint8_t header[opcutils::OPC_HEADER_LEN];
-        opcutils::writePixelHeader(header, OUTPUT_CHANNEL, payloadLength);
-        bool isHeaderSent = opcutils::sendAll(socketDescriptor, header, opcutils::OPC_HEADER_LEN);
-        if (isHeaderSent == false) {
-            dropConnection();
-            return false;
-        }
-        bool isPayloadSent = opcutils::sendAll(socketDescriptor, payload, payloadLength);
-        if (isPayloadSent == false) {
-            dropConnection();
-            return false;
-        }
-        return true;
-    }
-
-private:
-    bool ensureConnected() {
-        if (socketDescriptor >= 0) {
-            return true;
-        }
-        const auto now = std::chrono::steady_clock::now();
-        if (now < nextRetryTime) {
-            return false;
-        }
-        socketDescriptor = opcutils::connectTo(LOOPBACK_IP, OPC_TARGET_PORT, CONNECT_TIMEOUT_MS);
-        if (socketDescriptor < 0) {
-            nextRetryTime = now + std::chrono::milliseconds(RECONNECT_BACKOFF_MS);
-            return false;
-        }
-        if (announcedOnce == false) {
-            std::cerr << "Connected to fcserver on port " << OPC_TARGET_PORT << "\n";
-            announcedOnce = true;
-        }
-        return true;
-    }
-
-    void dropConnection() {
-        if (socketDescriptor >= 0) {
-            ::close(socketDescriptor);
-            socketDescriptor = -1;
-            nextRetryTime = std::chrono::steady_clock::now() + std::chrono::milliseconds(RECONNECT_BACKOFF_MS);
-        }
-    }
-
-    int socketDescriptor = -1;
-    bool announcedOnce = false;
-    std::chrono::steady_clock::time_point nextRetryTime{};
-};
 
 class FadecandyOutput : public PixelOutput {
 public:
+    explicit FadecandyOutput(const fadecandy::BoardLayout& layoutToDrive) : boardLayout(layoutToDrive) {}
+
+    // Builds the board map for frames of `frameBytes` bytes; false when the
+    // layout does not fit them.
+    bool configure(size_t frameBytes) { return framePacker.configure(boardLayout, frameBytes); }
+
     int initialBrightness() const override { return INITIAL_BRIGHTNESS; }
 
     void run(FrameStore& frameStore, const PixelLevels& levels) override {
-        // fcserver applies the gamma, so the output's own curve is linear. It only
-        // bends below a couple of codes of headroom, where a straight line would
-        // leave the picture as isolated dots.
-        opcutils::ToneCurve linearTone;
-        linearTone.gammaFull = 1.0f;
-        linearTone.gammaFloor = 1.0f;  // equal to gammaFull: no shadow compression
-        linearTone.headroomFull = 24.0f;
-        linearTone.headroomFloor = 2.0f;
-
-        int lastBrightnessLevel = levels.brightness.load(std::memory_order_relaxed);
-        opcutils::buildScaleTable(sliderToCodeScale(lastBrightnessLevel), linearTone, scaleTable);
-
-        opcutils::FramePacer pacer;
-        pacer.start(OUTPUT_HZ);
+        brightnessLevel = levels.brightness.load(std::memory_order_relaxed);
+        fadecandy::buildLutPackets(boardLayout.whitepoint, sliderToLuminanceScale(brightnessLevel), lutPackets);
         uint32_t seenSequence = 0;
 
         while (opcutils::isRunning.load(std::memory_order_relaxed)) {
-            const int currentBrightnessLevel = levels.brightness.load(std::memory_order_relaxed);
-            const bool brightnessChanged = (currentBrightnessLevel != lastBrightnessLevel);
-            if (brightnessChanged == true) {
-                opcutils::buildScaleTable(sliderToCodeScale(currentBrightnessLevel), linearTone, scaleTable);
-                lastBrightnessLevel = currentBrightnessLevel;
-            }
+            const SteadyClock::time_point wakeTime = nextWakeTime(SteadyClock::now());
+            const bool isNewFrame = frameStore.waitForNewer(seenSequence, renderSource, wakeTime);
+            const SteadyClock::time_point now = SteadyClock::now();
+
+            updateBrightness(levels);
 
             // below real speed, each change of picture is faded in
-            const int currentSpeedLevel = levels.speed.load(std::memory_order_relaxed);
-            const double speedFactor = effectspeed::speedFactorForLevel(currentSpeedLevel);
-            const bool smoothing = speedFactor < 1.0;
+            const int speedLevel = levels.speed.load(std::memory_order_relaxed);
+            const double speedFactor = effectspeed::speedFactorForLevel(speedLevel);
+            const bool isSmoothing = speedFactor < 1.0;
 
-            bool isNewFrame = frameStore.takeIfNewer(seenSequence, renderSource);
+            bool isRenderDue = false;
             if (isNewFrame == true) {
-                emitPending = true;
+                blender.takeFrame(renderSource.data(), renderSource.size(), now, isSmoothing);
+                isRenderDue = true;
+            }
+            const bool isFadeFrameDue = isFading && (now >= nextFadeTime);
+            if (isFadeFrameDue == true) {
+                isRenderDue = true;
+            }
+            if (isRenderDue == true) {
+                renderFrame(now, isSmoothing);
             }
 
-            bool didWork = emitFrame(smoothing, brightnessChanged);
-            if (didWork == true) {
-                pacer.noteFrameRendered();
-            }
-            pacer.waitForNextFrame();
+            openBoardIfNeeded(now);
+            sendPending(now);
         }
     }
 
 private:
-    // Sets the ditherer up for a frame of `payloadLength` bytes, when its size
-    // changed: one strip of every pixel.
-    void configureIfNeeded(size_t payloadLength) {
-        const int pixelCount = static_cast<int>(payloadLength / 3);
-        if (pixelCount == configuredPixels && pixelCount > 0) {
-            return;
+    // When the loop next has work without a new frame: the next fade frame
+    // while fading, else the idle check.
+    SteadyClock::time_point nextWakeTime(SteadyClock::time_point now) const {
+        if (isFading == true) {
+            return nextFadeTime;
         }
-        const int rowWidth = pixelCount;
-        const int rowCount = 1;
-        ditherer.configure(rowWidth, rowCount, CROSSOVER_LEVEL);
-        renderOutput.assign(static_cast<size_t>(pixelCount) * 3, 0);
-        configuredPixels = pixelCount;
-        ditherSteady = false;
-
-        std::cerr << "Channel configured: " << pixelCount << " pixels, dither grid " << rowWidth << "x"
-                  << rowCount << "\n";
+        return now + std::chrono::milliseconds(IDLE_WAKE_MS);
     }
 
-    // One output cycle: fades, dithers and sends the frame when anything about it
-    // changed or the keepalive is due. True when a frame went out.
-    bool emitFrame(bool smoothing, bool brightnessChanged) {
-        if (renderSource.size() < 3) {
-            return false;
+    // Rebuilds the LUT when the brightness slider moved, to be sent next.
+    void updateBrightness(const PixelLevels& levels) {
+        const int currentLevel = levels.brightness.load(std::memory_order_relaxed);
+        if (currentLevel == brightnessLevel) {
+            return;
         }
-        const auto now = std::chrono::steady_clock::now();
-        if (emitPending == true) {
-            blender.takeFrame(renderSource.data(), renderSource.size(), now, smoothing);
-        }
-        const bool keepaliveDue = (now - lastEmitTime) >= std::chrono::milliseconds(KEEPALIVE_INTERVAL_MS);
-        bool isUnchanged = (emitPending == false) && ditherSteady && (fading == false) &&
-                           (brightnessChanged == false) && (keepaliveDue == false);
-        if (isUnchanged == true) {
-            return false;  // nothing changed, dither settled, no fade, keepalive not due
-        }
+        brightnessLevel = currentLevel;
+        fadecandy::buildLutPackets(boardLayout.whitepoint, sliderToLuminanceScale(brightnessLevel), lutPackets);
+        isLutUnsent = true;
+    }
 
-        configureIfNeeded(renderSource.size());
-        const size_t payloadLength = static_cast<size_t>(configuredPixels) * 3;
-        if (payloadLength == 0) {
-            return false;
+    // Draws the picture to show now into the frame packets, to be sent next.
+    void renderFrame(SteadyClock::time_point now, bool isSmoothing) {
+        const size_t frameLength = blender.frameLength();
+        if (frameLength == 0) {
+            return;
         }
-
-        // The blender holds the whole frame as sent; the ditherer reads the
-        // pixels configured from it, which is all of it but a stray odd byte.
-        const size_t blendedLength = blender.frameLength();
-        if (blendedSource.size() != blendedLength) {
-            blendedSource.assign(blendedLength, 0);
+        if (blendedSource.size() != frameLength) {
+            blendedSource.assign(frameLength, 0);
         }
-        fading = blender.renderFrame(now, smoothing, blendedSource.data());
-        ditherSteady = ditherer.render(blendedSource.data(), scaleTable, renderOutput.data());
-        emitPending = false;
+        isFading = blender.renderFrame(now, isSmoothing, blendedSource.data());
+        framePacker.pack(blendedSource.data(), blendedSource.size(), framePackets);
+        const auto fadeFrameInterval =
+            std::chrono::duration_cast<SteadyClock::duration>(std::chrono::duration<double>(1.0 / FADE_FRAMES_PER_SECOND));
+        nextFadeTime = now + fadeFrameInterval;
+        hasFrame = true;
+        isFrameUnsent = true;
+    }
 
-        fcserverLink.sendPixels(renderOutput.data(), payloadLength);
-        lastEmitTime = now;
-        return true;
+    // Opens the board when it is closed; a board just opened (at start, or
+    // plugged back in) is sent its config, its LUT and the picture again.
+    void openBoardIfNeeded(SteadyClock::time_point now) {
+        const bool isOpened = device.tryOpen(now);
+        if (isOpened == false) {
+            return;
+        }
+        isConfigUnsent = true;
+        isLutUnsent = true;
+        isFrameUnsent = hasFrame;
+    }
+
+    // Sends what the board has not had yet, in order: config, LUT, frame. What
+    // fails is sent again on a later pass.
+    void sendPending(SteadyClock::time_point now) {
+        if (device.isOpen() == false) {
+            return;
+        }
+        if (isConfigUnsent == true) {
+            const bool isSent = device.send(configPacket.data(), configPacket.size());
+            if (isSent == false) {
+                return;
+            }
+            isConfigUnsent = false;
+        }
+        if (isLutUnsent == true) {
+            const bool isSent = device.send(lutPackets.data(), lutPackets.size());
+            if (isSent == false) {
+                return;
+            }
+            isLutUnsent = false;
+        }
+        if (isFrameUnsent == true) {
+            const auto sinceLastFrame = now - lastFrameSendTime;
+            const bool isAfterPause = sinceLastFrame > std::chrono::milliseconds(STREAM_GAP_MS);
+            const bool isSent = device.send(framePackets.data(), framePackets.size());
+            if (isSent == false) {
+                return;
+            }
+            if (isAfterPause == true) {
+                device.send(framePackets.data(), framePackets.size());
+            }
+            lastFrameSendTime = now;
+            isFrameUnsent = false;
+        }
     }
 
     // Output thread only, as is everything below.
-    FcserverLink fcserverLink;
-    uint32_t scaleTable[256] = {0};
+    const fadecandy::BoardLayout& boardLayout;
+    fadecandy::FramePacker framePacker;
+    fadecandy::Device device;
+    const fadecandy::ConfigPacket configPacket = fadecandy::buildConfigPacket(FIRMWARE_FLAGS);
+    fadecandy::PacketBlock lutPackets{};
+    fadecandy::PacketBlock framePackets = fadecandy::emptyFramePackets();
+    opcutils::FrameBlender blender;
     std::vector<uint8_t> renderSource;
     std::vector<uint8_t> blendedSource;  // renderSource as the blender shows it now
-    std::vector<uint8_t> renderOutput;
-    opcutils::FrameBlender blender;
-    opcutils::Ditherer ditherer;
-    int configuredPixels = 0;
-    bool emitPending = false;
-    bool ditherSteady = true;
-    bool fading = false;
-    std::chrono::steady_clock::time_point lastEmitTime{};
+    int brightnessLevel = 0;
+    bool isFading = false;
+    bool hasFrame = false;
+    bool isConfigUnsent = false;
+    bool isLutUnsent = false;
+    bool isFrameUnsent = false;
+    SteadyClock::time_point nextFadeTime{};
+    SteadyClock::time_point lastFrameSendTime{};
 };
 
 }  // namespace
 
-std::unique_ptr<PixelOutput> makeFadecandyOutput() {
-    return std::make_unique<FadecandyOutput>();
+std::unique_ptr<PixelOutput> makeFadecandyOutput(const std::string& ledType, size_t frameBytes) {
+    const fadecandy::BoardLayout* boardLayout = fadecandy::findBoardLayout(ledType);
+    if (boardLayout == nullptr) {
+        throw std::runtime_error("LED type '" + ledType + "' has no Fadecandy layout (fcdevice.cpp)");
+    }
+    auto fadecandyOutput = std::make_unique<FadecandyOutput>(*boardLayout);
+    const bool isConfigured = fadecandyOutput->configure(frameBytes);
+    if (isConfigured == false) {
+        throw std::runtime_error("LED type '" + ledType + "' does not fit its Fadecandy layout");
+    }
+    return fadecandyOutput;
 }
