@@ -69,16 +69,53 @@ uint16_t lutEntry(int entryIndex, double whitepoint, double luminanceScale) {
     return static_cast<uint16_t>(clampedEntry);
 }
 
-// The layouts of the LED types wired to a Fadecandy: the maps fcserver read
-// from fc.<ledtype>.json.
-const std::vector<BoardLayout>& boardLayouts() {
-    static const std::vector<BoardLayout> layouts = {
-        // LEDwall's ring: one ring of LEDs on each output, from the centre out
-        {"93ringinv", {{0, 0, 1}, {1, 64, 8}, {9, 128, 12}, {21, 192, 16}, {37, 256, 24}, {61, 320, 32}}, 0.98},
-        // Kitchen: three strips of 60 on outputs 0-2, each mounted end-first
-        {"3x60strips", {{0, 59, -60}, {60, 123, -60}, {120, 187, -60}}, 1.0},
-    };
-    return layouts;
+// The 93-LED ring's whitepoint, as fc.93ringinv.json gave fcserver.
+constexpr double RING_WHITEPOINT = 0.98;
+// Strips' and grids' whitepoint, as fc.3x60strips.json gave fcserver.
+constexpr double STRIP_WHITEPOINT = 1.0;
+// The 93-LED ring's rings from the centre out, one per output: how many LEDs each has.
+const int RING_LED_COUNTS[] = {1, 8, 12, 16, 24, 32};
+
+// One ring on each output, from the centre out: frame pixel -> board pixel.
+std::vector<int> ringBoardPixels() {
+    std::vector<int> boardPixels;
+    int outputIndex = 0;
+    for (int ringLedCount : RING_LED_COUNTS) {
+        const int outputStart = outputIndex * PIXELS_PER_OUTPUT;
+        for (int ledIndex = 0; ledIndex < ringLedCount; ++ledIndex) {
+            boardPixels.push_back(outputStart + ledIndex);
+        }
+        outputIndex = outputIndex + 1;
+    }
+    return boardPixels;
+}
+
+// Strip n on output n, mounted end-first: frame pixel -> board pixel.
+std::vector<int> stripsBoardPixels(int stripCount, int ledsPerStrip) {
+    std::vector<int> boardPixels;
+    for (int stripIndex = 0; stripIndex < stripCount; ++stripIndex) {
+        const int outputStart = stripIndex * PIXELS_PER_OUTPUT;
+        const int lastLedPixel = outputStart + ledsPerStrip - 1;
+        for (int ledIndex = 0; ledIndex < ledsPerStrip; ++ledIndex) {
+            boardPixels.push_back(lastLedPixel - ledIndex);
+        }
+    }
+    return boardPixels;
+}
+
+// Panel row n on output n, the picture turned `rotationDegrees`: picture
+// pixel (frame order) -> board pixel.
+std::vector<int> gridBoardPixels(int panelWidth, int panelHeight, int rotationDegrees) {
+    std::vector<int> boardPixels;
+    const int pixelCount = panelWidth * panelHeight;
+    for (int pictureIndex = 0; pictureIndex < pixelCount; ++pictureIndex) {
+        int panelX = 0;
+        int panelY = 0;
+        gridPanelPosition(pictureIndex, panelWidth, panelHeight, rotationDegrees, panelX, panelY);
+        const int outputStart = panelY * PIXELS_PER_OUTPUT;
+        boardPixels.push_back(outputStart + panelX);
+    }
+    return boardPixels;
 }
 
 }  // namespace
@@ -125,49 +162,57 @@ ConfigPacket buildConfigPacket(uint8_t flags) {
 // Layouts
 // ---------------------------------------------------------------------------
 
-const BoardLayout* findBoardLayout(const std::string& ledType) {
-    for (const BoardLayout& boardLayout : boardLayouts()) {
-        if (ledType == boardLayout.ledType) {
-            return &boardLayout;
-        }
+bool buildBoardLayout(const LedLayout& layout, BoardLayout& boardLayout, std::string& failureReason) {
+    const LedShape& shape = layout.getShape();
+    if (shape.kind == LedShapeKind::RING) {
+        boardLayout.boardPixels = ringBoardPixels();
+        boardLayout.whitepoint = RING_WHITEPOINT;
+        return true;
     }
-    return nullptr;
+    // Strips and grid rows alike: one per output, at most an output long.
+    const bool isTooMany = shape.rows > BOARD_OUTPUTS;
+    const bool isTooLong = shape.columns > PIXELS_PER_OUTPUT;
+    if (isTooMany == true || isTooLong == true) {
+        const char* rowName = (shape.kind == LedShapeKind::STRIPS) ? "strips" : "rows";
+        failureReason = std::to_string(shape.rows) + " " + rowName + " of " + std::to_string(shape.columns) +
+                        " LEDs do not fit the board's " + std::to_string(BOARD_OUTPUTS) + " outputs of " +
+                        std::to_string(PIXELS_PER_OUTPUT);
+        return false;
+    }
+    if (shape.kind == LedShapeKind::STRIPS) {
+        boardLayout.boardPixels = stripsBoardPixels(shape.rows, shape.columns);
+    } else {
+        boardLayout.boardPixels = gridBoardPixels(shape.columns, shape.rows, layout.getRotationDegrees());
+    }
+    boardLayout.whitepoint = STRIP_WHITEPOINT;
+    return true;
 }
 
 bool FramePacker::configure(const BoardLayout& boardLayout, size_t frameBytes) {
     pixelCopies.clear();
     const int framePixels = static_cast<int>(frameBytes / BYTES_PER_PIXEL);
+    const int mappedPixels = static_cast<int>(boardLayout.boardPixels.size());
+    if (mappedPixels > framePixels) {
+        std::cerr << "fadecandy: " << mappedPixels << " LEDs wired but frames hold " << framePixels << "\n";
+        return false;
+    }
 
-    for (const MapRun& mapRun : boardLayout.runs) {
-        const bool isReversed = (mapRun.count < 0);
-        const int boardStep = isReversed ? -1 : 1;
-        const int runLength = std::abs(mapRun.count);
-        const int lastFramePixel = mapRun.firstFramePixel + runLength - 1;
-        const int lastBoardPixel = mapRun.firstBoardPixel + (boardStep * (runLength - 1));
-        const bool isFrameRangeValid = (mapRun.firstFramePixel >= 0) && (lastFramePixel < framePixels);
-        const int lowestBoardPixel = std::min(mapRun.firstBoardPixel, lastBoardPixel);
-        const int highestBoardPixel = std::max(mapRun.firstBoardPixel, lastBoardPixel);
-        const bool isBoardRangeValid = (lowestBoardPixel >= 0) && (highestBoardPixel < BOARD_PIXELS);
-        if (isFrameRangeValid == false || isBoardRangeValid == false) {
-            std::cerr << "fadecandy: layout " << boardLayout.ledType << " maps frame pixels "
-                      << mapRun.firstFramePixel << "-" << lastFramePixel << " outside a frame of " << framePixels
-                      << " pixels or the board's " << BOARD_PIXELS << "\n";
+    for (int framePixel = 0; framePixel < mappedPixels; ++framePixel) {
+        const int boardPixel = boardLayout.boardPixels[static_cast<size_t>(framePixel)];
+        if (boardPixel < 0 || boardPixel >= BOARD_PIXELS) {
+            std::cerr << "fadecandy: frame pixel " << framePixel << " wired to board pixel " << boardPixel
+                      << ", past the board's " << BOARD_PIXELS << "\n";
             pixelCopies.clear();
             return false;
         }
-
-        for (int stepIndex = 0; stepIndex < runLength; ++stepIndex) {
-            const int framePixel = mapRun.firstFramePixel + stepIndex;
-            const int boardPixel = mapRun.firstBoardPixel + (boardStep * stepIndex);
-            const int packetIndex = boardPixel / PIXELS_PER_PACKET;
-            const int pixelInPacket = boardPixel % PIXELS_PER_PACKET;
-            const int packetStart = packetIndex * static_cast<int>(PACKET_BYTES);
-            const int byteInPacket = 1 + (pixelInPacket * BYTES_PER_PIXEL);  // after the control byte
-            PixelCopy pixelCopy{};
-            pixelCopy.frameOffset = static_cast<uint16_t>(framePixel * BYTES_PER_PIXEL);
-            pixelCopy.packetOffset = static_cast<uint16_t>(packetStart + byteInPacket);
-            pixelCopies.push_back(pixelCopy);
-        }
+        const int packetIndex = boardPixel / PIXELS_PER_PACKET;
+        const int pixelInPacket = boardPixel % PIXELS_PER_PACKET;
+        const int packetStart = packetIndex * static_cast<int>(PACKET_BYTES);
+        const int byteInPacket = 1 + (pixelInPacket * BYTES_PER_PIXEL);  // after the control byte
+        PixelCopy pixelCopy{};
+        pixelCopy.frameOffset = static_cast<uint16_t>(framePixel * BYTES_PER_PIXEL);
+        pixelCopy.packetOffset = static_cast<uint16_t>(packetStart + byteInPacket);
+        pixelCopies.push_back(pixelCopy);
     }
     return true;
 }

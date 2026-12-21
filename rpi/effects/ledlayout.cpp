@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <utility>
 
 namespace {
 
@@ -72,7 +73,33 @@ float normalizedPosition(int ledIndex, int ledCount) {
 
 }  // namespace
 
-LedLayout::LedLayout(const std::string& ledType) {
+void gridPanelPosition(int pictureIndex, int panelWidth, int panelHeight, int rotationDegrees, int& panelX,
+                       int& panelY) {
+    const bool isQuarterTurn = (rotationDegrees == 90 || rotationDegrees == 270);
+    const int pictureWidth = isQuarterTurn ? panelHeight : panelWidth;
+    const int pictureX = pictureIndex % pictureWidth;
+    const int pictureY = pictureIndex / pictureWidth;
+    switch (rotationDegrees) {
+        case 90:
+            panelX = (panelWidth - 1) - pictureY;
+            panelY = pictureX;
+            break;
+        case 180:
+            panelX = (panelWidth - 1) - pictureX;
+            panelY = (panelHeight - 1) - pictureY;
+            break;
+        case 270:
+            panelX = pictureY;
+            panelY = (panelHeight - 1) - pictureX;
+            break;
+        default:
+            panelX = pictureX;
+            panelY = pictureY;
+            break;
+    }
+}
+
+LedLayout::LedLayout(const std::string& ledType, int rotation) : rotationDegrees(rotation) {
     parseLedType(ledType);
 
     int highestFrameIndex = -1;
@@ -91,12 +118,12 @@ void LedLayout::parseLedType(const std::string& ledType) {
     bool containsStrips = (ledType.find("strips") != std::string::npos);
     bool containsGrid = (ledType.find("grid") != std::string::npos);
 
-    if (isStandardRing == true) {
-        setup93Ring(false);
-        return;
-    }
-    if (isInvertedRing == true) {
-        setup93Ring(true);
+    const bool isQuarterTurn = (rotationDegrees == 90 || rotationDegrees == 270);
+
+    if (isStandardRing == true || isInvertedRing == true) {
+        setup93Ring(isInvertedRing);
+        shape = {LedShapeKind::RING, static_cast<int>(pixels.size()), 1};
+        rotatePositions();
         return;
     }
     if (containsStrips == true) {
@@ -109,6 +136,8 @@ void LedLayout::parseLedType(const std::string& ledType) {
             parsedLedsPerStrip = DEFAULT_LEDS_PER_STRIP;
         }
         setupStrips(parsedStripsCount, parsedLedsPerStrip);
+        shape = {LedShapeKind::STRIPS, parsedLedsPerStrip, parsedStripsCount};
+        rotatePositions();
         return;
     }
 
@@ -124,7 +153,42 @@ void LedLayout::parseLedType(const std::string& ledType) {
         parsedWidth = DEFAULT_GRID_WIDTH;
         parsedHeight = DEFAULT_GRID_HEIGHT;
     }
-    setupGrid(parsedWidth, parsedHeight);
+    shape = {LedShapeKind::GRID, parsedWidth, parsedHeight};
+    // The effects draw the picture as it is seen: a quarter turn swaps its sides.
+    if (isQuarterTurn == true) {
+        setupGrid(parsedHeight, parsedWidth);
+    } else {
+        setupGrid(parsedWidth, parsedHeight);
+    }
+}
+
+void LedLayout::rotatePositions() {
+    if (rotationDegrees == 0) {
+        return;
+    }
+    // An LED at (x, y) on the display shows the picture turned clockwise, so it
+    // reads the picture where the turn takes it back to.
+    for (LedPixel& pixel : pixels) {
+        const float displayX = pixel.normX;
+        const float displayY = pixel.normY;
+        if (rotationDegrees == 90) {
+            pixel.normX = displayY;
+            pixel.normY = INVERT_MAX_VALUE - displayX;
+        } else if (rotationDegrees == 180) {
+            pixel.normX = INVERT_MAX_VALUE - displayX;
+            pixel.normY = INVERT_MAX_VALUE - displayY;
+        } else {
+            pixel.normX = INVERT_MAX_VALUE - displayY;
+            pixel.normY = displayX;
+        }
+    }
+    const bool isQuarterTurn = (rotationDegrees == 90 || rotationDegrees == 270);
+    if (isQuarterTurn == true) {
+        std::swap(logicalWidth, logicalHeight);
+        const float logicalWidthFloat = static_cast<float>(logicalWidth);
+        const float logicalHeightFloat = static_cast<float>(logicalHeight);
+        targetAspect = logicalWidthFloat / logicalHeightFloat;
+    }
 }
 
 void LedLayout::setupGrid(int totalColumns, int totalRows) {

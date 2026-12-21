@@ -7,13 +7,14 @@
 // of its own, and the output on another.
 //
 // Usage (rpi-pixelserver.service, as root, from /opt/rpi/effects):
-//   pixelserver fadecandy <ledtype>                       to a Fadecandy over USB
-//   pixelserver ws281x <ledtype> [powerLimit] [rotation]  to WS2812s on GPIO 18
+//   pixelserver fadecandy <ledtype> [powerLimit] [rotation]  to a Fadecandy over USB
+//   pixelserver ws281x <ledtype> [powerLimit] [rotation]     to WS2812s on GPIO 18
 //
-//   ledtype     93ringinv, 3x60strips, 16x16grid... (ledtype.txt); a Fadecandy
-//               needs a board layout for it (fcdevice.cpp)
-//   powerLimit  1-255, scales the WS2812 output (default 255)
-//   rotation    0, 90, 180 or 270 degrees for a WS2812 grid (default 0)
+//   ledtype     93ringinv, 93ring, <N>x<M>strips, <W>x<H>grid or <W>x<H>
+//               (ledtype.txt); either output wires every type (fcdevice.h,
+//               ws281xoutput.cpp)
+//   powerLimit  1-255, scales the output's light (default 255)
+//   rotation    0, 90, 180 or 270 degrees clockwise (default 0)
 //
 // It runs as root throughout, which the WS2812 DMA hardware and the Fadecandy
 // USB device need. Videos are read from videos/ in the working directory.
@@ -28,6 +29,7 @@
 #include "effectrunner.h"
 #include "framestore.h"
 #include "ledlayout.h"
+#include "outputsettings.h"
 #include "pixeloutput.h"
 #include "shutdownsignal.h"
 
@@ -47,17 +49,16 @@ std::string argumentOrEmpty(int argumentCount, char** argumentValues, int argume
     return "";
 }
 
-// Makes the output the first argument names, for frames of `frameBytes`
-// bytes; nullptr, having said why, when it cannot.
-std::unique_ptr<PixelOutput> makeOutput(const std::string& outputName, const std::string& ledType,
-                                        size_t frameBytes, const std::string& powerLimitText,
-                                        const std::string& rotationText) {
+// Makes the output the first argument names, for `layout`; nullptr, having
+// said why, when it cannot.
+std::unique_ptr<PixelOutput> makeOutput(const std::string& outputName, const LedLayout& layout,
+                                        const OutputSettings& settings) {
     try {
         if (outputName == OUTPUT_FADECANDY) {
-            return makeFadecandyOutput(ledType, frameBytes);
+            return makeFadecandyOutput(layout, settings);
         }
         if (outputName == OUTPUT_WS281X) {
-            return makeWs281xOutput(ledType, powerLimitText, rotationText);
+            return makeWs281xOutput(layout, settings);
         }
         std::cerr << "pixelserver: unknown output '" << outputName << "'\n";
     } catch (const std::exception& outputError) {
@@ -80,14 +81,15 @@ int main(int argumentCount, char** argumentValues) {
 
     installShutdownHandlers();
 
-    const LedLayout layout(ledType);
+    const OutputSettings settings = parseOutputSettings(powerLimitText, rotationText);
+    const LedLayout layout(ledType, settings.rotationDegrees);
     if (layout.getPixels().empty() == true) {
         std::cerr << "pixelserver: LED type '" << ledType << "' has no LEDs\n";
         return 1;
     }
 
     std::unique_ptr<PixelOutput> pixelOutput =
-        makeOutput(outputName, ledType, layout.getFrameBytes(), powerLimitText, rotationText);
+        makeOutput(outputName, layout, settings);
     if (pixelOutput == nullptr) {
         return 1;
     }

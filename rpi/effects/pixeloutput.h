@@ -16,6 +16,8 @@
 #include <string>
 
 #include "framestore.h"
+#include "ledlayout.h"
+#include "outputsettings.h"
 
 // One output stage. run() drives the LEDs until a shutdown is asked for.
 class PixelOutput {
@@ -30,15 +32,14 @@ public:
     virtual void run(FrameStore& frameStore, const PixelLevels& levels) = 0;
 };
 
-// The Fadecandy output (fcoutput.cpp) for a LED type with a board layout
-// (fcdevice.cpp) and frames of `frameBytes` bytes. Opens the board over USB
-// when it runs, and again whenever it is plugged back in; throws
-// std::runtime_error for a LED type with no layout.
-std::unique_ptr<PixelOutput> makeFadecandyOutput(const std::string& ledType, size_t frameBytes);
+// The Fadecandy output (fcoutput.cpp) for a layout, wired by its shape
+// (fcdevice.h), with the power limit in `settings` (its rotation is the
+// layout's). Opens the board over USB when it runs, and again whenever it is
+// plugged back in; throws std::runtime_error for a display the board cannot hold.
+std::unique_ptr<PixelOutput> makeFadecandyOutput(const LedLayout& layout, const OutputSettings& settings);
 
-// The WS2812 output (ws281xoutput.cpp) for a grid named like "16x16grid", with
-// a power limit 1-255 and a rotation of 0, 90, 180 or 270 degrees. Maps the DMA
-// hardware at once, which needs root; throws std::runtime_error when the
-// hardware cannot be set up.
-std::unique_ptr<PixelOutput> makeWs281xOutput(const std::string& gridGeometry, const std::string& powerLimitText,
-                                              const std::string& rotationText);
+// The WS2812 output (ws281xoutput.cpp) for a layout, with the power limit in
+// `settings` (its rotation is the layout's). Maps the DMA hardware at once,
+// which needs root; throws std::runtime_error for more LEDs than it takes or
+// when the hardware cannot be set up.
+std::unique_ptr<PixelOutput> makeWs281xOutput(const LedLayout& layout, const OutputSettings& settings);

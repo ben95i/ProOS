@@ -13,9 +13,11 @@
 // index), sent in one bulk transfer to endpoint 1. The formats are the ones
 // fcserver (github.com/PimentNoir/fadecandy, MIT licence) sent.
 //
-//   const fadecandy::BoardLayout* boardLayout = fadecandy::findBoardLayout("3x60strips");
+//   fadecandy::BoardLayout boardLayout;
+//   std::string failureReason;
+//   fadecandy::buildBoardLayout(layout, boardLayout, failureReason);
 //   fadecandy::FramePacker framePacker;
-//   framePacker.configure(*boardLayout, frameBytes);
+//   framePacker.configure(boardLayout, layout.getFrameBytes());
 //   fadecandy::PacketBlock framePackets = fadecandy::emptyFramePackets();
 //   framePacker.pack(frame.data(), frame.size(), framePackets);
 //   fadecandy::Device device;
@@ -29,6 +31,8 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include "ledlayout.h"
 
 struct libusb_context;
 struct libusb_device_handle;
@@ -78,36 +82,32 @@ ConfigPacket buildConfigPacket(uint8_t flags);
 // Layouts: where each LED of a frame sits on the board
 // ---------------------------------------------------------------------------
 
-// A run of frame pixels on consecutive board pixels, as fcserver's
-// [channel, first frame pixel, first output pixel, count] map entries. A negative
-// count runs the board pixels backwards, for a strip mounted end-first.
-//   {60, 123, -60}   frame pixels 60-119 -> board pixels 123 down to 64
-struct MapRun {
-    int firstFramePixel;
-    int firstBoardPixel;
-    int count;
-};
-
-// One LED type's wiring and colour: its runs and its whitepoint.
+// One display's wiring and colour: the board pixel (0-511; output n holds
+// 64n to 64n + 63) each frame pixel goes to, in frame order, and the whitepoint.
 struct BoardLayout {
-    const char* ledType;
-    std::vector<MapRun> runs;
-    double whitepoint;
+    std::vector<int> boardPixels;
+    double whitepoint = 1.0;
 };
 
-// The layout for a LED type (ledtype.txt), or nullptr when none is defined.
-const BoardLayout* findBoardLayout(const std::string& ledType);
+// The wiring for a layout, by its shape (LedLayout::getShape()):
+//   ring    one ring per output, from the centre out (whitepoint 0.98)
+//   strips  strip n on output n, mounted end-first: its first LED at the far
+//           end; at most 8 strips of 64
+//   grid    panel row n on output n, from the start of the output, the picture
+//           turned by the layout's rotation; at most 8 rows of 64
+// False, with why in `failureReason`, for a display the board cannot hold.
+bool buildBoardLayout(const LedLayout& layout, BoardLayout& boardLayout, std::string& failureReason);
 
 // Copies a frame's pixels into a frame block, each to its place on the board.
 // The table is built once; packing is one copy per LED.
 class FramePacker {
 public:
     // Builds the copy table for frames of `frameBytes` bytes. False, having
-    // said why, when a run reaches past the frame or the board.
+    // said why, when a pixel lies past the frame or the board.
     bool configure(const BoardLayout& boardLayout, size_t frameBytes);
 
     // Writes the mapped pixels of `frame` into `framePackets`, leaving board
-    // pixels no run reaches black. A frame shorter than configured has only
+    // pixels no LED is wired to black. A frame shorter than configured has only
     // the pixels it holds copied.
     void pack(const uint8_t* frame, size_t frameBytes, PacketBlock& framePackets) const;
 

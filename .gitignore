@@ -24,10 +24,9 @@ vzdump-*
 *.pub
 *.pdf
 .claude
-wkst/snowleo
-www/fontawesome/webfonts
-www/mockups
-osx/
+kde/snowleo/
+www/fontawesome/webfonts/
+www/mockups/
 unifi/
 router/
 pico/*/build

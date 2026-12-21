@@ -5,6 +5,11 @@
 //   brightness (buildScaleTable) -> spatiotemporal dither (Ditherer,
 //   ws281xdither.h) -> 8-bit WS2812 value, in wiring order
 //
+// Any LED type: a grid is wired serpentine (the even rows run backwards) and
+// turned by the rotation; a ring and strips are wired in frame order (strips
+// one after another, all the same way), turned through their LED positions
+// (ledlayout.h). The power limit scales the light under the brightness.
+//
 // While it has work (a new frame, a brightness, a fade, a dither still
 // settling) the output renders on the pacer's cadence; idle, it sleeps until a
 // frame, a change of level or the stop wakes it (FrameStore::wakeOutput()).
@@ -32,8 +37,9 @@
 #include "effectspeed.h"
 #include "frameblender.h"
 #include "pixeloutput.h"
+#include "ledlayout.h"
+#include "outputsettings.h"
 #include "shutdownsignal.h"
-#include "textparse.h"
 #include "ws281xdither.h"
 
 namespace {
@@ -50,13 +56,12 @@ constexpr int DMA_CHANNEL = 10;
 // WS2812_BITS_PER_LED changed to 32.
 constexpr int LED_STRIP_TYPE = WS2811_STRIP_GRB;
 constexpr int INITIAL_BRIGHTNESS = 255;
-// Range 1-1024. Rejects an implausible WxH before it reaches the mapping tables.
+// Range 1-1024. Rejects an implausible grid side before it reaches the mapping tables.
 constexpr int MAX_MATRIX_DIMENSION = 512;
 // Range 1-21845 (the largest frame LedLayout makes, 65535 bytes / 3). The practical
 // limit is far lower: wire time is 30 us per LED, so 2000 LEDs alone caps the
 // refresh near 16 Hz.
 constexpr int MAX_TOTAL_LED_COUNT = 4096;
-constexpr int DEFAULT_MATRIX_DIMENSION = 16;
 
 // --- Refresh Rate Derivation ---
 // A WS2812 needs 24 bits per LED at WS2811_TARGET_FREQ, plus a latch gap;
@@ -211,8 +216,15 @@ double computeRefreshHz(int ledCount) {
 
 class Ws281xOutput : public PixelOutput {
 public:
-    Ws281xOutput(const std::string& gridGeometry, const std::string& powerLimitText, const std::string& rotationText) {
-        parseSettings(gridGeometry, powerLimitText, rotationText);
+    // Drives the LEDs of `layout` with the power limit and rotation in
+    // `settings`. Throws std::runtime_error for more LEDs than the output takes,
+    // or when the DMA hardware cannot be set up.
+    Ws281xOutput(const LedLayout& layout, const OutputSettings& settings)
+        : shape(layout.getShape()),
+          totalLedCount(static_cast<int>(layout.getPixels().size())),
+          rotationDegrees(layout.getRotationDegrees()),
+          powerLimitScale(settings.powerLimitScale) {
+        checkLedCount();
         generatePhysicalLookupTable();
 
         std::memset(&ledStripDriver, 0, sizeof(ws2811_t));
@@ -252,7 +264,7 @@ public:
 
         FramePacer pacer;
         pacer.start(computeRefreshHz(totalLedCount));
-        std::cerr << "Panel " << matrixWidth << "x" << matrixHeight << " (" << totalLedCount
+        std::cerr << "Panel " << shape.columns << "x" << shape.rows << " (" << totalLedCount
                   << " LEDs), refresh " << pacer.currentHz() << " Hz\n";
 
         const size_t frameByteCount = static_cast<size_t>(totalLedCount) * 3;
@@ -319,48 +331,15 @@ public:
     }
 
 private:
-    // Reads the grid's size ("16x16grid" -> 16 x 16), the power limit and the
-    // rotation, keeping the default for any that is missing or invalid.
-    void parseSettings(const std::string& gridGeometry, const std::string& powerLimitText,
-                       const std::string& rotationText) {
-        int parsedWidth = 0;
-        int parsedHeight = 0;
-        int fieldsRead = std::sscanf(gridGeometry.c_str(), "%dx%d", &parsedWidth, &parsedHeight);
-        bool isSizeValid = (fieldsRead == 2) && parsedWidth > 0 && parsedHeight > 0 &&
-                           parsedWidth <= MAX_MATRIX_DIMENSION && parsedHeight <= MAX_MATRIX_DIMENSION &&
-                           (parsedWidth * parsedHeight) <= MAX_TOTAL_LED_COUNT;
-        if (isSizeValid == true) {
-            matrixWidth = parsedWidth;
-            matrixHeight = parsedHeight;
-        } else {
-            std::cerr << "Invalid geometry '" << gridGeometry << "', using " << matrixWidth << "x" << matrixHeight
-                      << "\n";
-        }
-        totalLedCount = matrixWidth * matrixHeight;
-
-        if (powerLimitText.empty() == false) {
-            int parsedLimit = 255;
-            if (parseWholeNumber(powerLimitText, parsedLimit)) {
-                int clampedLimit = std::clamp(parsedLimit, 1, 255);
-                powerLimitScale = static_cast<float>(clampedLimit) / 255.0f;
-            } else {
-                std::cerr << "Invalid power limit '" << powerLimitText << "', using 255\n";
-            }
-        }
-
-        if (rotationText.empty() == false) {
-            int parsedRotation = 0;
-            if (parseWholeNumber(rotationText, parsedRotation)) {
-                int wrappedRotation = parsedRotation % 360;
-                int positiveRotation = (wrappedRotation + 360) % 360;
-                bool isRightAngle = positiveRotation == 0 || positiveRotation == 90 || positiveRotation == 180 ||
-                                    positiveRotation == 270;
-                if (isRightAngle == true) {
-                    uiRotationDeg = positiveRotation;
-                } else {
-                    std::cerr << "Rotation must be 0/90/180/270, using 0\n";
-                }
-            }
+    // Refuses more LEDs than the output takes, or a grid side past
+    // MAX_MATRIX_DIMENSION, with std::runtime_error.
+    void checkLedCount() const {
+        const bool isGrid = (shape.kind == LedShapeKind::GRID);
+        const bool isSideTooLong = isGrid && (shape.columns > MAX_MATRIX_DIMENSION || shape.rows > MAX_MATRIX_DIMENSION);
+        if (totalLedCount > MAX_TOTAL_LED_COUNT || isSideTooLong == true) {
+            throw std::runtime_error("the WS2812 output takes at most " + std::to_string(MAX_TOTAL_LED_COUNT) +
+                                     " LEDs and " + std::to_string(MAX_MATRIX_DIMENSION) + " a side, not " +
+                                     std::to_string(shape.columns) + "x" + std::to_string(shape.rows));
         }
     }
 
@@ -372,38 +351,31 @@ private:
         return floored * powerLimitScale;
     }
 
-    // Maps each pixel of the (rotated) picture to its LED on the serpentine
-    // wiring, and gives the ditherer a threshold mask keyed to the panel.
+    // Maps each frame pixel to its LED on the wiring, and sets up the dither:
+    // for a grid, each pixel of the (rotated) picture to its LED on the
+    // serpentine wiring, with a threshold mask keyed to the panel; for a ring
+    // or strips, frame order, dithered along the strips (the ring as one line).
     void generatePhysicalLookupTable() {
         physicalLookupTable.resize(totalLedCount);
+        if (shape.kind != LedShapeKind::GRID) {
+            for (int ledIndex = 0; ledIndex < totalLedCount; ++ledIndex) {
+                physicalLookupTable[ledIndex] = static_cast<uint16_t>(ledIndex);
+            }
+            panelDitherer.configure(shape.columns, shape.rows, TEMPORAL_CROSSOVER_LEVEL);
+            return;
+        }
+
+        const int matrixWidth = shape.columns;
+        const int matrixHeight = shape.rows;
         std::vector<uint8_t> panelMask(totalLedCount);
-        const bool isQuarterTurn = (uiRotationDeg == 90 || uiRotationDeg == 270);
+        const bool isQuarterTurn = (rotationDegrees == 90 || rotationDegrees == 270);
         const int canvasWidth = isQuarterTurn ? matrixHeight : matrixWidth;
         const int canvasHeight = isQuarterTurn ? matrixWidth : matrixHeight;
 
-        for (int iteratorIndex = 0; iteratorIndex < totalLedCount; ++iteratorIndex) {
-            const int sourceX = iteratorIndex % canvasWidth;
-            const int sourceY = iteratorIndex / canvasWidth;
+        for (int pictureIndex = 0; pictureIndex < totalLedCount; ++pictureIndex) {
             int rotatedX = 0;
             int rotatedY = 0;
-            switch (uiRotationDeg) {
-                case 90:
-                    rotatedX = (matrixWidth - 1) - sourceY;
-                    rotatedY = sourceX;
-                    break;
-                case 180:
-                    rotatedX = (matrixWidth - 1) - sourceX;
-                    rotatedY = (matrixHeight - 1) - sourceY;
-                    break;
-                case 270:
-                    rotatedX = sourceY;
-                    rotatedY = (matrixHeight - 1) - sourceX;
-                    break;
-                default:
-                    rotatedX = sourceX;
-                    rotatedY = sourceY;
-                    break;
-            }
+            gridPanelPosition(pictureIndex, matrixWidth, matrixHeight, rotationDegrees, rotatedX, rotatedY);
 
             // the wiring runs the even rows (0, 2, 4...) backwards
             int physicalX = rotatedX;
@@ -411,10 +383,10 @@ private:
                 physicalX = (matrixWidth - 1) - rotatedX;
             }
             const int finalIndex = (rotatedY * matrixWidth) + physicalX;
-            physicalLookupTable[iteratorIndex] = static_cast<uint16_t>(std::clamp(finalIndex, 0, totalLedCount - 1));
+            physicalLookupTable[pictureIndex] = static_cast<uint16_t>(std::clamp(finalIndex, 0, totalLedCount - 1));
             // Keyed to the panel's geometric position, not the wire order, so the
             // noise pattern stays spatially coherent on the panel under rotation.
-            panelMask[iteratorIndex] = computeOrderedThreshold(rotatedX, rotatedY);
+            panelMask[pictureIndex] = computeOrderedThreshold(rotatedX, rotatedY);
         }
         panelDitherer.configure(canvasWidth, canvasHeight, TEMPORAL_CROSSOVER_LEVEL);
         panelDitherer.setMask(panelMask);
@@ -440,11 +412,10 @@ private:
         ws2811_render(&ledStripDriver);
     }
 
-    int matrixWidth = DEFAULT_MATRIX_DIMENSION;
-    int matrixHeight = DEFAULT_MATRIX_DIMENSION;
-    int totalLedCount = DEFAULT_MATRIX_DIMENSION * DEFAULT_MATRIX_DIMENSION;
-    int uiRotationDeg = 0;
-    float powerLimitScale = 1.0f;
+    const LedShape shape;
+    const int totalLedCount;
+    const int rotationDegrees;
+    const float powerLimitScale;
     ws2811_t ledStripDriver;
     std::vector<uint16_t> physicalLookupTable;
     Ditherer panelDitherer;
@@ -452,7 +423,6 @@ private:
 
 }  // namespace
 
-std::unique_ptr<PixelOutput> makeWs281xOutput(const std::string& gridGeometry, const std::string& powerLimitText,
-                                              const std::string& rotationText) {
-    return std::make_unique<Ws281xOutput>(gridGeometry, powerLimitText, rotationText);
+std::unique_ptr<PixelOutput> makeWs281xOutput(const LedLayout& layout, const OutputSettings& settings) {
+    return std::make_unique<Ws281xOutput>(layout, settings);
 }

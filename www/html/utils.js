@@ -630,14 +630,19 @@ export function markSwatches(swatchStates) {
 const THUMB_ICON_CLASS = 'slider-thumb-icon';
 // the part of the slider's range from which its thumb shows the high icon: halfway
 const THUMB_ICON_HIGH_FRACTION = 0.5;
+// the level at which a thumb with an off icon shows it: 0, not the slider's minimum, as a
+// slider starting at 1 is still on there
+const THUMB_ICON_OFF_LEVEL = 0;
 // the input's own value property, which addThumbIcon() wraps on each slider it is given
 const INPUT_VALUE_PROPERTY = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
 
 // Puts an icon on a wide slider's thumb, centred on it wherever it is dragged: the low
-// icon on the bottom half of the range, the high icon from halfway up. `container` is the
-// slider's .slider-wide_container, which the icon is placed in. The icon follows the
-// slider while it is dragged and when code sets its value.
-// addThumbIcon(row, slider, { low: 'fad fa-lightbulb', high: 'fad fa-lightbulb-on' })
+// icon on the bottom half of the range, the high icon from halfway up, and the off icon,
+// if `icons` has one, at level 0. `container` is the slider's .slider-wide_container, which
+// the icon is placed in. The icon follows the slider while it is dragged and when code
+// sets its value.
+// addThumbIcon(row, slider, { off: 'fad fa-lightbulb-slash', low: 'fad fa-lightbulb',
+//   high: 'fad fa-lightbulb-on' })
 export function addThumbIcon(container, slider, icons) {
   const thumbIcon = makeElement('span', THUMB_ICON_CLASS);
   const iconElement = makeElement('i', icons.low);
@@ -646,7 +651,8 @@ export function addThumbIcon(container, slider, icons) {
   const followSlider = () => {
     const sliderMin = Number(slider.min);
     const sliderRange = Number(slider.max) - sliderMin;
-    const valueFromMin = Number(slider.value) - sliderMin;
+    const sliderLevel = Number(slider.value);
+    const valueFromMin = sliderLevel - sliderMin;
     let valueFraction = 0;
     if (sliderRange > 0) {
       valueFraction = valueFromMin / sliderRange;
@@ -655,6 +661,10 @@ export function addThumbIcon(container, slider, icons) {
     let iconClass = icons.low;
     if (valueFraction >= THUMB_ICON_HIGH_FRACTION) {
       iconClass = icons.high;
+    }
+    const showsOff = icons.off && sliderLevel === THUMB_ICON_OFF_LEVEL;
+    if (showsOff) {
+      iconClass = icons.off;
     }
     if (iconElement.className !== iconClass) {
       iconElement.className = iconClass;

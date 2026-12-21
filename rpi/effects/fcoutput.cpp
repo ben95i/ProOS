@@ -7,6 +7,9 @@
 // it interpolates between frames, maps each channel through the colour LUT
 // and dithers the 16-bit result onto the strips.
 //
+// The board's wiring comes from the LED type's shape (fcdevice.h: rings, strips,
+// grids), and the power limit scales the LUT's light under the brightness.
+//
 // The brightness lives in that LUT, not in the frame. A luminance scale S
 // makes each entry 65535 × S × (whitepoint × level)^2.5: the same light
 // fcserver gave a frame whose codes were scaled by S^(1/2.5), but the firmware
@@ -86,7 +89,9 @@ double sliderToLuminanceScale(int sliderValue) {
 
 class FadecandyOutput : public PixelOutput {
 public:
-    explicit FadecandyOutput(const fadecandy::BoardLayout& layoutToDrive) : boardLayout(layoutToDrive) {}
+    // Drives a board wired as `layoutToDrive`, its light scaled by `powerLimit` (0-1).
+    FadecandyOutput(const fadecandy::BoardLayout& layoutToDrive, float powerLimit)
+        : boardLayout(layoutToDrive), powerLimitScale(powerLimit) {}
 
     // Builds the board map for frames of `frameBytes` bytes; false when the
     // layout does not fit them.
@@ -96,7 +101,7 @@ public:
 
     void run(FrameStore& frameStore, const PixelLevels& levels) override {
         brightnessLevel = levels.brightness.load(std::memory_order_relaxed);
-        fadecandy::buildLutPackets(boardLayout.whitepoint, sliderToLuminanceScale(brightnessLevel), lutPackets);
+        fadecandy::buildLutPackets(boardLayout.whitepoint, luminanceScaleFor(brightnessLevel), lutPackets);
         uint32_t seenSequence = 0;
 
         while (isShutdownRequested() == false) {
@@ -130,6 +135,14 @@ public:
     }
 
 private:
+    // The LUT's light scale for a brightness level: the slider's curve times
+    // the power limit (exactly the slider's curve at the default 255).
+    double luminanceScaleFor(int sliderValue) const {
+        const double sliderScale = sliderToLuminanceScale(sliderValue);
+        const double powerLimit = static_cast<double>(powerLimitScale);
+        return sliderScale * powerLimit;
+    }
+
     // When the loop next has work without a new frame or a wake: the next fade
     // frame while fading, a retry while the board has not taken everything, a
     // look for the board while it is closed; otherwise never.
@@ -156,7 +169,7 @@ private:
             return;
         }
         brightnessLevel = currentLevel;
-        fadecandy::buildLutPackets(boardLayout.whitepoint, sliderToLuminanceScale(brightnessLevel), lutPackets);
+        fadecandy::buildLutPackets(boardLayout.whitepoint, luminanceScaleFor(brightnessLevel), lutPackets);
         isLutUnsent = true;
     }
 
@@ -226,7 +239,8 @@ private:
     }
 
     // Output thread only, as is everything below.
-    const fadecandy::BoardLayout& boardLayout;
+    const fadecandy::BoardLayout boardLayout;
+    const float powerLimitScale;
     fadecandy::FramePacker framePacker;
     fadecandy::Device device;
     const fadecandy::ConfigPacket configPacket = fadecandy::buildConfigPacket(FIRMWARE_FLAGS);
@@ -247,15 +261,17 @@ private:
 
 }  // namespace
 
-std::unique_ptr<PixelOutput> makeFadecandyOutput(const std::string& ledType, size_t frameBytes) {
-    const fadecandy::BoardLayout* boardLayout = fadecandy::findBoardLayout(ledType);
-    if (boardLayout == nullptr) {
-        throw std::runtime_error("LED type '" + ledType + "' has no Fadecandy layout (fcdevice.cpp)");
+std::unique_ptr<PixelOutput> makeFadecandyOutput(const LedLayout& layout, const OutputSettings& settings) {
+    fadecandy::BoardLayout boardLayout;
+    std::string failureReason;
+    const bool isWired = fadecandy::buildBoardLayout(layout, boardLayout, failureReason);
+    if (isWired == false) {
+        throw std::runtime_error("the Fadecandy cannot drive this LED type: " + failureReason);
     }
-    auto fadecandyOutput = std::make_unique<FadecandyOutput>(*boardLayout);
-    const bool isConfigured = fadecandyOutput->configure(frameBytes);
+    auto fadecandyOutput = std::make_unique<FadecandyOutput>(boardLayout, settings.powerLimitScale);
+    const bool isConfigured = fadecandyOutput->configure(layout.getFrameBytes());
     if (isConfigured == false) {
-        throw std::runtime_error("LED type '" + ledType + "' does not fit its Fadecandy layout");
+        throw std::runtime_error("the LED type does not fit its Fadecandy wiring");
     }
     return fadecandyOutput;
 }

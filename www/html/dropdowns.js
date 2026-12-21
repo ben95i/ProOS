@@ -233,10 +233,11 @@ const SLIDER_STEP = 1;
 export const SLIDER_MS = 120;
 
 // The icons a slider's thumb shows (addThumbIcon() in utils.js), the low one on the
-// bottom half of its range and the high one from halfway up. Every brightness slider
-// (the lamps, the bed, the Pixels, the thermostat's backlight) shows the bulbs.
+// bottom half of its range and the high one from halfway up, and the off one, if given, at
+// level 0. Every brightness slider (the lamps, the bed, the Pixels, the thermostat's
+// backlight) shows the bulbs, struck through at 0.
 export const SLIDER_ICONS = {
-  brightness: { low: 'fad fa-lightbulb', high: 'fad fa-lightbulb-on' },
+  brightness: { off: 'fad fa-lightbulb-slash', low: 'fad fa-lightbulb', high: 'fad fa-lightbulb-on' },
   speed: { low: 'fad fa-turtle', high: 'fad fa-rabbit-fast' }
 };
 
