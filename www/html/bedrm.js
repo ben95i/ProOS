@@ -1,12 +1,12 @@
 // Automate - bedroom: button grid and what it opens (bed lights menu and adjustment
 // window, relax sounds, power menus, the amp's volume and inputs).
 
-import { registerListeners, dropdownButtonTemplate, sendCmd, requestThrottle, promptWindow,
+import { registerListeners, sendCmd, requestThrottle, promptWindow,
   onButtons, gridButtonTemplate, closeButtonTemplate, windowTitleTemplate,
   onDemandModule } from './utils.js';
-import { volumeButtonsTemplate, volumeButtonListeners } from './volctrl.js';
-import { showPowerMenu, powerButtonTemplate, powerListeners, spinnerIds, showDynAPIMenu,
+import { showPowerMenu, spinnerIds, showDynAPIMenu,
   showInputMenu, INPUT_ICONS } from './dropdowns.js';
+import { roomGridTemplate, registerRoomGrid } from './roomgrid.js';
 
 // the colour picker, loaded by its first use
 const loadColorPrompt = onDemandModule(() => import('./colorprompt.js'), 'the colour picker');
@@ -54,66 +54,52 @@ const BED_LEDS_MENU = 'bed_leds';
 const BEDROOM_INPUT_MENU = 'brinpmenu';
 const BEDROOM_INPUT_SPINNER = 'ampinp';
 
-// the room's button grid
-function bedroomGridTemplate() {
-  return `
-<div>
-  ${dropdownButtonTemplate({
-    buttonId: 'btn-menu-br-bed',
-    icon: 'fad fa-bed-alt',
-    label: 'Bed',
-    ...spinnerIds(BED_LEDS_MENU),
-    menuId: `${BED_LEDS_MENU}-menu`,
-    menuClass: 'dd-button',
-    menuContent: `
+// The room's grid, one row per device (roomgrid.js), in grid order.
+const BEDROOM_DEVICES = [
+  { kind: 'dropdown',
+    template: { buttonId: 'btn-menu-br-bed', icon: 'fad fa-bed-alt', label: 'Bed',
+      ...spinnerIds(BED_LEDS_MENU), menuId: `${BED_LEDS_MENU}-menu`, menuClass: 'dd-button',
+      menuContent: `
       <a id="btn-bed-adjprompt"> Adjust<i class="fad fa-sort-circle-up"></i></a>
       <a id="bed_leds-colorprompt"> Colors<i class="fad fa-palette"></i></a>
       <a id="bed_leds-rainbow"> Rainbow</a>
       <a id="bed_leds-colorcycle"> Cycle</a>
       <a id="bed_leds-sweep"> Sweep</a>
-    `
-  })}
-  ${dropdownButtonTemplate({
-    buttonId: 'btn-dyn-relaxmenu',
-    icon: 'fad fa-snooze',
-    label: 'Relax',
-    menuId: 'relaxmenu',
-    menuClass: 'dd-button'
-  })}
-  ${powerButtonTemplate('brlamp1', 'fad fa-lamp-desk', 'Dresser')}
-  <p class="grid-sep"></p>
-  ${volumeButtonsTemplate(BEDROOM_CONFIG.key)}
-  <p class="grid-sep"></p>
-  ${powerButtonTemplate('brtv', 'fad fa-tv-retro', 'TV')}
-  ${powerButtonTemplate('ampstate', 'fad fa-waveform', 'Audio')}
-  ${powerButtonTemplate('brpc', 'fad fa-mouse', 'PC')}
-  <p class="grid-sep"></p>
-  ${powerButtonTemplate('brmacs', 'fad fa-computer-classic', 'Macs')}
-  ${dropdownButtonTemplate({
-    buttonId: 'btn-show-br-amp',
-    buttonClass: 'btm-padding',
-    icon: 'fad fa-sliders-v',
-    label: 'Inputs',
-    ...spinnerIds(BEDROOM_INPUT_SPINNER),
-    menuId: BEDROOM_INPUT_MENU
-  })}
-  ${powerButtonTemplate('retropi', 'fad fa-gamepad', 'RetroPi')}
-</div>`;
+    ` },
+    press: () => showPowerMenu(BED_ROUTE, BED_LEDS_MENU) },
+  { kind: 'dropdown',
+    template: { buttonId: 'btn-dyn-relaxmenu', icon: 'fad fa-snooze', label: 'Relax',
+      menuId: 'relaxmenu', menuClass: 'dd-button' },
+    press: () => showDynAPIMenu('relaxmenu', RELAX_ROUTE, 'menu') },
+  { kind: 'power', route: HUB_ROUTE, cmd: 'brlamp1', icon: 'fad fa-lamp-desk', label: 'Dresser' },
+  { kind: 'sep' },
+  { kind: 'volume' },
+  { kind: 'sep' },
+  { kind: 'power', route: HUB_ROUTE, cmd: 'brtv', icon: 'fad fa-tv-retro', label: 'TV' },
+  { kind: 'power', route: AMP_ROUTE, cmd: 'ampstate', icon: 'fad fa-waveform', label: 'Audio' },
+  { kind: 'power', route: PC_ROUTE, cmd: 'brpc', icon: 'fad fa-mouse', label: 'PC' },
+  { kind: 'sep' },
+  { kind: 'power', route: HUB_ROUTE, cmd: 'brmacs', icon: 'fad fa-computer-classic', label: 'Macs' },
+  { kind: 'dropdown',
+    template: { buttonId: 'btn-show-br-amp', buttonClass: 'btm-padding', icon: 'fad fa-sliders-v',
+      label: 'Inputs', ...spinnerIds(BEDROOM_INPUT_SPINNER), menuId: BEDROOM_INPUT_MENU },
+    press: () => showBedroomAmpInput() },
+  { kind: 'power', route: HUB_ROUTE, cmd: 'retropi', icon: 'fad fa-gamepad', label: 'RetroPi' }
+];
+
+// the room's button grid
+function bedroomGridTemplate() {
+  return roomGridTemplate(BEDROOM_CONFIG, BEDROOM_DEVICES);
 }
+registerRoomGrid(BEDROOM_CONFIG, BEDROOM_DEVICES);
+// the Bed menu's own rows
 registerListeners({
-  'btn-menu-br-bed':      () => showPowerMenu(BED_ROUTE, BED_LEDS_MENU),
   'btn-bed-adjprompt':    () => bedPrompt(),
   'bed_leds-colorprompt': () => openBedColors(),
   'bed_leds-rainbow':     () => sendCmd(BED_ROUTE, 'bed_leds_rb'),
   'bed_leds-colorcycle':  () => sendCmd(BED_ROUTE, 'bed_leds_cy'),
-  'bed_leds-sweep':       () => sendCmd(BED_ROUTE, 'bed_leds_sw'),
-  'btn-dyn-relaxmenu':    () => showDynAPIMenu('relaxmenu', RELAX_ROUTE, 'menu'),
-  'btn-show-br-amp':      () => showBedroomAmpInput(),
-  ...powerListeners(HUB_ROUTE, ['brlamp1', 'brtv', 'brmacs', 'retropi']),
-  ...powerListeners(PC_ROUTE, ['brpc']),
-  ...powerListeners(AMP_ROUTE, ['ampstate'])
+  'bed_leds-sweep':       () => sendCmd(BED_ROUTE, 'bed_leds_sw')
 });
-registerListeners(volumeButtonListeners(BEDROOM_CONFIG));
 
 // the Bed menu's Colors row: the colour prompt for the bed lights
 async function openBedColors() {

@@ -1,5 +1,8 @@
 //// Automate API - Command Routes ////
 //
+// The route plumbing every module shares: registerCommandRoute, the API text check,
+// badRequest for express-validator routes, and singleFlight, one read shared by
+// every caller while it runs.
 // The one way a command route is added, on the server, on every Pi (rpi/controller.js
 // and each module's custom.js) and for the LED routes (ledparser.js):
 //   registerCommandRoute(app, '/api/livingrm/stereo/:command', request => …)
@@ -8,6 +11,8 @@
 // is answered 400 with the values that failed. The answer is sent as JSON with 200,
 // a command's own failure included (as text), an UnknownCommandError as 404, and
 // any other exception as 500.
+
+const { validationResult } = require('express-validator');
 
 // what a path or query value may hold
 const API_TEXT_PATTERN = /^[A-Za-z0-9_.#%@&-]*$/;
@@ -44,6 +49,31 @@ function queryText(request, name) {
     return value;
 }
 
+// Answers an express-validator route's validation errors as 400, or null when the
+// request is good: if (badRequest(req, res)) return;
+function badRequest(req, res) {
+    const errs = validationResult(req);
+    if (errs.isEmpty()) {
+        return null;
+    }
+    return res.status(400).json({ errors: errs.array() });
+}
+
+// One read shared by every caller while it runs: the first call starts read(), and
+// a call made before it settles gets the same promise. Nothing is kept once it
+// settles. const currentStatus = singleFlight(requestStatus)
+function singleFlight(read) {
+    let inFlight = null;
+    return function sharedRead() {
+        if (inFlight === null) {
+            inFlight = Promise.resolve(read()).finally(() => {
+                inFlight = null;
+            });
+        }
+        return inFlight;
+    };
+}
+
 /**
  * Adds GET routePath to the app, answered by answerRequest(request) (a value or a
  * promise of one), sent as JSON.
@@ -74,4 +104,11 @@ function registerCommandRoute(app, routePath, answerRequest) {
     });
 }
 
-module.exports = { registerCommandRoute, queryText, UnknownCommandError, API_TEXT_PATTERN };
+module.exports = {
+    registerCommandRoute,
+    queryText,
+    badRequest,
+    singleFlight,
+    UnknownCommandError,
+    API_TEXT_PATTERN
+};

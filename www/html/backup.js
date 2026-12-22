@@ -16,10 +16,10 @@
 // on when the window closes, and a window opened later picks it up from its log.
 
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate, textBoxTemplate,
-  makeElement, showSpinner, apiURL, windowTitleTemplate, setWindowTitle, sizeText,
-  onDemandModule } from './utils.js';
+  makeElement, showSpinner, apiURL, requestJSON, windowTitleTemplate, setWindowTitle,
+  sizeText, onDemandModule } from './utils.js';
 import { removeDropdowns, spinnerIds } from './dropdowns.js';
-import { HttpError, reportError, reportException, showPopup } from './error.js';
+import { reportError, reportException, showPopup } from './error.js';
 import ToggleSwitch from './switch.js';
 
 // the Disks window, opened as an unlocked drive's details (openDriveDetail())
@@ -195,19 +195,14 @@ const GAUGE_RESULT_WORDS = {
 // Sends one request to the backup routes and answers its JSON, or throws HttpError.
 // params, when given, are the query: backupRequest('GET', 'log', undefined, { id, offset })
 // backupRequest('GET', 'status') -> { running, state, updated, pools }
-async function backupRequest(method, routePath, body, params = null) {
-  const requestOptions = { method: method, cache: 'no-store' };
+function backupRequest(method, routePath, body, params = null) {
+  const requestOptions = { method: method };
   if (body !== undefined) {
     requestOptions.headers = { 'Content-Type': 'text/plain' };
     requestOptions.body = body;
   }
   const routeUrl = apiURL(`${BACKUP_ROUTE}/${routePath}`, params);
-  const response = await fetch(routeUrl, requestOptions);
-  const answerText = await response.text();
-  if (!response.ok) {
-    throw new HttpError(response.status, answerText);
-  }
-  return JSON.parse(answerText);
+  return requestJSON(routeUrl, requestOptions);
 }
 
 //// job model ////
@@ -639,7 +634,7 @@ class BackupFlow {
       this.pending = null;
       return;
     }
-    const waitedMs = Date.now() - this.pending.requested;
+    const waitedMs = Date.now() - this.pending.asked;
     if (waitedMs > JOB_START_WAIT_MS) {
       const jobTitle = this.pending.title.toLowerCase();
       this.pending = null;
@@ -902,7 +897,10 @@ class BackupFlow {
       this.pending = {
         jobName: jobName,
         title: BACKUP_JOB_TITLES[jobName] || action,
-        requested: answer.requested
+        requested: answer.requested,
+        // the page's own clock for the give-up wait: requested is the API's clock,
+        // and the two can disagree
+        asked: Date.now()
       };
     }
     this.notify();
@@ -1002,15 +1000,15 @@ export function openBackupWizard(actions = {}) {
       <div class="bkp__gauge-small bkp__small" id="bkp__gauge-small"></div>
     </div>
     <div id="bkp__logslot"></div>
-    <div class="bkp__actions">
+    <div class="win-actions">
       ${closeButtonTemplate({
-        buttonId: 'bkp__close', onClose: () => closeBackupWizard(), buttonClass: 'bkp__action'
+        buttonId: 'bkp__close', onClose: () => closeBackupWizard(), buttonClass: 'win-action'
       })}
-      ${gridButtonTemplate({ buttonId: 'bkp__back', icon: 'fad fa-arrow-left', buttonClass: 'bkp__action' })}
+      ${gridButtonTemplate({ buttonId: 'bkp__back', icon: 'fad fa-arrow-left', buttonClass: 'win-action' })}
       ${gridButtonTemplate({
         buttonId: 'bkp__refresh',
         icon: 'fad fa-sync-alt',
-        buttonClass: 'bkp__action',
+        buttonClass: 'win-action',
         ...REFRESH_BUTTON,
         iconSpinner: true
       })}

@@ -9,7 +9,8 @@
 #bkp__prompt {
   --bkp-gap: 10px;
   --bkp-text-size: 16px;
-  width: 430px;
+  /* the server windows' width (windows.css --win-width), and the loading gauge's */
+  width: 420px;
   max-width: 96vw;
   height: auto;
   padding: var(--bkp-gap);
@@ -539,19 +540,6 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
 /* Close, Back and Refresh: the boxes' full width, the first face level with their
    left edge and one gap under the box above (a .button's face sits 5 px up and left of
    its box), the last wall on their right edge */
-.bkp__actions {
-  display: flex;
-  gap: 12px;
-  padding: 5px 0 0 5px;
-}
-
-.button.bkp__action {
-  flex: 1;
-  width: auto;
-  height: var(--window-button-height);
-  margin: 0;
-}
-
 /* the log box: a Pico read-out's black and grey edge (main.css .pico-logbox), in a
    wrapper with no padding of its own */
 .bkp__logwrap {
@@ -577,8 +565,7 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
   display: none;
 }
 
-#bkp__prompt.bkp--log > .win-title,
-#bkp__prompt.bkp--log .bkp__actions {
+#bkp__prompt.bkp--log > .win-title {
   flex-shrink: 0;
 }
 

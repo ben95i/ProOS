@@ -17,7 +17,7 @@ const os = require('os');
 const path = require('path');
 const express = require('express');
 const { readFileSync, writeFile } = require('fs');
-const { query, validationResult } = require('express-validator');
+const { query } = require('express-validator');
 const { registerCommandRoutes } = require('./controller');
 const { registerLedRoutes } = require('./ledparser');
 const { registerUploadRoutes } = require('./upload');
@@ -31,7 +31,7 @@ const { registerPveStatusRoutes } = require('./pvestatus');
 const { registerSvrCmdRoutes } = require('./svrcmd');
 const { registerSysinfoRoutes } = require('./sysinfo');
 const { STORE_DIR, LOCKS_DIR } = require('./ramdisk');
-const { API_TEXT_PATTERN } = require('./apiroutes');
+const { API_TEXT_PATTERN, badRequest } = require('./apiroutes');
 
 const app = express();
 
@@ -66,15 +66,6 @@ const pagePath = (filename, folder = STORE_FOLDER) => {
         return null;
     }
     return path.join(folderPath, `${filename}.txt`);
-};
-
-// answers the validation errors, or null when the request is good
-const badRequest = (req, res) => {
-    const errs = validationResult(req);
-    if (errs.isEmpty()) {
-        return null;
-    }
-    return res.status(400).json({ errors: errs.array() });
 };
 
 app.get('/api/read', [

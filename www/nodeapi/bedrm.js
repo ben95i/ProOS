@@ -19,10 +19,10 @@ const { execFile } = require('child_process');
 const util = require('util');
 const {
     PROCESS_TIMEOUT, DEVICE_ADDRESSES, padOctet, processProgramError, hasCommand,
-    callPiRoute, RoomManager, forgetRoomStatus, startScene, registerDeviceRoute
+    callPiRoute, tableDevice, pingSwitchedDevice, RoomManager, forgetRoomStatus,
+    startScene, registerDeviceRoute
 } = require('./rooms');
 const { registerCommandRoute, queryText } = require('./apiroutes');
-const { localPing } = require('./ping');
 
 const execFileAsync = util.promisify(execFile);
 
@@ -104,13 +104,8 @@ async function sendHubCode(code, digit = '') {
 }
 
 // sendHubCommand('brtvon') -> the hub's reply to the TV's on code
-async function sendHubCommand(command) {
-    if (!hasCommand(HUB_CODES, command)) {
-        return INVALID_COMMAND;
-    }
-    const [code, digit] = HUB_CODES[command];
-    return await sendHubCode(code, digit || '');
-}
+const sendHubCommand = tableDevice(HUB_CODES, INVALID_COMMAND, ([code, digit]) =>
+    sendHubCode(code, digit || ''));
 
 // sendBedCommand('bed_leds_rb'); sendBedCommand('bed_leds_set', '120');
 // sendBedCommand('bed_leds_hex_set', 'ff8800')
@@ -154,33 +149,28 @@ async function sleepBedroomPc() {
     return await callPiRoute(DEVICE_ADDRESSES.brpc, 'pc/sleep');
 }
 
-// The PC's state is a ping; on wakes it over the LAN, off asks it to sleep, each
-// only when the ping says the state would change.
-// sendPcCommand('brpc') -> "1"
-async function sendPcCommand(command) {
-    const pcAddress = DEVICE_ADDRESSES.brpc;
-    switch (command) {
-        case "brpc":
-            return await localPing(pcAddress);
-        case "brpcoff":
-            if (await localPing(pcAddress) === "1") {
-                return await sleepBedroomPc();
-            }
-            return `${pcAddress} is already offline`;
-        case "brpcon":
-            if (await localPing(pcAddress) === "1") {
-                return `${pcAddress} is already online`;
-            }
-            try {
-                await execFileAsync('/usr/bin/wakeonlan', [DEVICE_ADDRESSES.brpc_mac], { timeout: PROCESS_TIMEOUT });
-                return "OK";
-            } catch (error) {
-                return processProgramError(error);
-            }
-        default:
-            return INVALID_COMMAND;
+// Wakes the bedroom PC over the LAN: "OK", or the failure's text.
+async function wakeBedroomPc() {
+    try {
+        await execFileAsync('/usr/bin/wakeonlan', [DEVICE_ADDRESSES.brpc_mac], { timeout: PROCESS_TIMEOUT });
+        return "OK";
+    } catch (error) {
+        return processProgramError(error);
     }
 }
+
+// The PC's state is a ping; on wakes it over the LAN, off asks it to sleep, each
+// only when the ping says the state would change (rooms.js).
+// sendPcCommand('brpc') -> "1"
+const sendPcCommand = pingSwitchedDevice({
+    address: DEVICE_ADDRESSES.brpc,
+    stateCommand: 'brpc',
+    onCommand: 'brpcon',
+    offCommand: 'brpcoff',
+    turnOn: wakeBedroomPc,
+    turnOff: sleepBedroomPc,
+    invalid: INVALID_COMMAND
+});
 
 //// amp ////
 
@@ -203,12 +193,8 @@ const AMP_ROUTES = {
 };
 
 // sendAmpCommand('volup') -> the amp's volume after
-async function sendAmpCommand(command) {
-    if (!hasCommand(AMP_ROUTES, command)) {
-        return INVALID_COMMAND;
-    }
-    return await callPiRoute(DEVICE_ADDRESSES.brpi, AMP_ROUTES[command]);
-}
+const sendAmpCommand = tableDevice(AMP_ROUTES, INVALID_COMMAND, route =>
+    callPiRoute(DEVICE_ADDRESSES.brpi, route));
 
 //// relax sounds ////
 

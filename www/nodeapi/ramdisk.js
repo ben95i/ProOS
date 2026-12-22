@@ -61,6 +61,18 @@ function wait(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+// Calls onRow with each non-empty row's fields: the text's lines, each trimmed (so a
+// CR from a CRLF file goes too) and split on '|'.
+// parseRows('UPDATED|17652\nPOOL|tank|ONLINE\n', fields => { ... })
+function parseRows(text, onRow) {
+    text.split('\n').forEach(line => {
+        const row = line.trim();
+        if (row !== '') {
+            onRow(row.split('|'));
+        }
+    });
+}
+
 // Asks the host for a new status and answers it once written: drops the command's
 // trigger, then reads the status file every checkMs until parse() gives a status whose
 // updated is at or after the request (so it was read after it), or throws after waitMs
@@ -85,6 +97,19 @@ async function requestHostStatus(request) {
     throw new Error(`the Proxmox host did not write ${request.what} within ${waitSeconds} s`);
 }
 
+// Adds a GET route that answers readStatus(), never cached, and a failure as 500:
+// registerStatusRoute(app, '/api/ups/status', currentStatus, 'UPS status failed')
+function registerStatusRoute(app, routePath, readStatus, errorPrefix) {
+    app.get(routePath, async (req, res) => {
+        try {
+            res.set('Cache-Control', 'no-store');
+            res.json(await readStatus());
+        } catch (error) {
+            res.status(500).json(`${errorPrefix}: ${error.message}`);
+        }
+    });
+}
+
 module.exports = {
     RAM_DIR,
     STORE_DIR,
@@ -94,5 +119,7 @@ module.exports = {
     numberOrNull,
     textOrNull,
     wait,
-    requestHostStatus
+    parseRows,
+    requestHostStatus,
+    registerStatusRoute
 };

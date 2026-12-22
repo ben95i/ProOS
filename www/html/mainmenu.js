@@ -1,6 +1,7 @@
 // Automate - the list button's menu and the theme colour; its About row opens the About
 // window (about.js). new MainMenu({ isServer }) then .load() applies the saved colour;
-// showMenu() opens the menu. The stars row is a 'chk' row drawn by drawMenu().
+// showMenu() opens the menu. The stars row is a 'chkslider' row drawn by drawMenu(), the
+// twinkle rate slider.
 
 import { hexToRgb, onDemandModule } from './utils.js';
 import { openDropdown, drawMenu } from './dropdowns.js';
@@ -29,8 +30,8 @@ export default class MainMenu {
     <a id="btn-home-pi">Home<i class="fad fa-home"></i></a>
   `;
 
-  // The stars toggle as a file row; on a 'chk' row the third field is the icon.
-  static STARS_ROW = `stars|chk|fad fa-stars\n`;
+  // The stars twinkle slider as a file row: its icons ride on the slider's thumb.
+  static STARS_ROW = `stars|chkslider|\n`;
 
   // on the page while the theme colour is light, so its text can turn black
   static LIGHT_CLASS = 'theme-light';
@@ -121,8 +122,6 @@ export default class MainMenu {
     menuElement.innerHTML = this.menuTemplate;
     drawMenu(MainMenu.STARS_ROW, menuElement.id);
     const starsRow = App.dynMenuNodes[0];
-    const starsIcon = starsRow.querySelector(':scope > i');
-    starsRow.appendChild(starsIcon);
     const colorRow = this.colorRow();
     menuElement.querySelector('#btn-about').after(colorRow, starsRow);
     App.dynMenuNodes.push(colorRow);

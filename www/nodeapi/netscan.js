@@ -9,6 +9,7 @@ const { execFile } = require('child_process');
 const dns = require('dns').promises;
 const net = require('net');
 const util = require('util');
+const { EventBroadcast, beginEventStream } = require('./eventstream');
 const { localPing } = require('./ping');
 // The hosts every scan lists, up or down: ['ledwall.home', ...]
 const { TRACKED_HOSTS } = require('./options');
@@ -35,67 +36,6 @@ const DEVICE_KEY_PREFIX = 'ip:';
 // the scan in progress, joined by every request that arrives while it runs,
 // so two presses never start two nmaps
 let runningScan = null;
-
-/**
- * One scan's events and the pages following it. Every line sent is kept, so
- * a page joining late is played them all before the live ones.
- */
-class NetworkScan {
-    constructor() {
-        this.lines = [];
-        this.viewers = new Set();
-        this.finished = false;
-    }
-
-    // Sends an event to every page following and keeps it for later ones.
-    // scan.send({ type: 'start', range: '192.168.1.0/24' })
-    send(event) {
-        if (this.finished) {
-            return;
-        }
-        const line = JSON.stringify(event) + '\n';
-        this.lines.push(line);
-        for (const viewer of this.viewers) {
-            if (!viewer.destroyed) {
-                viewer.write(line);
-            }
-        }
-    }
-
-    // Sends the last event, 'done' or 'error', and ends every response.
-    finish(event) {
-        this.send(event);
-        this.finished = true;
-        for (const viewer of this.viewers) {
-            viewer.end();
-        }
-        this.viewers.clear();
-    }
-
-    // Plays a page every event so far, then keeps it on the live ones until
-    // the scan ends or the page goes.
-    addViewer(res) {
-        res.writeHead(200, {
-            'Content-Type': 'application/x-ndjson',
-            'Cache-Control': 'no-store',
-            'X-Accel-Buffering': 'no'
-        });
-        if (res.socket) {
-            res.socket.setNoDelay(true);
-        }
-        for (const line of this.lines) {
-            res.write(line);
-        }
-        if (this.finished) {
-            res.end();
-            return;
-        }
-        this.viewers.add(res);
-        res.on('close', () => {
-            this.viewers.delete(res);
-        });
-    }
-}
 
 // The tracked hosts' names, each once whatever its case:
 // ['ledwall.home', 'LEDwall.home', 'ktchpi.home'] -> ['ledwall.home', 'ktchpi.home']
@@ -323,8 +263,10 @@ async function runScan(scan) {
  */
 function registerNetscanRoutes(app) {
     app.get(ROUTE, (req, res) => {
+        beginEventStream(res);
         if (runningScan === null) {
-            const scan = new NetworkScan();
+            // one scan's events and the pages following it (eventstream.js)
+            const scan = new EventBroadcast();
             runningScan = scan;
             runScan(scan)
                 .then(() => scan.finish({ type: 'done' }))

@@ -5,9 +5,9 @@
 
 import { html, cleanString, fileRows, boundedText, base64URLSafeEncode,
   base64URLSafeToStandard, sendCmd, dragGripElement, DragSort, FileLock,
-  readFile, writeFile, sendFileBeacon, LOCK_TAG, searchRowElement, searchTerm,
+  readFile, writeFile, sendFileBeacon, searchRowElement, searchTerm,
   searchMatches, makeElement, singleFlight, reportFileFailure,
-  textBoxTemplate, closeButtonTemplate, windowTitleTemplate, setWindowTitle } from './utils.js';
+  textBoxTemplate, closeButtonTemplate, windowTitleTemplate } from './utils.js';
 import { showPopup, reportException } from './error.js';
 import { removeDropdowns } from './dropdowns.js';
 
@@ -289,12 +289,12 @@ export default class Bookmarks {
     return true;
   }
 
-  // Bookmark rows only; the old lock row and anything short is left out.
+  // Bookmark rows only; anything short is left out.
   // 'https://x|Name|icon' -> ['https://x', 'Name', 'icon']
   bookmarkRows(data) {
     return fileRows(data)
       .map(line => line.split("|"))
-      .filter(cols => cols.length >= 2 && cols[0] !== LOCK_TAG);
+      .filter(cols => cols.length >= 2);
   }
 
   // draws the menu from file text and puts the search box back on top
@@ -806,7 +806,6 @@ export default class Bookmarks {
       ${textBoxTemplate({ boxId: 'editFav__urlbox', boxClass: 'editFav__textbox' })}
       ${Object.keys(EDIT_BTN_IDS).map(key => this.editButtonMarkup(key)).join('')}
     `;
-    const editFavTitle = editFavPrompt.querySelector(".win-title");
     const nameBox = editFavPrompt.querySelector("#editFav__namebox");
     const urlBox = editFavPrompt.querySelector("#editFav__urlbox");
     this.lookupBtn = editFavPrompt.querySelector(`#${EDIT_BTN_IDS.lookup}`);
@@ -848,7 +847,6 @@ export default class Bookmarks {
           if (!this.savePrompt(item, nameBox, urlBox)) {
             return;
           }
-          setWindowTitle(editFavTitle, "Changes Saved");
           // the new row is a real bookmark now
           if (this.pendingAdd === item) {
             this.pendingAdd = null;

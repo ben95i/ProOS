@@ -19,12 +19,12 @@
 // window closes.
 // Loaded on demand by server.js; App.vmsWindow while open.
 
-import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
-  showSpinner, apiURL, windowTitleTemplate, makeElement, uptimeText } from './utils.js';
-import { removeDropdowns, spinnerIds } from './dropdowns.js';
-import { HttpError, reportError, reportException, showPopup } from './error.js';
+import { apiURL, requestJSON, makeElement, uptimeText, onButtons,
+  gridButtonTemplate } from './utils.js';
+import { serverStatusWindow, closeServerWindow, readStatus, pausePolledWindow,
+  resumePolledWindow, loadStates } from './winkit.js';
+import { reportError, reportException, showPopup } from './error.js';
 import ToggleSwitch from './switch.js';
-import { LoadGauge, loadGaugeTemplate } from './loadgauge.js';
 
 //// settings ////
 
@@ -38,27 +38,26 @@ const POLL_MS = 5000;
 const PENDING_WAIT_MS = 20000;
 // a job's failure stays on its tile this long after it ended (host time)
 const RECENT_OUTCOME_MS = 10 * 60 * 1000;
-const REFRESH_BUTTON = spinnerIds('vms__refresh');
-// the tile's switch, its size: across the tile's inside (vms.css: a 128px tile less its
+// the tile's switch, its size: across the tile's inside (vms.css: a 126px tile less its
 // 8px padding and 1px border each side); a reboot-only guest's Reboot is as tall
 // (--vms-control-height in vms.css). In px, as the switch moves its handle by the width.
 const SWITCH_WIDTH = '108px';
 const SWITCH_HEIGHT = '45px';
 
-// The loading gauge (loadgauge.js) until the first read lands: a read of about
-// LOAD_EXPECTED_MS fills two thirds of its bar, and one still waiting after LOAD_SLOW_MS
-// says Proxmox is slow (the API gives up at 10 s)
+// The loading gauge's read may be slower here (Proxmox is read afresh, and the API
+// gives up at 10 s); <count> is the guests' count and <seconds> the time to the next
+// read
 const LOAD_EXPECTED_MS = 2500;
 const LOAD_SLOW_MS = 5000;
-// each loading state's icon, word, line under the bar and tone; <count> is the guests'
-// count and <seconds> the time to the next read
-const LOAD_STATES = {
-  asking:  { icon: 'fad fa-cubes', word: 'Loading', line: 'Submitted VMs status request to server' },
-  slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'Server is slow to answer' },
-  drawing: { icon: 'fad fa-cubes', word: 'Loading', line: 'Processing <count> VMs' },
-  empty:   { icon: 'fad fa-ban', word: 'No guests', line: 'The server exposes no VMs', tone: 'warn' },
-  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Trying again every <seconds> s', tone: 'failed' }
-};
+const LOAD_STATES = loadStates(WINDOW_ICON, {
+  asking: 'Submitted VMs status request to server',
+  slow: 'Server is slow to answer',
+  drawing: 'Processing <count> VMs',
+  offline: 'Trying again every <seconds> s',
+  extra: {
+    empty: { icon: 'fad fa-ban', word: 'No guests', line: 'The server exposes no VMs', tone: 'warn' }
+  }
+});
 // the reboot prompt's ids
 const CONFIRM_YES_ID = 'vms__confirm-yes';
 const CONFIRM_NO_ID = 'vms__confirm-no';
@@ -102,13 +101,8 @@ const OUTCOME_WORDS = {
 // Sends one request to the VM routes and answers its JSON, or throws HttpError.
 // vmsRequest('GET', 'status') -> { updated, guests }
 // vmsRequest('POST', 'start/105') -> { result: 'started', ... }
-async function vmsRequest(method, routePath) {
-  const response = await fetch(apiURL(`${VMS_ROUTE}/${routePath}`), { method: method, cache: 'no-store' });
-  const answerText = await response.text();
-  if (!response.ok) {
-    throw new HttpError(response.status, answerText);
-  }
-  return JSON.parse(answerText);
+function vmsRequest(method, routePath) {
+  return requestJSON(apiURL(`${VMS_ROUTE}/${routePath}`), { method: method });
 }
 
 //// text ////
@@ -309,88 +303,56 @@ const INDICATOR_TEXT = {
 
 //// window ////
 
-// Opens the window and starts reading the guests. actions.onBack is its Back (server.js:
-// the options window's main panel): openVmsWindow({ onBack }).
+// Opens the window through the kit (winkit.js), which polls: it reads the guests now,
+// then POLL_MS after each read lands while the page is in use. actions.onBack is its
+// Back (server.js: the options window's main panel): openVmsWindow({ onBack }).
 export function openVmsWindow(actions = {}) {
-  if (App.vmsWindow) {
-    return;
-  }
-  removeDropdowns();
-  const win = promptWindow(WINDOW_ID, `
-    ${windowTitleTemplate({ icon: WINDOW_ICON, text: WINDOW_TITLE })}
-    ${loadGaugeTemplate('vms__gauge')}
-    <div class="vms__tiles" id="vms__tiles"></div>
-    <div class="vms__actions">
-      ${closeButtonTemplate({ buttonId: 'vms__close', onClose: () => closeVmsWindow(), buttonClass: 'vms__action' })}
-      ${gridButtonTemplate({ buttonId: 'vms__back', icon: 'fad fa-arrow-left', buttonClass: 'vms__action' })}
-      ${gridButtonTemplate({
-        buttonId: 'vms__refresh',
-        icon: 'fad fa-sync-alt',
-        buttonClass: 'vms__action',
-        ...REFRESH_BUTTON,
-        iconSpinner: true
-      })}
-    </div>
-  `);
-  const vmsWin = {
-    win: win,
+  serverStatusWindow({
+    appSlot: 'vmsWindow',
+    windowId: WINDOW_ID,
+    prefix: 'vms',
+    icon: WINDOW_ICON,
+    title: WINDOW_TITLE,
     onBack: actions.onBack,
-    tiles: document.getElementById('vms__tiles'),
-    // the loading gauge, in the window's place until the first read with guests lands
-    gauge: null,
-    // the reboot prompt's No while it is shown, else null
-    confirmCancel: null,
-    refreshText: document.getElementById(REFRESH_BUTTON.textId),
-    refreshSpinner: document.getElementById(REFRESH_BUTTON.spinnerId),
-    // the last status read, or null
-    status: null,
-    // the API did not answer the last read
-    offline: false,
-    // the guests the tiles were drawn for ("100|qemu|router|reboot ..."), so they are
-    // drawn again only when Proxmox's guests change
-    drawnGuests: '',
-    // each guest's switch, by id
-    switches: new Map(),
-    // the actions asked for and not yet seen begin, by guest id: { action, requested, asked }
-    pending: new Map(),
-    // the action whose request is on its way, by guest id
-    sending: new Map(),
-    // the next read's timer, a read under way, and whether one was asked for meanwhile
-    pollTimer: null,
-    reading: false,
-    readAgain: false,
-    // the page went idle: no POLL_MS reads until it is used again
-    paused: false,
-    closed: false
-  };
-  App.vmsWindow = vmsWin;
-  vmsWin.gauge = new LoadGauge({
-    win: win,
-    gaugeId: 'vms__gauge',
-    parts: [vmsWin.tiles],
-    states: LOAD_STATES,
+    loadStates: LOAD_STATES,
     expectedMs: LOAD_EXPECTED_MS,
-    slowMs: LOAD_SLOW_MS
+    slowMs: LOAD_SLOW_MS,
+    pollMs: POLL_MS,
+    read: () => vmsRequest('GET', 'status'),
+    readWhat: 'reading the virtual machines',
+    bodyMarkup: '<div class="vms__tiles" id="vms__tiles"></div>',
+    // the window's own fields, stashed on the kit window
+    onOpen: vmsWin => {
+      vmsWin.tiles = document.getElementById('vms__tiles');
+      // the reboot prompt's No while it is shown, else null
+      vmsWin.confirmCancel = null;
+      // the guests the tiles were drawn for ("100|qemu|router|reboot ..."), so they
+      // are drawn again only when Proxmox's guests change
+      vmsWin.drawnGuests = '';
+      // each guest's switch, by id
+      vmsWin.switches = new Map();
+      // the actions asked for and not yet seen begin, by guest id:
+      // { action, requested, asked }
+      vmsWin.pending = new Map();
+      // the action whose request is on its way, by guest id
+      vmsWin.sending = new Map();
+    },
+    // a running job goes on on the server when the window closes
+    onClose: vmsWin => {
+      if (vmsWin.confirmCancel) {
+        vmsWin.confirmCancel();
+      }
+      dropSwitches(vmsWin);
+    },
+    gaugeAfterRead: vmsWin => drawGaugeAfterRead(vmsWin),
+    draw: vmsWin => drawWindow(vmsWin),
+    onButton: (vmsWin, button) => pressButton(vmsWin, button)
   });
-  onButtons(win, button => pressButton(vmsWin, button));
-  readStatus(vmsWin);
 }
 
 // Closes the window; a running job goes on on the server.
 export function closeVmsWindow() {
-  const vmsWin = App.vmsWindow;
-  if (!vmsWin) {
-    return;
-  }
-  App.vmsWindow = null;
-  vmsWin.closed = true;
-  if (vmsWin.confirmCancel) {
-    vmsWin.confirmCancel();
-  }
-  clearTimeout(vmsWin.pollTimer);
-  vmsWin.gauge.destroy();
-  dropSwitches(vmsWin);
-  vmsWin.win.remove();
+  closeServerWindow('vmsWindow');
 }
 
 // destroys the tiles' switches, which own pointer listeners
@@ -399,74 +361,20 @@ function dropSwitches(vmsWin) {
   vmsWin.switches.clear();
 }
 
-// Reads the guests now and draws them, then reads again POLL_MS after unless the page has
-// gone idle; a read asked for while one is under way follows it at once. Refresh's spinner turns while it reads, and
-// the gauge follows the read until the first one lands.
-async function readStatus(vmsWin) {
-  clearTimeout(vmsWin.pollTimer);
-  if (vmsWin.reading) {
-    vmsWin.readAgain = true;
-    return;
-  }
-  vmsWin.reading = true;
-  showSpinner(vmsWin.refreshText, vmsWin.refreshSpinner, true);
-  if (vmsWin.status === null) {
-    vmsWin.gauge.start();
-  }
-  try {
-    vmsWin.status = await vmsRequest('GET', 'status');
-    vmsWin.offline = false;
-  } catch (error) {
-    if (!vmsWin.offline && !vmsWin.closed) {
-      reportError('reading the virtual machines', error);
-    }
-    vmsWin.offline = true;
-  }
-  vmsWin.reading = false;
-  if (vmsWin.closed) {
-    return;
-  }
-  showSpinner(vmsWin.refreshText, vmsWin.refreshSpinner, false);
-  drawGaugeAfterRead(vmsWin);
-  drawWindow(vmsWin);
-  if (vmsWin.readAgain) {
-    vmsWin.readAgain = false;
-    readStatus(vmsWin);
-    return;
-  }
-  if (vmsWin.paused) {
-    return;
-  }
-  vmsWin.pollTimer = setTimeout(() => readStatus(vmsWin), POLL_MS);
-}
-
-// The page's activity timer ran out: stops reading until the page is used again. A read
-// under way still lands, and books no next one.
+// The page's activity timer ran out: stops reading until the page is used again.
 export function pauseVmsRefresh() {
-  const vmsWin = App.vmsWindow;
-  if (!vmsWin) {
-    return;
-  }
-  vmsWin.paused = true;
-  clearTimeout(vmsWin.pollTimer);
-  vmsWin.pollTimer = null;
+  pausePolledWindow('vmsWindow');
 }
 
-// The page is used again (every click comes here): reads at once if reading was paused,
-// then every POLL_MS again. While reading is not paused, does nothing.
+// The page is used again (every click comes here): reads at once if reading was paused.
 export function resumeVmsRefresh() {
-  const vmsWin = App.vmsWindow;
-  if (!vmsWin || !vmsWin.paused) {
-    return;
-  }
-  vmsWin.paused = false;
-  readStatus(vmsWin);
+  resumePolledWindow('vmsWindow');
 }
 
 //// loading gauge ////
 
-// After a read, while the gauge shows: no answer yet (trying again at the next read), no
-// guests, or the guests drawing, which then take its place.
+// After a read, while the gauge shows (the kit's gaugeAfterRead): no answer yet (trying
+// again at the next read), no guests, or the guests drawing, which then take its place.
 function drawGaugeAfterRead(vmsWin) {
   const status = vmsWin.status;
   if (status === null) {
@@ -666,26 +574,14 @@ function guestIdOf(elementId) {
   return Number(idParts[idParts.length - 1]);
 }
 
-// One handler for the window's buttons.
+// The window's own buttons (the kit takes Back and Refresh): a reboot-only guest's
+// Reboot, unless disabled.
 function pressButton(vmsWin, button) {
   if (button.classList.contains('is-disabled')) {
     return;
   }
   if (button.id.startsWith('vms__reboot-')) {
     pressReboot(vmsWin, guestIdOf(button.id));
-    return;
-  }
-  switch (button.id) {
-    case 'vms__back':
-      closeVmsWindow();
-      if (vmsWin.onBack) {
-        vmsWin.onBack();
-      }
-      break;
-    case 'vms__refresh':
-      showSpinner(vmsWin.refreshText, vmsWin.refreshSpinner, true);
-      readStatus(vmsWin);
-      break;
   }
 }
 

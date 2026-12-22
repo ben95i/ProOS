@@ -40,7 +40,9 @@
 //   500 when the host has not written it within STATUS_WAIT_MS
 
 const path = require('path');
-const { STORE_DIR, numberOrNull, textOrNull, requestHostStatus } = require('./ramdisk');
+const { singleFlight } = require('./apiroutes');
+const { STORE_DIR, numberOrNull, textOrNull, parseRows, requestHostStatus,
+    registerStatusRoute } = require('./ramdisk');
 
 //// settings ////
 
@@ -52,9 +54,6 @@ const STATUS_COMMAND = 'disks_status';
 // for another status being written
 const STATUS_WAIT_MS = 60000;
 const STATUS_CHECK_MS = 250;
-
-// the status request awaited now, which later requests share; null while none is
-let statusRequest = null;
 
 //// parsing ////
 
@@ -241,8 +240,7 @@ function parseStatus(statusText) {
         disks: [],
         snapshots: { dataset: null, keep: {}, list: [] }
     };
-    statusText.split('\n').forEach(row => {
-        const fields = row.trim().split('|');
+    parseRows(statusText, fields => {
         const rowType = fields[0];
         if (rowType === 'UPDATED') {
             status.updated = numberField(fields, 1);
@@ -286,34 +284,20 @@ function parseStatus(statusText) {
 
 //// status ////
 
-// A new status from the host, shared by every request made while one is awaited.
-function currentStatus() {
-    if (statusRequest === null) {
-        statusRequest = requestHostStatus({
-            command: STATUS_COMMAND,
-            statusFile: STATUS_FILE,
-            parse: parseStatus,
-            waitMs: STATUS_WAIT_MS,
-            checkMs: STATUS_CHECK_MS,
-            what: "the disks' status"
-        }).finally(() => {
-            statusRequest = null;
-        });
-    }
-    return statusRequest;
-}
+// a new status from the host, shared by every request made while one is awaited
+const currentStatus = singleFlight(() => requestHostStatus({
+    command: STATUS_COMMAND,
+    statusFile: STATUS_FILE,
+    parse: parseStatus,
+    waitMs: STATUS_WAIT_MS,
+    checkMs: STATUS_CHECK_MS,
+    what: "the disks' status"
+}));
 
 //// routes ////
 
 function registerDiskRoutes(app) {
-    app.get(`${ROUTE}/status`, async (req, res) => {
-        try {
-            res.set('Cache-Control', 'no-store');
-            res.json(await currentStatus());
-        } catch (error) {
-            res.status(500).json(`Disk status failed: ${error.message}`);
-        }
-    });
+    registerStatusRoute(app, `${ROUTE}/status`, currentStatus, 'Disk status failed');
 }
 
 module.exports = { registerDiskRoutes };

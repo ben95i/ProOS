@@ -6,6 +6,7 @@
 // controller.js -> livingrm.js, bedrm.js, bathrm.js -> rooms.js.
 
 const { registerCommandRoute, queryText } = require('./apiroutes');
+const { localPing } = require('./ping');
 
 // every device call gives up after this long
 const PROCESS_TIMEOUT = 3000; // in (ms)
@@ -187,6 +188,48 @@ async function sendPicoCode(codes, target, value, caller) {
     return await reader(target, picoCommand, picoValue);
 }
 
+// A device driven by a code table: the send function it answers takes the page's
+// command and its ?value=, looks the command up in the table, and hands its entry
+// (a code, a route, an array) and the value to act; an unknown command answers
+// invalid. tableDevice(STEREO_CODES, INVALID_COMMAND, code => callPiRoute(…, { code }))
+// -> async (command, value) => the device's reply
+function tableDevice(table, invalid, act) {
+    return async function sendCommand(command, value = '') {
+        if (!hasCommand(table, command)) {
+            return invalid;
+        }
+        return await act(table[command], value);
+    };
+}
+
+// A PC-style device driven by a ping and two actions: its state command answers the
+// ping ("1" online), and its on and off commands act (turnOn, turnOff) only when the
+// ping says the state would change, answering "<address> is already online" or
+// "… offline" otherwise. Any other command answers invalid.
+// pingSwitchedDevice({ address, stateCommand: 'brpc', onCommand: 'brpcon',
+//   offCommand: 'brpcoff', turnOn, turnOff, invalid: INVALID_COMMAND })
+// -> async (command) => the reply
+function pingSwitchedDevice(device) {
+    return async function sendCommand(command) {
+        switch (command) {
+            case device.stateCommand:
+                return await localPing(device.address);
+            case device.offCommand:
+                if (await localPing(device.address) === "1") {
+                    return await device.turnOff();
+                }
+                return `${device.address} is already offline`;
+            case device.onCommand:
+                if (await localPing(device.address) === "1") {
+                    return `${device.address} is already online`;
+                }
+                return await device.turnOn();
+            default:
+                return device.invalid;
+        }
+    };
+}
+
 // Asks another Automate device (a Pi or the bedroom PC) for one of its routes and
 // answers its reply, by default what sits between its first and last "|" (the
 // serial replies), or with delimiter '' the whole reply:
@@ -327,6 +370,8 @@ module.exports = {
     callPicoText,
     sendPicoCode,
     callPiRoute,
+    tableDevice,
+    pingSwitchedDevice,
     RoomManager,
     sharedRoomStatus,
     forgetRoomStatus,

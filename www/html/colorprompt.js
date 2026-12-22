@@ -3,7 +3,7 @@
 // hex without the "#", throttled while dragging.
 
 import { hexToRgb, rgbToHex, rgbToHexFromStyle, hsvToRgb, rgbToHsv,
-    sendCmd, closeButtonTemplate, windowTitleTemplate } from './utils.js';
+    sendCmd, closeButtonTemplate, windowTitleTemplate, requestThrottle } from './utils.js';
 import { DEVICE_COLORS } from './opts.js';
 
 const PROMPT_ANCHOR_ID = 'color-popup';
@@ -64,7 +64,12 @@ class ColorPrompt {
     this.currentSaturation = 1;
     this.currentValue = 1;
     this.isDraggingMap = false;
-    this.lastCommandTime = 0;
+    // sends a colour at most once per THROTTLE_DELAY_MS, the newest always following
+    // (utils.js requestThrottle); a release flushes the one it is holding back
+    this.sendColor = requestThrottle(
+      hexString => this.onColorChangeCallback(hexString),
+      ColorPrompt.THROTTLE_DELAY_MS
+    );
     // kept so destroy() can take them off window
     this.boundUpdateMapPointer = this.updateMapPointer.bind(this);
     this.boundStopMapDrag = this.stopMapDrag.bind(this);
@@ -118,6 +123,7 @@ class ColorPrompt {
 
   // Clears the markup and its listeners; onClose is told once, after the markup has gone.
   destroy() {
+    this.sendColor.cancel();
     this.releaseDragListeners();
     this.anchorElement.innerHTML = '';
     this.anchorElement.style.display = 'none';
@@ -207,8 +213,8 @@ class ColorPrompt {
 
   // the slider was released: the resting value goes out even inside the throttle
   handleHueRelease(event) {
-    this.lastCommandTime = 0;
     this.handleHueInput(event);
+    this.sendColor.flush();
   }
 
   // a press on the map: follows the pointer until release
@@ -245,8 +251,8 @@ class ColorPrompt {
   // the map was released: the final colour goes out even inside the throttle
   stopMapDrag() {
     this.isDraggingMap = false;
-    this.lastCommandTime = 0;
     this.updateUIFromState(true);
+    this.sendColor.flush();
     this.releaseDragListeners();
   }
 
@@ -300,14 +306,8 @@ class ColorPrompt {
     this.hexLabelElement.innerText = labelText;
   }
 
-  // sends a colour at most once per THROTTLE_DELAY_MS
+  // hands a colour to the throttled sender, without its "#"
   dispatchColorCommand(hexString) {
-    const currentTime = Date.now();
-    const timeSinceLastCommand = currentTime - this.lastCommandTime;
-    if (timeSinceLastCommand < ColorPrompt.THROTTLE_DELAY_MS) {
-      return;
-    }
-    this.lastCommandTime = currentTime;
-    this.onColorChangeCallback(hexString.replace('#', ''));
+    this.sendColor(hexString.replace('#', ''));
   }
 }

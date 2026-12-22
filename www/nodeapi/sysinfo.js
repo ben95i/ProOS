@@ -12,6 +12,7 @@
 
 const os = require('os');
 const fsPromises = require('fs/promises');
+const { singleFlight } = require('./apiroutes');
 
 const ROUTE = '/api/sysinfo';
 // how long the CPU's use is measured over
@@ -31,9 +32,6 @@ const CPUINFO_MODEL_PATTERN = /^model name\s*:\s*(.+)$/m;
 const BOARD_MODEL_FILE = '/proc/device-tree/model';
 const UNKNOWN_CPU_MODELS = ['', 'unknown'];
 const PERCENT_SCALE = 100;
-
-// the read in progress, shared by every request that arrives while it runs
-let runningRead = null;
 
 /**
  * A file's text, or '' when it cannot be read.
@@ -193,14 +191,11 @@ async function readSystemInfo() {
  * Adds GET /api/sysinfo to the app.
  */
 function registerSysinfoRoutes(app) {
+    // the read in progress is shared by every request that arrives while it runs
+    const currentInfo = singleFlight(readSystemInfo);
     app.get(ROUTE, async (req, res) => {
         try {
-            if (!runningRead) {
-                runningRead = readSystemInfo().finally(() => {
-                    runningRead = null;
-                });
-            }
-            const systemInfo = await runningRead;
+            const systemInfo = await currentInfo();
             res.status(200).json(systemInfo);
         } catch (err) {
             res.status(500).json(`system info failed: ${err.message}`);

@@ -302,17 +302,3 @@
   background-color: var(--lanscan-off-color);
 }
 
-/* Close, Back and Refresh: the Disks window's row, each button an equal share of it */
-.lanscan__actions {
-  display: flex;
-  flex-shrink: 0;
-  gap: 12px;
-  padding: 5px 0 0 5px;
-}
-
-.button.lanscan__action {
-  flex: 1;
-  width: auto;
-  height: var(--window-button-height);
-  margin: 0;
-}

@@ -68,6 +68,19 @@ export async function fetchAnswer(url) {
   return answerText;
 }
 
+// Fetches a URL, never from the browser's cache, and answers its parsed JSON; an
+// error status throws HttpError. options as fetch()'s (method, headers, body).
+// requestJSON(apiURL('vms/status')) -> { updated, guests }
+export async function requestJSON(url, options = {}) {
+  const requestOptions = Object.assign({ cache: 'no-store' }, options);
+  const response = await fetch(url, requestOptions);
+  const answerText = await response.text();
+  if (!response.ok) {
+    throw new HttpError(response.status, answerText);
+  }
+  return JSON.parse(answerText);
+}
+
 // Sends a command to a route (commandURL()) and answers the parsed JSON, or null with
 // the failure reported. options.quiet logs it to the console only.
 // sendCmd('bedrm/hub', 'brtvon'); sendCmd('leds', 'brightness', '120')
@@ -337,18 +350,6 @@ export async function writeFile(file, text, folder = STORE_FOLDER) {
   return answer !== null && answer.ok === true;
 }
 
-// Writes a file and calls onSuccess(file) once taken; a failure is reported.
-// savePOST('pwd', 'secret', afterPOSTActions)
-export function savePOST(file, data, onSuccess) {
-  writeFile(file, data).then((sent) => {
-    if (sent !== true) {
-      reportFileFailure('saving the file');
-      return;
-    }
-    onSuccess(file);
-  });
-}
-
 // Hands a file to the browser to send as the page goes away, when ordinary requests
 // get cancelled. Answers only whether the browser accepted it; folder as fileURL()'s.
 export function sendFileBeacon(file, text, folder = STORE_FOLDER) {
@@ -357,6 +358,12 @@ export function sendFileBeacon(file, text, folder = STORE_FOLDER) {
 }
 
 //// text ////
+
+// Text from the server as markup that shows it as it is: 'a<b' -> 'a&lt;b'
+export function escapeText(text) {
+  const replacements = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return String(text).replace(/[&<>"']/g, character => replacements[character]);
+}
 
 // file text -> one entry per line, with the API's surrounding quotes dropped
 export function splitMenuData(data) {
@@ -398,12 +405,14 @@ export function isNumeric(value) {
     Number.isInteger(Number(value));
 }
 
-// cuts a name to length, marking that it was cut
+// A name cut to length, marking that it was cut; one that fits is kept whole:
+// boundedText('a very long filename.jpg', 17) -> 'a very long filen...'
 export function boundedText(name, limit) {
-  if (name.length >= limit) {
-    return `${name.substring(0, limit)}...`;
+  const text = String(name);
+  if (text.length <= limit) {
+    return text;
   }
-  return name;
+  return `${text.substring(0, limit)}...`;
 }
 
 // An uptime in seconds as its two largest units: 187200 -> '2 d 4 h', 300 -> '5 m'
@@ -963,14 +972,18 @@ export function sleep(ms) {
 export function requestThrottle(func, limit) {
   let lastFunc;
   let lastRan;
+  // the newest deferred call's arguments, for flush(), until a send clears them
+  let pendingArgs = null;
   const throttled = (...args) => {
     if (!lastRan) {
       func(...args);
       lastRan = Date.now();
     } else {
       clearTimeout(lastFunc);
+      pendingArgs = args;
       lastFunc = setTimeout(() => {
         if ((Date.now() - lastRan) >= limit) {
+          pendingArgs = null;
           func(...args);
           lastRan = Date.now();
         }
@@ -980,6 +993,18 @@ export function requestThrottle(func, limit) {
   throttled.cancel = () => {
     clearTimeout(lastFunc);
     lastFunc = undefined;
+    pendingArgs = null;
+  };
+  // sends the call the throttle is holding back now, if any
+  throttled.flush = () => {
+    if (pendingArgs === null) {
+      return;
+    }
+    clearTimeout(lastFunc);
+    const args = pendingArgs;
+    pendingArgs = null;
+    func(...args);
+    lastRan = Date.now();
   };
   return throttled;
 }
@@ -1495,9 +1520,6 @@ export class DragSort {
 }
 
 //// shared edit lock ////
-
-// the leading row older data files still carry, dropped when parsed
-export const LOCK_TAG = 'LOCK';
 
 const LOCK_EXPIRE_MS = 75000; // a lock left behind is ignored after this
 const LOCK_BEAT_MS = 15000;   // the owner re-stamps this often

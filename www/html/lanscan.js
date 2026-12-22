@@ -35,7 +35,7 @@ const LANSCAN_MESSAGE_ID = 'lanscan__message';
 // the Refresh button's label and the spinner standing in for its icon while a scan is read
 const LANSCAN_REFRESH = spinnerIds('lanscan__refresh');
 // the panel's three buttons, the Disks window's row (lanscan.css)
-const LANSCAN_BUTTON_CLASS = 'lanscan__action';
+const LANSCAN_BUTTON_CLASS = 'win-action';
 
 // the list's one line of text while it has no rows to show
 const LANSCAN_SCANNING_TEXT = 'Scanning...';
@@ -114,7 +114,7 @@ export function lanScannerTemplate() {
     <div class="lanscan__list scroll-bar-style" id="${LANSCAN_LIST_ID}">
       <div class="lanscan__message" id="${LANSCAN_MESSAGE_ID}"></div>
     </div>
-    <div class="lanscan__actions">
+    <div class="win-actions">
       ${closeButtonTemplate({
         buttonId: 'lanscan__btn-close',
         onClose: () => pressClose(),

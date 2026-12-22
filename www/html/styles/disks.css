@@ -10,6 +10,7 @@
    ellipsis. Every space is --disks-gap, and no text is smaller than --disks-text-size, a
    row's name. */
 
+/* the shared frame (.server_win, windows.css), wider and at a fixed height */
 #disks__prompt {
   --disks-gap: 10px;
   --disks-line-color: #4a4a52;
@@ -18,25 +19,14 @@
   --disks-off-color: #6f7075;
   /* every text's size: a row's name, and the least any text has */
   --disks-text-size: 16px;
-  display: flex;
-  flex-direction: column;
   /* 96vw of a phone's 490 px page, its border included, at least; disks.js sets the
      width its widest row needs, which these bound */
   width: 470px;
   min-width: min(470px, 96vw);
-  max-width: 96vw;
   /* the LAN Scanner's height (lanscan.css); dvh is the screen as it shows now */
   height: 79vh;
   height: 79dvh;
-  box-sizing: border-box;
-  padding: var(--window-title-top) var(--disks-gap) var(--disks-gap) var(--disks-gap);
   overflow: hidden;
-  color: #fff;
-}
-
-#disks__prompt > .win-title,
-.disks__actions {
-  flex-shrink: 0;
 }
 
 /* a window its opener gave a size (the backup wizard's drive view, disks.js frame): its
@@ -467,16 +457,3 @@
   color: var(--alert-red);
 }
 
-/* Close, Back and Refresh: the VMs window's row */
-.disks__actions {
-  display: flex;
-  gap: 12px;
-  padding: 5px 0 0 5px;
-}
-
-.button.disks__action {
-  flex: 1;
-  width: auto;
-  height: var(--window-button-height);
-  margin: 0;
-}

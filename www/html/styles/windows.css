@@ -1,0 +1,180 @@
+/* Automate: what the server windows share (winkit.js). The window frame (.server_win)
+   is the VMs / UPS / Disks / Status windows' column: the backup wizard's width, as tall
+   as its parts up to the space a prompt window may take (.prompt_win, main.css), past
+   which the body scrolls, every space --win-gap. Under the title sit the window's parts
+   (.win-body), then the Close / Back / Refresh row (.win-actions). A window's own sheet
+   draws its parts and may re-tune the variables on its own id. */
+
+.server_win {
+  /* every space in the window: its edge to its parts, the parts to each other */
+  --win-gap: 10px;
+  /* the backup wizard's window (backup.css) and the loading gauge's
+     (loadgauge.css --load-gauge-window-width), so the first read changes no width */
+  --win-width: 420px;
+  /* a note or reading under a value */
+  --win-sub-color: #a6a9ad;
+  /* the empty part of a small bar */
+  --win-track-color: #2a2a30;
+  /* the least any text has */
+  --win-text-size: 16px;
+  display: flex;
+  flex-direction: column;
+  width: var(--win-width);
+  max-width: 96vw;
+  height: auto;
+  padding: var(--window-title-top) var(--win-gap) var(--win-gap) var(--win-gap);
+  box-sizing: border-box;
+  color: #fff;
+}
+
+/* the title keeps its size while the body scrolls */
+.server_win > .win-title {
+  flex-shrink: 0;
+}
+
+/* each part reads left to right and sets its own size: main.css centres a prompt
+   window's text and gives every element the site's 22px */
+.win-body {
+  text-align: left;
+}
+
+/* the LAN Scanner's round indicator (winkit.js indicatorMarkup): green ok, yellow and
+   red with a ! inside */
+.win-ind {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  color: #fff;
+}
+
+.win-ind i {
+  font-size: 13px;
+}
+
+.win-ind--ok {
+  background-color: var(--green-ind);
+}
+
+.win-ind--warn {
+  background-color: var(--yellow-ind);
+  color: #000;
+}
+
+.win-ind--fail {
+  background-color: var(--alert-red);
+}
+
+/* A reading tile (the UPS and Status windows'): its icon and name over its value, a bar
+   and a note, bordered yellow or red by its tone. */
+.win-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  min-height: 112px;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background-color: var(--nav-menus-color);
+}
+
+.win-tile.is-warn {
+  border-color: var(--yellow-ind);
+}
+
+.win-tile.is-fail {
+  border-color: var(--alert-red);
+}
+
+.win-tile-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.win-tile-icon {
+  font-size: 19px;
+  color: var(--main-40-white);
+}
+
+.win-tile.is-warn .win-tile-icon,
+.win-tile.is-warn .win-tile-sub {
+  color: var(--yellow-ind);
+}
+
+.win-tile.is-fail .win-tile-icon,
+.win-tile.is-fail .win-tile-sub {
+  color: var(--alert-red);
+}
+
+.win-tile-name {
+  font-size: var(--win-text-size);
+  color: var(--win-sub-color);
+}
+
+.win-tile-value {
+  font-size: 26px;
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.win-tile-sub {
+  margin-top: auto;
+  font-size: var(--win-text-size);
+  line-height: 1.25;
+  color: var(--win-sub-color);
+}
+
+/* a tile's small bar (winkit.js miniBarMarkup), filled to its percent in the theme
+   colour, or green, yellow or red by its fill class */
+.win-minibar {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background-color: var(--win-track-color);
+}
+
+.win-minibar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background-color: var(--main-75-white);
+}
+
+.win-minibar.is-good > span {
+  background-color: var(--green-ind);
+}
+
+.win-minibar.is-warn > span {
+  background-color: var(--yellow-ind);
+}
+
+.win-minibar.is-fail > span {
+  background-color: var(--alert-red);
+}
+
+/* Close, Back and Refresh; also outside .server_win (the LAN Scanner panel, the backup
+   wizard), so it keeps its size itself while a body scrolls */
+.win-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+  padding: 5px 0 0 5px;
+}
+
+.button.win-action {
+  flex: 1;
+  width: auto;
+  height: var(--window-button-height);
+  margin: 0;
+}

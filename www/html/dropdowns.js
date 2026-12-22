@@ -235,10 +235,13 @@ export const SLIDER_MS = 120;
 // The icons a slider's thumb shows (addThumbIcon() in utils.js), the low one on the
 // bottom half of its range and the high one from halfway up, and the off one, if given, at
 // level 0. Every brightness slider (the lamps, the bed, the Pixels, the thermostat's
-// backlight) shows the bulbs, struck through at 0.
+// backlight) shows the bulbs, struck through at 0. The twinkle icons are the main menu's
+// stars slider's: the stars struck through at no twinkling (icon-slash in dropdowns.css,
+// as the kit has no slashed stars), one star while gentle, sparkles when fast.
 export const SLIDER_ICONS = {
   brightness: { off: 'fad fa-lightbulb-slash', low: 'fad fa-lightbulb', high: 'fad fa-lightbulb-on' },
-  speed: { low: 'fad fa-turtle', high: 'fad fa-rabbit-fast' }
+  speed: { low: 'fad fa-turtle', high: 'fad fa-rabbit-fast' },
+  twinkle: { off: 'fad fa-stars icon-slash', low: 'fad fa-star', high: 'fad fa-sparkles' }
 };
 
 // The Pixels sliders, in the Control menu and in the Pixels window (pixels.js): their
@@ -266,6 +269,10 @@ const PIXELS_SLIDER_ROWS = {
 const throttledSliderSend = requestThrottle((route, command, level) => {
   sendCmd(route, command, level);
 }, SLIDER_MS);
+// a dragged setting slider ('chkslider') saves and applies at the same pace
+const throttledSettingSet = requestThrottle((setting, level) => {
+  setting.set(level);
+}, SLIDER_MS);
 
 // the switch a 'chk' row draws
 const SETTING_SWITCH_WIDTH = '54px';
@@ -286,6 +293,7 @@ const ROW_BUILDERS = {
   'relaxstop': buildRelaxStopRow,
   'link': buildLinkRow,
   'chk': buildSettingRow,
+  'chkslider': buildSettingSliderRow,
   'slider': buildSliderRow,
   'slidercust': buildSliderRow,
   'subs': buildSubwooferRow,
@@ -440,6 +448,41 @@ function buildSettingRow(row) {
   });
   settingSwitch.activate();
   App.activeSwitches.push(settingSwitch);
+}
+
+// Slider row for a browser-side setting: the page supplies its read, write and thumb
+// icons (the bulbs when it names none), keyed by the first field, and nothing is sent.
+// The level, 0-255, is saved and applied while dragged, throttled, and once more on
+// release so the last one lands.
+function buildSettingSliderRow(row) {
+  const setting = callMenuHook('browserSetting', row.value);
+  if (!setting) {
+    return;
+  }
+  const slider = document.createElement('input');
+  slider.classList.add('slider-wide');
+  slider.type = 'range';
+  slider.min = SLIDER_MIN;
+  slider.max = SLIDER_MAX;
+  slider.value = setting.get();
+  slider.step = SLIDER_STEP;
+  slider.addEventListener('input', (event) => {
+    throttledSettingSet(setting, Number(event.target.value));
+  });
+  slider.addEventListener('change', (event) => {
+    throttledSettingSet.cancel();
+    setting.set(Number(event.target.value));
+  });
+  row.element.appendChild(slider);
+  row.element.classList.add('slider-wide_container');
+  row.element.classList.add('no-hover');
+  // a press on the slider must not close the menu it sits in
+  row.element.classList.add('nohide');
+  let thumbIcons = SLIDER_ICONS.brightness;
+  if (setting.icons) {
+    thumbIcons = setting.icons;
+  }
+  addThumbIcon(row.element, slider, thumbIcons);
 }
 
 // Slider row, at the first field's level, its thumb showing the bulbs, or a Pixels

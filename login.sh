@@ -41,7 +41,7 @@ CMD="$2"
 INIT_HOST="$3"
 
 ## names that are folders in the repo but not hosts
-DENIED_NAMES=("logon" "login" "rpi" "pico" "esp32" "wkst" "www" "router")
+DENIED_NAMES=("logon" "login" "rpi" "pico" "esp32" "kde" "wkst" "www" "router")
 
 ## commands given in place of a host name, handled by HANDLE_STANDALONE_COMMANDS
 STANDALONE_COMMANDS=("cmds" "clearkeys" "rmtmp")

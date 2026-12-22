@@ -5,7 +5,7 @@
 // Refresh under the box; Refresh reads the details again. Loaded on its first use by
 // mainmenu.js: openAboutWindow() opens it, closeAboutWindow() takes it down.
 
-import { apiURL, fetchAnswer, promptWindow, gridButtonTemplate, closeButtonTemplate,
+import { apiURL, requestJSON, promptWindow, gridButtonTemplate, closeButtonTemplate,
   windowTitleTemplate, registerListeners, showSpinner, singleFlight, uptimeText, sizeText,
   cpuShortName, EVEN_WINDOW_CLASS, TRIMMED_TEXT_CLASS } from './utils.js';
 import { spinnerIds } from './dropdowns.js';
@@ -160,9 +160,8 @@ async function readDetails(win) {
 }
 
 // the /api/sysinfo answer, parsed; an error status throws HttpError
-async function fetchDetails() {
-  const answerText = await fetchAnswer(apiURL(SYSINFO_ROUTE));
-  return JSON.parse(answerText);
+function fetchDetails() {
+  return requestJSON(apiURL(SYSINFO_ROUTE));
 }
 
 // Sets each row's value, and its full text as the row's tooltip.

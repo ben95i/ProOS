@@ -24,7 +24,6 @@ vzdump-*
 *.pub
 *.pdf
 .claude
-kde/snowleo/
 www/fontawesome/webfonts/
 www/mockups/
 unifi/

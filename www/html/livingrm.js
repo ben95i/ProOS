@@ -1,12 +1,11 @@
 // Automate - living room: button grid and the menus behind it (power menus, stereo volume
 // and inputs, More...: subwoofer gain, low cut, volume limiter).
 
-import { registerListeners, gridButtonTemplate, dropdownButtonTemplate,
-  isNumeric, menuRow, indicator } from './utils.js';
-import { volumeButtonsTemplate, volumeButtonListeners, registerVolumeButtons,
-  sendVolume } from './volctrl.js';
-import { powerButtonTemplate, powerListeners, spinnerIds, openDeviceMenu, showInputMenu,
+import { isNumeric, menuRow, indicator } from './utils.js';
+import { registerVolumeButtons, sendVolume } from './volctrl.js';
+import { spinnerIds, openDeviceMenu, showInputMenu,
   menuErrorRow, menuOfflineRow, INPUT_ICONS } from './dropdowns.js';
+import { roomGridTemplate, registerRoomGrid } from './roomgrid.js';
 
 // The room's API routes (nodeapi/livingrm.js), one per device below /api/livingrm/
 const ROOM_API_NAME = 'livingrm';
@@ -55,63 +54,40 @@ const HIFI_MORE_MENU = 'hfmoremenu';
 const VOLUME_STEP_DOWN_BUTTON = 'btn-vol-dwnc';
 const VOLUME_STEP_UP_BUTTON = 'btn-vol-upc';
 
+// The room's grid, one row per device (roomgrid.js), in grid order.
+const LIVING_ROOM_DEVICES = [
+  { kind: 'power', route: LAMP_ROUTE, cmd: 'wl1_dual', icon: 'fad fa-lamp-floor', label: 'Floor' },
+  { kind: 'power', route: DESKTOP_ROUTE, cmd: 'wkststate', icon: 'fad fa-desktop-alt', label: 'Desktop' },
+  { kind: 'power', route: CEILING_ROUTE, cmd: 'clr1', icon: 'fad fa-light-ceiling', label: 'Ceiling' },
+  { kind: 'sep' },
+  { kind: 'volume' },
+  { kind: 'sep' },
+  { kind: 'button',
+    template: { buttonId: VOLUME_STEP_DOWN_BUTTON, icon: 'fad fa-volume-down', label: '-5%' },
+    press: () => sendVolume(LIVING_ROOM_CONFIG, 'dwnc') },
+  { kind: 'power', route: STEREO_ROUTE, cmd: 'hifistate', icon: 'fad fa-speakers', label: 'Stereo' },
+  { kind: 'button',
+    template: { buttonId: VOLUME_STEP_UP_BUTTON, icon: 'fad fa-volume-up', label: '+5%' },
+    press: () => sendVolume(LIVING_ROOM_CONFIG, 'upc') },
+  { kind: 'sep' },
+  { kind: 'button',
+    template: { buttonId: 'btn-vol-display', icon: 'fad fa-volume-off fa-lg', label: 'Volume' },
+    press: () => sendVolume(LIVING_ROOM_CONFIG, 'display') },
+  { kind: 'dropdown',
+    template: { buttonId: 'btn-show-hifi-amp', buttonClass: 'btm-padding', icon: 'fad fa-sliders-v',
+      label: 'Inputs', ...spinnerIds(HIFI_INPUT_MENU), menuId: HIFI_INPUT_MENU },
+    press: () => showHiFiAmpInput() },
+  { kind: 'dropdown',
+    template: { buttonId: 'btn-show-hifi-more', buttonClass: 'btm-padding', icon: 'fad fa-list-music',
+      label: 'More...', ...spinnerIds(HIFI_MORE_MENU), menuId: HIFI_MORE_MENU },
+    press: () => showHiFiMoreMenu() }
+];
+
 // the room's button grid
 function livingRoomGridTemplate() {
-  return `
-<div>
-  ${powerButtonTemplate('wl1_dual', 'fad fa-lamp-floor', 'Floor')}
-  ${powerButtonTemplate('wkststate', 'fad fa-desktop-alt', 'Desktop')}
-  ${powerButtonTemplate('clr1', 'fad fa-light-ceiling', 'Ceiling')}
-  <p class="grid-sep"></p>
-  ${volumeButtonsTemplate(LIVING_ROOM_CONFIG.key)}
-  <p class="grid-sep"></p>
-  ${gridButtonTemplate({
-    buttonId: VOLUME_STEP_DOWN_BUTTON,
-    icon: 'fad fa-volume-down',
-    label: '-5%'
-  })}
-  ${powerButtonTemplate('hifistate', 'fad fa-speakers', 'Stereo')}
-  ${gridButtonTemplate({
-    buttonId: VOLUME_STEP_UP_BUTTON,
-    icon: 'fad fa-volume-up',
-    label: '+5%'
-  })}
-  <p class="grid-sep"></p>
-  ${gridButtonTemplate({
-    buttonId: 'btn-vol-display',
-    icon: 'fad fa-volume-off fa-lg',
-    label: 'Volume'
-  })}
-  ${dropdownButtonTemplate({
-    buttonId: 'btn-show-hifi-amp',
-    buttonClass: 'btm-padding',
-    icon: 'fad fa-sliders-v',
-    label: 'Inputs',
-    ...spinnerIds(HIFI_INPUT_MENU),
-    menuId: HIFI_INPUT_MENU
-  })}
-  ${dropdownButtonTemplate({
-    buttonId: 'btn-show-hifi-more',
-    buttonClass: 'btm-padding',
-    icon: 'fad fa-list-music',
-    label: 'More...',
-    ...spinnerIds(HIFI_MORE_MENU),
-    menuId: HIFI_MORE_MENU
-  })}
-</div>`;
+  return roomGridTemplate(LIVING_ROOM_CONFIG, LIVING_ROOM_DEVICES);
 }
-registerListeners({
-  ...powerListeners(DESKTOP_ROUTE, ['wkststate']),
-  ...powerListeners(LAMP_ROUTE, ['wl1_dual']),
-  ...powerListeners(CEILING_ROUTE, ['clr1']),
-  ...powerListeners(STEREO_ROUTE, ['hifistate']),
-  [VOLUME_STEP_DOWN_BUTTON]: () => sendVolume(LIVING_ROOM_CONFIG, 'dwnc'),
-  [VOLUME_STEP_UP_BUTTON]: () => sendVolume(LIVING_ROOM_CONFIG, 'upc'),
-  'btn-vol-display':       () => sendVolume(LIVING_ROOM_CONFIG, 'display'),
-  'btn-show-hifi-amp':     () => showHiFiAmpInput(),
-  'btn-show-hifi-more':    () => showHiFiMoreMenu()
-});
-registerListeners(volumeButtonListeners(LIVING_ROOM_CONFIG));
+registerRoomGrid(LIVING_ROOM_CONFIG, LIVING_ROOM_DEVICES);
 // the step buttons go red with the volume buttons in subwoofer mode
 registerVolumeButtons(LIVING_ROOM_CONFIG.key, [
   VOLUME_STEP_DOWN_BUTTON,

@@ -12,12 +12,10 @@
 // gauge (loadgauge.js) stands alone in the window, its title hidden. Temperatures are read in °C and shown in °F.
 // Loaded on demand by server.js; App.pveStatusWindow while open.
 
-import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
-  showSpinner, apiURL, windowTitleTemplate, uptimeText, sizeText,
-  cpuShortName, fahrenheitText } from './utils.js';
-import { removeDropdowns, spinnerIds } from './dropdowns.js';
-import { HttpError, reportError } from './error.js';
-import { LoadGauge, loadGaugeTemplate } from './loadgauge.js';
+import { apiURL, requestJSON, escapeText, uptimeText,
+  sizeText, cpuShortName, fahrenheitText } from './utils.js';
+import { serverStatusWindow, closeServerWindow, loadStates, toneClass, indicatorMarkup,
+  miniBarMarkup as sharedBarMarkup } from './winkit.js';
 
 //// settings ////
 
@@ -26,26 +24,20 @@ const WINDOW_ID = 'pvestatus__prompt';
 // the Status button's icon, before the window's title and on the loading gauge
 const WINDOW_ICON = 'fad fa-info';
 const WINDOW_TITLE = 'Status';
-const REFRESH_BUTTON = spinnerIds('pvestatus__refresh');
 const TILE_ID_PREFIX = 'pvestatus__tile-';
 const COLLAPSE_BUTTON_ID = 'pvestatus__collapse';
 
-// The loading gauge (loadgauge.js) until the first read lands: a read of about
-// LOAD_EXPECTED_MS fills two thirds of its bar, and one still waiting after LOAD_SLOW_MS
-// says the host is slow (it gives the public address up after 3 s)
-const LOAD_EXPECTED_MS = 1500;
-const LOAD_SLOW_MS = 5000;
-// each loading state's icon, word, line under the bar and tone
-const LOAD_STATES = {
-  asking:  { icon: WINDOW_ICON, word: 'Loading', line: 'Submitted status request to server' },
-  slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'Server is slow to answer' },
-  drawing: { icon: WINDOW_ICON, word: 'Loading', line: 'Processing the status request' },
-  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press refresh to try again', tone: 'failed' }
-};
+// the loading gauge's states until the first read lands (the host gives the public
+// address up after 3 s)
+const LOAD_STATES = loadStates(WINDOW_ICON, {
+  asking: 'Submitted status request to server',
+  slow: 'Server is slow to answer',
+  drawing: 'Processing the status request'
+});
 
 // how long a tile takes to grow into the tiles' area, or shrink back into its place
 const GROW_MS = 220;
-// the tiles' area's corner, as a tile's (ups.css .ups__tile)
+// the tiles' area's corner, as a tile's (windows.css .win-tile)
 const TILE_RADIUS = '9px';
 
 // memory this full or fuller draws its tile yellow
@@ -86,22 +78,11 @@ const PRODUCT_NAME = 'Proxmox VE';
 //// API ////
 
 // Reads the status (nodeapi/pvestatus.js), or throws HttpError.
-async function requestStatus() {
-  const response = await fetch(apiURL(STATUS_ROUTE), { cache: 'no-store' });
-  const answerText = await response.text();
-  if (!response.ok) {
-    throw new HttpError(response.status, answerText);
-  }
-  return JSON.parse(answerText);
+function requestStatus() {
+  return requestJSON(apiURL(STATUS_ROUTE));
 }
 
 //// text ////
-
-// Text from the host as markup that shows it as it is: 'a<b' -> 'a&lt;b'
-function escapeText(text) {
-  const replacements = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-  return String(text).replace(/[&<>"']/g, character => replacements[character]);
-}
 
 // a value from the host as escaped text, or NO_VALUE: (null) -> '--'
 function valueText(value) {
@@ -174,14 +155,6 @@ function toneText(tone, text) {
   return `<span class="pvestatus__${tone}">${text}</span>`;
 }
 
-// the class of a tile in a tone: 'warn' -> 'is-warn', 'ok' -> ''
-function toneClass(tone) {
-  if (tone === 'ok') {
-    return '';
-  }
-  return `is-${tone}`;
-}
-
 //// readings ////
 
 // The CPU package's temperature reading, or the hottest coretemp one, or null.
@@ -246,15 +219,12 @@ function statusSummary(status) {
 
 //// parts ////
 
-// the UPS window's small bar, filled to a percent: 'plain' in the theme colour, 'ok'
-// green, 'warn' yellow, 'fail' red. miniBarMarkup(72, 'warn')
+// The shared small bar (winkit.js), filled to a percent, by this window's tones:
+// 'plain' in the theme colour, 'ok' green, 'warn' yellow, 'fail' red.
+// miniBarMarkup(72, 'warn')
+const BAR_CLASSES = { plain: '', ok: 'is-good', warn: 'is-warn', fail: 'is-fail' };
 function miniBarMarkup(percent, tone) {
-  const barClasses = { plain: '', ok: 'is-good', warn: 'is-warn', fail: 'is-fail' };
-  let filledPercent = 0;
-  if (percent !== null) {
-    filledPercent = Math.min(Math.max(percent, 0), 100);
-  }
-  return `<span class="ups__minibar ${barClasses[tone]}"><span style="width: ${filledPercent}%"></span></span>`;
+  return sharedBarMarkup(percent, BAR_CLASSES[tone]);
 }
 
 // A temperature's bar: how far it is from 0 °C to its critical point (100 °C when the
@@ -295,15 +265,6 @@ function nameWithNote(name, note) {
 // the links
 function chipMarkup(lead, name, value, tone) {
   return `<div class="pvestatus__chip ${toneClass(tone)}">${lead}<span class="pvestatus__chip-name">${name}</span><span class="pvestatus__chip-value">${value}</span></div>`;
-}
-
-// the LAN Scanner's indicator in a tone, with a ! when it is not ok
-function indicatorMarkup(tone, extraClass = '') {
-  let mark = '';
-  if (tone !== 'ok') {
-    mark = '<i class="fas fa-exclamation"></i>';
-  }
-  return `<span class="ups__ind ups__ind--${tone} ${extraClass}">${mark}</span>`;
 }
 
 //// the tiles' faces ////
@@ -434,11 +395,11 @@ function tileMarkup(tile, face) {
     barMarkup = face.bar;
   }
   return `
-    <button type="button" class="ups__tile pvestatus__tile ${toneClass(face.tone)}" id="${TILE_ID_PREFIX}${tile.key}">
-      <span class="ups__tile-top"><i class="${tile.icon} ups__tile-icon"></i><span class="ups__tile-name">${tile.name}</span><i class="fas fa-expand-alt pvestatus__expand"></i></span>
-      <span class="ups__tile-value">${face.value}</span>
+    <button type="button" class="win-tile pvestatus__tile ${toneClass(face.tone)}" id="${TILE_ID_PREFIX}${tile.key}">
+      <span class="win-tile-top"><i class="${tile.icon} win-tile-icon"></i><span class="win-tile-name">${tile.name}</span><i class="fas fa-expand-alt pvestatus__expand"></i></span>
+      <span class="win-tile-value">${face.value}</span>
       ${barMarkup}
-      <span class="ups__tile-sub">${face.sub}</span>
+      <span class="win-tile-sub">${face.sub}</span>
     </button>`;
 }
 
@@ -683,7 +644,7 @@ function detailMarkup(key, status, summary) {
   };
   return `
     <div class="pvestatus__detail-head">
-      <i class="${tile.icon} ups__tile-icon"></i>
+      <i class="${tile.icon} win-tile-icon"></i>
       <span class="pvestatus__detail-name">${tile.name}</span>
       <span class="pvestatus__detail-summary">${detailSummary(key, status, summary)}</span>
       <button type="button" class="pvestatus__collapse" id="${COLLAPSE_BUTTON_ID}" aria-label="Back to the tiles"><i class="fas fa-compress-alt"></i></button>
@@ -693,128 +654,69 @@ function detailMarkup(key, status, summary) {
 
 //// window ////
 
-// Opens the window and starts reading the host. actions.onBack is its Back (server.js:
-// the options window's main panel): openPveStatusWindow({ onBack }).
+// Opens the window through the kit (winkit.js) and starts reading the host.
+// actions.onBack is its Back (server.js: the options window's main panel):
+// openPveStatusWindow({ onBack }).
 export function openPveStatusWindow(actions = {}) {
-  if (App.pveStatusWindow) {
-    return;
-  }
-  removeDropdowns();
-  const win = promptWindow(WINDOW_ID, `
-    ${windowTitleTemplate({ icon: WINDOW_ICON, text: WINDOW_TITLE })}
-    <div class="pvestatus__hero" id="pvestatus__hero">
-      <div class="pvestatus__brand">
-        ${PROXMOX_LOGO}
-      </div>
-      <div class="pvestatus__facts" id="pvestatus__facts"></div>
-    </div>
-    ${loadGaugeTemplate('pvestatus__gauge')}
-    <div class="pvestatus__tiles" id="pvestatus__tiles">
-      <div class="pvestatus__tile-grid" id="pvestatus__tile-grid"></div>
-      <div class="pvestatus__detail" id="pvestatus__detail" hidden></div>
-    </div>
-    <div class="ups__actions pvestatus__actions">
-      ${closeButtonTemplate({ buttonId: 'pvestatus__close', onClose: () => closePveStatusWindow(), buttonClass: 'ups__action' })}
-      ${gridButtonTemplate({ buttonId: 'pvestatus__back', icon: 'fad fa-arrow-left', buttonClass: 'ups__action' })}
-      ${gridButtonTemplate({
-        buttonId: 'pvestatus__refresh',
-        icon: 'fad fa-sync-alt',
-        buttonClass: 'ups__action',
-        ...REFRESH_BUTTON,
-        iconSpinner: true
-      })}
-    </div>
-  `);
-  const statusWin = {
-    win: win,
+  serverStatusWindow({
+    appSlot: 'pveStatusWindow',
+    windowId: WINDOW_ID,
+    prefix: 'pvestatus',
+    icon: WINDOW_ICON,
+    title: WINDOW_TITLE,
     onBack: actions.onBack,
-    hero: document.getElementById('pvestatus__hero'),
-    facts: document.getElementById('pvestatus__facts'),
-    tiles: document.getElementById('pvestatus__tiles'),
-    tileGrid: document.getElementById('pvestatus__tile-grid'),
-    detail: document.getElementById('pvestatus__detail'),
-    // the loading gauge, in the window's place until the first read lands
-    gauge: null,
-    refreshText: document.getElementById(REFRESH_BUTTON.textId),
-    refreshSpinner: document.getElementById(REFRESH_BUTTON.spinnerId),
-    // the last status read, or null
-    status: null,
-    // the key of the tile open over the others, or null
-    openTile: null,
-    reading: false,
-    closed: false,
-    // Escape shrinks an open tile back, while the window is open
-    onKey: event => {
-      if (event.key === 'Escape' && statusWin.openTile !== null) {
+    loadStates: LOAD_STATES,
+    read: requestStatus,
+    readWhat: "reading the host's status",
+    draw: statusWin => drawWindow(statusWin),
+    aboveGauge: `
+      <div class="pvestatus__hero" id="pvestatus__hero">
+        <div class="pvestatus__brand">
+          ${PROXMOX_LOGO}
+        </div>
+        <div class="pvestatus__facts" id="pvestatus__facts"></div>
+      </div>`,
+    bodyMarkup: `
+      <div class="pvestatus__tiles" id="pvestatus__tiles">
+        <div class="pvestatus__tile-grid" id="pvestatus__tile-grid"></div>
+        <div class="pvestatus__detail" id="pvestatus__detail" hidden></div>
+      </div>`,
+    gaugeParts: statusWin => [statusWin.hero, statusWin.body],
+    // the window's own parts and its Escape key, stashed on the kit window
+    onOpen: statusWin => {
+      statusWin.hero = document.getElementById('pvestatus__hero');
+      statusWin.facts = document.getElementById('pvestatus__facts');
+      statusWin.tiles = document.getElementById('pvestatus__tiles');
+      statusWin.tileGrid = document.getElementById('pvestatus__tile-grid');
+      statusWin.detail = document.getElementById('pvestatus__detail');
+      // the key of the tile open over the others, or null
+      statusWin.openTile = null;
+      // Escape shrinks an open tile back, while the window is open
+      statusWin.onKey = event => {
+        if (event.key === 'Escape' && statusWin.openTile !== null) {
+          closeTile(statusWin);
+        }
+      };
+      document.addEventListener('keydown', statusWin.onKey);
+    },
+    onClose: statusWin => {
+      document.removeEventListener('keydown', statusWin.onKey);
+    },
+    // with a tile open, Back only shrinks it
+    backHandled: statusWin => {
+      if (statusWin.openTile !== null) {
         closeTile(statusWin);
+        return true;
       }
-    }
-  };
-  App.pveStatusWindow = statusWin;
-  statusWin.gauge = new LoadGauge({
-    win: win,
-    gaugeId: 'pvestatus__gauge',
-    parts: [statusWin.hero, statusWin.tiles],
-    states: LOAD_STATES,
-    expectedMs: LOAD_EXPECTED_MS,
-    slowMs: LOAD_SLOW_MS
+      return false;
+    },
+    onButton: (statusWin, button) => pressButton(statusWin, button)
   });
-  onButtons(win, button => pressButton(statusWin, button));
-  document.addEventListener('keydown', statusWin.onKey);
-  readStatus(statusWin);
 }
 
 // Closes the window; a read under way lands nowhere.
 export function closePveStatusWindow() {
-  const statusWin = App.pveStatusWindow;
-  if (!statusWin) {
-    return;
-  }
-  App.pveStatusWindow = null;
-  statusWin.closed = true;
-  statusWin.gauge.destroy();
-  document.removeEventListener('keydown', statusWin.onKey);
-  statusWin.win.remove();
-}
-
-// Reads the host and draws it, Refresh's spinner turning meanwhile; a press while it
-// reads joins that read. Until a read lands the gauge follows it. A failed read is
-// reported and leaves what was drawn.
-async function readStatus(statusWin) {
-  if (statusWin.reading) {
-    return;
-  }
-  statusWin.reading = true;
-  showSpinner(statusWin.refreshText, statusWin.refreshSpinner, true);
-  if (statusWin.status === null) {
-    statusWin.gauge.start();
-  }
-  try {
-    statusWin.status = await requestStatus();
-  } catch (error) {
-    if (!statusWin.closed) {
-      reportError("reading the host's status", error);
-    }
-  }
-  statusWin.reading = false;
-  if (statusWin.closed) {
-    return;
-  }
-  showSpinner(statusWin.refreshText, statusWin.refreshSpinner, false);
-  drawGaugeAfterRead(statusWin);
-  drawWindow(statusWin);
-}
-
-//// loading gauge ////
-
-// After a read, while the gauge shows: no answer (Refresh tries again), or the status
-// drawing, which then takes its place.
-function drawGaugeAfterRead(statusWin) {
-  if (statusWin.status === null) {
-    statusWin.gauge.show('offline');
-    return;
-  }
-  statusWin.gauge.finish('drawing');
+  closeServerWindow('pveStatusWindow');
 }
 
 //// drawing ////
@@ -939,28 +841,14 @@ function closeTile(statusWin) {
   }).catch(() => {});
 }
 
-// One handler for the window's buttons: a tile, the collapse button, Back and Refresh.
+// The window's own buttons (the kit takes Back and Refresh): a tile opens its detail,
+// the collapse button shrinks it back.
 function pressButton(statusWin, button) {
   if (button.id.startsWith(TILE_ID_PREFIX)) {
     openTile(statusWin, button.id.slice(TILE_ID_PREFIX.length));
     return;
   }
-  switch (button.id) {
-    case COLLAPSE_BUTTON_ID:
-      closeTile(statusWin);
-      break;
-    case 'pvestatus__back':
-      if (statusWin.openTile !== null) {
-        closeTile(statusWin);
-        break;
-      }
-      closePveStatusWindow();
-      if (statusWin.onBack) {
-        statusWin.onBack();
-      }
-      break;
-    case 'pvestatus__refresh':
-      readStatus(statusWin);
-      break;
+  if (button.id === COLLAPSE_BUTTON_ID) {
+    closeTile(statusWin);
   }
 }

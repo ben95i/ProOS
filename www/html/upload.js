@@ -7,7 +7,7 @@
 
 import { html, makeElement, onButtons, base64URLSafeEncode, sleep,
   gridButtonTemplate, closeButtonTemplate, apiURL, windowTitleTemplate,
-  setWindowTitle, sizeText } from './utils.js';
+  setWindowTitle, sizeText, boundedText } from './utils.js';
 import { showPopup, reportException } from './error.js';
 
 const CHUNK_BYTES = 1024 * 1024;
@@ -65,11 +65,7 @@ function isBlockedType(name) {
 
 // a name cut to fit a row: shortName('a very long filename.jpg') -> 'a very long filen...'
 function shortName(name) {
-  const text = String(name);
-  if (text.length <= MAX_SHOWN_NAME) {
-    return text;
-  }
-  return `${text.substring(0, MAX_SHOWN_NAME)}...`;
+  return boundedText(name, MAX_SHOWN_NAME);
 }
 
 export default class Uploader {

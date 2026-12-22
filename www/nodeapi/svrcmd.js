@@ -39,9 +39,10 @@
 
 const fsPromises = require('fs/promises');
 const path = require('path');
-const { query, validationResult } = require('express-validator');
+const { query } = require('express-validator');
 const { runServerCommand } = require('./controller');
-const { API_TEXT_PATTERN } = require('./apiroutes');
+const { API_TEXT_PATTERN, badRequest } = require('./apiroutes');
+const { EventBroadcast, beginEventStream, writeLine } = require('./eventstream');
 const { STORE_DIR } = require('./ramdisk');
 
 //// settings ////
@@ -192,63 +193,26 @@ function isMark(fields, mark, command) {
 //// one run, shared ////
 
 /**
- * One run of a command on its output file, and the pages following it. Every
- * event sent is kept, so a page joining late is played them all before the
- * live ones. `ended` settles once the run is over, which a request waiting for
- * the file awaits.
+ * One run of a command on its output file, and the pages following it: an
+ * EventBroadcast (eventstream.js) whose finish() also frees the output file for
+ * its next run. `ended` settles once the run is over, which a request waiting
+ * for the file awaits.
  */
-class CommandRun {
+class CommandRun extends EventBroadcast {
     constructor(command, outputFile, commandArg) {
+        super();
         this.command = command;
         this.outputFile = outputFile;
         this.commandArg = commandArg;
-        this.lines = [];
-        this.viewers = new Set();
-        this.finished = false;
         this.ended = new Promise(resolve => {
             this.markEnded = resolve;
-        });
-    }
-
-    // Sends an event to every page following and keeps it for later ones.
-    // run.send({ type: 'text', text: 'detaching archive...\n' })
-    send(event) {
-        if (this.finished) {
-            return;
-        }
-        const line = JSON.stringify(event) + '\n';
-        this.lines.push(line);
-        for (const viewer of this.viewers) {
-            writeLine(viewer, line);
-        }
-    }
-
-    // Plays a page every event so far, then follows it with the live ones.
-    addViewer(res) {
-        for (const line of this.lines) {
-            writeLine(res, line);
-        }
-        if (this.finished) {
-            res.end();
-            return;
-        }
-        this.viewers.add(res);
-        res.on('close', () => {
-            this.viewers.delete(res);
         });
     }
 
     // Sends the last event, ends every page's stream and frees the output file
     // for its next run.
     finish(event) {
-        this.send(event);
-        this.finished = true;
-        for (const viewer of this.viewers) {
-            if (!viewer.writableEnded) {
-                viewer.end();
-            }
-        }
-        this.viewers.clear();
+        super.finish(event);
         if (activeRuns.get(this.outputFile) === this) {
             activeRuns.delete(this.outputFile);
         }
@@ -324,13 +288,6 @@ class CommandRun {
     }
 }
 
-// writes one event line to a page, unless its stream has ended
-function writeLine(res, line) {
-    if (!res.destroyed && !res.writableEnded) {
-        res.write(line);
-    }
-}
-
 // Starts a run on a free output file and marks the file as in use.
 function startRun(command, outputFile, commandArg) {
     const run = new CommandRun(command, outputFile, commandArg);
@@ -352,14 +309,7 @@ async function followCommand(req, res) {
     const outputFile = req.query.out;
     const commandArg = req.query.arg || '';
     let viewerGone = false;
-    res.writeHead(200, {
-        'Content-Type': 'application/x-ndjson',
-        'Cache-Control': 'no-store',
-        'X-Accel-Buffering': 'no'
-    });
-    if (res.socket) {
-        res.socket.setNoDelay(true);
-    }
+    beginEventStream(res);
     res.on('close', () => {
         viewerGone = true;
     });
@@ -389,15 +339,6 @@ async function followCommand(req, res) {
 }
 
 //// routes ////
-
-// answers the validation errors, or null when the request is good
-function badRequest(req, res) {
-    const errs = validationResult(req);
-    if (errs.isEmpty()) {
-        return null;
-    }
-    return res.status(400).json({ errors: errs.array() });
-}
 
 function registerSvrCmdRoutes(app) {
     app.get(ROUTE, [

@@ -260,6 +260,13 @@
   font-size: 16px;
 }
 
+/* A slash through a thumb icon (the stars slider at no twinkling): a stripe along the
+   glyph's top-left to bottom-right diagonal, as the icon kit has no slashed stars. */
+.slider-thumb-icon i.icon-slash {
+  background: linear-gradient(to top right,
+    transparent 44%, currentColor 44%, currentColor 56%, transparent 56%);
+}
+
 /* two sliders in a row (the Pixels brightness and speed) stand a little apart */
 .dd-content a.slider-wide_container + a.slider-wide_container {
   margin-top: 4px;

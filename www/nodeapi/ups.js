@@ -29,7 +29,8 @@
 //   500 when the host has not written it within STATUS_WAIT_MS
 
 const path = require('path');
-const { STORE_DIR, requestHostStatus } = require('./ramdisk');
+const { singleFlight } = require('./apiroutes');
+const { STORE_DIR, parseRows, requestHostStatus, registerStatusRoute } = require('./ramdisk');
 
 //// settings ////
 
@@ -40,9 +41,6 @@ const STATUS_COMMAND = 'ups_status';
 // apcaccess answers at once, and is given up on by the host after 10 s
 const STATUS_WAIT_MS = 15000;
 const STATUS_CHECK_MS = 150;
-
-// the status request awaited now, which later requests share; null while none is
-let statusRequest = null;
 
 //// parsing ////
 
@@ -170,8 +168,7 @@ function parseUps(fields) {
 function parseStatus(statusText) {
     const status = { updated: null, error: null, ups: null };
     const fieldsByName = new Map();
-    statusText.split('\n').forEach(line => {
-        const fields = line.split('|');
+    parseRows(statusText, fields => {
         const rowType = fields[0];
         if (rowType === 'UPDATED' && fields.length >= 2) {
             const updated = Number(fields[1]);
@@ -196,34 +193,20 @@ function parseStatus(statusText) {
 
 //// status ////
 
-// A new status from the host, shared by every request made while one is awaited.
-function currentStatus() {
-    if (statusRequest === null) {
-        statusRequest = requestHostStatus({
-            command: STATUS_COMMAND,
-            statusFile: STATUS_FILE,
-            parse: parseStatus,
-            waitMs: STATUS_WAIT_MS,
-            checkMs: STATUS_CHECK_MS,
-            what: "the UPS's status"
-        }).finally(() => {
-            statusRequest = null;
-        });
-    }
-    return statusRequest;
-}
+// a new status from the host, shared by every request made while one is awaited
+const currentStatus = singleFlight(() => requestHostStatus({
+    command: STATUS_COMMAND,
+    statusFile: STATUS_FILE,
+    parse: parseStatus,
+    waitMs: STATUS_WAIT_MS,
+    checkMs: STATUS_CHECK_MS,
+    what: "the UPS's status"
+}));
 
 //// routes ////
 
 function registerUpsRoutes(app) {
-    app.get(`${ROUTE}/status`, async (req, res) => {
-        try {
-            res.set('Cache-Control', 'no-store');
-            res.json(await currentStatus());
-        } catch (error) {
-            res.status(500).json(`UPS status failed: ${error.message}`);
-        }
-    });
+    registerStatusRoute(app, `${ROUTE}/status`, currentStatus, 'UPS status failed');
 }
 
 module.exports = { registerUpsRoutes };

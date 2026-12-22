@@ -40,7 +40,9 @@
 //   500 when the host has not written it within STATUS_WAIT_MS
 
 const path = require('path');
-const { STORE_DIR, requestHostStatus, numberOrNull, textOrNull } = require('./ramdisk');
+const { singleFlight } = require('./apiroutes');
+const { STORE_DIR, requestHostStatus, registerStatusRoute, parseRows,
+    numberOrNull, textOrNull } = require('./ramdisk');
 
 //// settings ////
 
@@ -55,9 +57,6 @@ const STATUS_CHECK_MS = 150;
 const TEMP_LOWEST = -40;
 const TEMP_HIGHEST = 150;
 const BYTES_PER_KB = 1024;
-
-// the status request awaited now, which later requests share; null while none is
-let statusRequest = null;
 
 //// parsing ////
 
@@ -220,44 +219,26 @@ function parseStatus(statusText) {
         processes: { cpu: [], memory: [] },
         packages: []
     };
-    statusText.split('\n').forEach(line => {
-        if (line !== '') {
-            parseRow(status, line.split('|'));
-        }
-    });
+    parseRows(statusText, fields => parseRow(status, fields));
     return status;
 }
 
 //// status ////
 
-// A new status from the host, shared by every request made while one is awaited.
-function currentStatus() {
-    if (statusRequest === null) {
-        statusRequest = requestHostStatus({
-            command: STATUS_COMMAND,
-            statusFile: STATUS_FILE,
-            parse: parseStatus,
-            waitMs: STATUS_WAIT_MS,
-            checkMs: STATUS_CHECK_MS,
-            what: "the host's status"
-        }).finally(() => {
-            statusRequest = null;
-        });
-    }
-    return statusRequest;
-}
+// a new status from the host, shared by every request made while one is awaited
+const currentStatus = singleFlight(() => requestHostStatus({
+    command: STATUS_COMMAND,
+    statusFile: STATUS_FILE,
+    parse: parseStatus,
+    waitMs: STATUS_WAIT_MS,
+    checkMs: STATUS_CHECK_MS,
+    what: "the host's status"
+}));
 
 //// routes ////
 
 function registerPveStatusRoutes(app) {
-    app.get(`${ROUTE}/status`, async (req, res) => {
-        try {
-            res.set('Cache-Control', 'no-store');
-            res.json(await currentStatus());
-        } catch (error) {
-            res.status(500).json(`Host status failed: ${error.message}`);
-        }
-    });
+    registerStatusRoute(app, `${ROUTE}/status`, currentStatus, 'Host status failed');
 }
 
 module.exports = { registerPveStatusRoutes };

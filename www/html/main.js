@@ -2,7 +2,7 @@
 // through one delegated click listener, and owns the page-level windows and teardown.
 // by Ben Provenzano III
 
-import { classDisplay, cleanString, base64URLSafeEncode, sendCmd,
+import { classDisplay, cleanString, base64URLSafeEncode, sendCmd, isNumeric,
   TIMEOUT_INTERVAL, setDisplayById, menuRow, registerListeners,
   dispatchRegisteredListener, gridButtonTemplate, closeButtonTemplate, dropdownButtonTemplate,
   GoToExtPage, onDemandModule, singleFlight, windowTitleTemplate, setWindowTitle } from './utils.js';
@@ -13,7 +13,7 @@ import { installWindowStack } from './winstack.js';
 import { LED_PI, SITE_NAME, PAGE_NAME, HOME_PAGE_URL, EXT_PAGES } from './opts.js';
 import { configureMenus, removeDropdowns, openDropdown, drawMenu,
   destroyActiveSwitches, beginMenuRequest, menuRequestCurrent,
-  showLedEffectMenu, showPowerMenu, sendLeds } from './dropdowns.js';
+  showLedEffectMenu, showPowerMenu, sendLeds, SLIDER_ICONS } from './dropdowns.js';
 import { LIVING_ROOM_CONFIG } from './livingrm.js';
 import { BEDROOM_CONFIG } from './bedrm.js';
 import { BATHROOM_CONFIG, closeBathroomSettings } from './bathrm.js';
@@ -149,7 +149,7 @@ function loadFeatures() {
   } else {
     piFeatures();
   }
-  App.starBackground = new AnimatedBackground('star-field', starsAnimationEnabled());
+  App.starBackground = new AnimatedBackground('star-field', starsTwinkleLevel());
   App.starBackground.activate();
   document.addEventListener('click', handleClicks);
   resetActivityTimer();
@@ -249,30 +249,37 @@ function handleClicks(event) {
   dispatchRegisteredListener(event.target);
 }
 
-//// stars animation setting ////
+//// stars twinkle setting ////
 
-// on unless explicitly "off", so a browser with nothing saved gets the animation
-function starsAnimationEnabled() {
-  return localStorage.getItem("stars-anim") !== "off";
+// the twinkle level's key, and where the slider starts with nothing saved:
+// halfway, the twinkling's written pace
+const STARS_LEVEL_KEY = 'stars-twinkle';
+const STARS_DEFAULT_LEVEL = 128;
+
+// the kept twinkle level 0-255, or the default
+function starsTwinkleLevel() {
+  const saved = localStorage.getItem(STARS_LEVEL_KEY);
+  if (saved !== null && isNumeric(saved)) {
+    return Number(saved);
+  }
+  return STARS_DEFAULT_LEVEL;
 }
 
-// saves the stars setting and applies it
-function setStarsAnimation(on) {
-  let saved = "off";
-  if (on === true) {
-    saved = "on";
-  }
-  localStorage.setItem("stars-anim", saved);
+// saves the twinkle level and applies it
+function setStarsTwinkleLevel(level) {
+  localStorage.setItem(STARS_LEVEL_KEY, String(level));
   if (App.starBackground) {
-    App.starBackground.setEnabled(on === true);
+    App.starBackground.setLevel(level);
   }
 }
 
-// Browser-side settings for 'chk' menu rows, by the name in the row's first column.
+// Browser-side settings for 'chk' and 'chkslider' menu rows, by the name in the row's
+// first column; a 'chkslider' setting also names its thumb's icons.
 const WWW_SETTINGS = {
   'stars': {
-    get: () => starsAnimationEnabled(),
-    set: (on) => setStarsAnimation(on)
+    get: () => starsTwinkleLevel(),
+    set: (level) => setStarsTwinkleLevel(level),
+    icons: SLIDER_ICONS.twinkle
   }
 };
 
@@ -998,6 +1005,9 @@ App.destroyAll = function() {
   clearPopupTimer();
   clearVolumePopupTimer();
   if (App.bookmarks) App.bookmarks.unloadBeacon();
+  // the lists' beacons go before dispose(): dispose() takes the lists' own pagehide
+  // listener down mid-dispatch, so that listener never runs from this event
+  if (App.lists) App.lists.handleUnload();
   destroyActiveSwitches();
   endService('roomSwipe', 'destroy');
   endService('roomStateManager', 'destroy');

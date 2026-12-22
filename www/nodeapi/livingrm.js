@@ -13,10 +13,10 @@
 // "lrXmit: out-of-range value", which the page's thermostat window reads.
 
 const {
-    DEVICE_ADDRESSES, isNumeric, splitByDelimiter, hasCommand, callPico, callPicoText,
-    sendPicoCode, callPiRoute, RoomManager, startScene, registerDeviceRoute
+    DEVICE_ADDRESSES, isNumeric, splitByDelimiter, callPico, callPicoText,
+    sendPicoCode, callPiRoute, tableDevice, pingSwitchedDevice, RoomManager, startScene,
+    registerDeviceRoute
 } = require('./rooms');
-const { localPing } = require('./ping');
 const { sendLedCommand } = require('./ledparser');
 
 // this room's routes start /api/livingrm/
@@ -57,13 +57,8 @@ const STEREO_CODES = {
 };
 
 // sendStereoCommand('hifistateon') -> the stereo's reply to its on code
-async function sendStereoCommand(command) {
-    if (!hasCommand(STEREO_CODES, command)) {
-        return INVALID_COMMAND;
-    }
-    const code = STEREO_CODES[command];
-    return await callPiRoute(DEVICE_ADDRESSES.lrxmit, 'serial/stereo', { code: code });
-}
+const sendStereoCommand = tableDevice(STEREO_CODES, INVALID_COMMAND, code =>
+    callPiRoute(DEVICE_ADDRESSES.lrxmit, 'serial/stereo', { code: code }));
 
 //// floor lamp ////
 
@@ -84,42 +79,37 @@ const LAMP_PICO_CODES = {
 const LAMP_LEVEL_SET = 'wl1_dual_set';
 const LAMP_LEVEL_PICO_COMMAND = "3";
 
+// the table's commands, each a fixed Pico command and value
+const sendLampCode = tableDevice(LAMP_PICO_CODES, INVALID_COMMAND, ([picoCommand, picoValue]) =>
+    callPico(DEVICE_ADDRESSES.lrmlamp1, picoCommand, picoValue));
+
 // sendLampCommand('wl1_dual') -> "1~128"; sendLampCommand('wl1_dual_set', '120')
 async function sendLampCommand(command, value = '') {
     if (command === LAMP_LEVEL_SET) {
         return await callPico(DEVICE_ADDRESSES.lrmlamp1, LAMP_LEVEL_PICO_COMMAND, value);
     }
-    if (!hasCommand(LAMP_PICO_CODES, command)) {
-        return INVALID_COMMAND;
-    }
-    const [picoCommand, picoValue] = LAMP_PICO_CODES[command];
-    return await callPico(DEVICE_ADDRESSES.lrmlamp1, picoCommand, picoValue);
+    return await sendLampCode(command);
 }
 
 //// desktop PC ////
 
-// The desktop's state is a ping; its on and off press the PC's power relay on the
-// LEDwall, only when the ping says the state would change.
-// sendDesktopCommand('wkststate') -> "1"
-async function sendDesktopCommand(command) {
-    const desktopAddress = DEVICE_ADDRESSES.desk;
-    switch (command) {
-        case "wkststate":
-            return await localPing(desktopAddress);
-        case "wkststateoff":
-            if (await localPing(desktopAddress) === "1") {
-                return await callPiRoute(DEVICE_ADDRESSES.lrxmit, 'pc-power/press');
-            }
-            return `${desktopAddress} is already offline`;
-        case "wkststateon":
-            if (await localPing(desktopAddress) === "1") {
-                return `${desktopAddress} is already online`;
-            }
-            return await callPiRoute(DEVICE_ADDRESSES.lrxmit, 'pc-power/press');
-        default:
-            return INVALID_COMMAND;
-    }
+// presses the PC's power relay on the LEDwall
+function pressDesktopPower() {
+    return callPiRoute(DEVICE_ADDRESSES.lrxmit, 'pc-power/press');
 }
+
+// The desktop's state is a ping; its on and off press the PC's power relay on the
+// LEDwall, only when the ping says the state would change (rooms.js).
+// sendDesktopCommand('wkststate') -> "1"
+const sendDesktopCommand = pingSwitchedDevice({
+    address: DEVICE_ADDRESSES.desk,
+    stateCommand: 'wkststate',
+    onCommand: 'wkststateon',
+    offCommand: 'wkststateoff',
+    turnOn: pressDesktopPower,
+    turnOff: pressDesktopPower,
+    invalid: INVALID_COMMAND
+});
 
 //// thermostat ////
 
@@ -154,13 +144,8 @@ const THERMOSTAT_PICO_CODES = {
 };
 
 // sendThermostatCommand('lr-thermo1_target_set', '71') -> "71"
-async function sendThermostatCommand(command, value = '') {
-    if (!hasCommand(THERMOSTAT_PICO_CODES, command)) {
-        return INVALID_COMMAND;
-    }
-    const codes = THERMOSTAT_PICO_CODES[command];
-    return await sendPicoCode(codes, DEVICE_ADDRESSES.lrthermo1, value, ERROR_PREFIX);
-}
+const sendThermostatCommand = tableDevice(THERMOSTAT_PICO_CODES, INVALID_COMMAND,
+    (codes, value) => sendPicoCode(codes, DEVICE_ADDRESSES.lrthermo1, value, ERROR_PREFIX));
 
 // The thermostat's one-line status has this many fields, the sensor state the
 // sixth and what the HVAC is doing the last:

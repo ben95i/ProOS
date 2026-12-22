@@ -14,12 +14,9 @@
 // each of its disks open to its SMART data.
 // Loaded on demand by server.js; App.disksWindow while open.
 
-import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
-  showSpinner, apiURL, windowTitleTemplate, sizeText, fahrenheit,
-  fahrenheitText } from './utils.js';
-import { removeDropdowns, spinnerIds } from './dropdowns.js';
-import { LoadGauge, loadGaugeTemplate } from './loadgauge.js';
-import { HttpError, reportError } from './error.js';
+import { apiURL, requestJSON, escapeText, sizeText,
+  fahrenheit, fahrenheitText } from './utils.js';
+import { serverStatusWindow, closeServerWindow, loadStates } from './winkit.js';
 
 //// settings ////
 
@@ -39,21 +36,17 @@ const LOW_SPACE_FRACTION = 0.1;
 // on a window given its size by its opener (openDisksWindow's frame)
 const FRAMED_CLASS = 'disks__prompt--framed';
 const LIST_ID = 'disks__list';
-const REFRESH_BUTTON = spinnerIds('disks__refresh');
 
-// The loading gauge (loadgauge.js) until the first read lands: a read of about
-// LOAD_EXPECTED_MS fills two thirds of its bar, and one still waiting after LOAD_SLOW_MS
-// says the drives are slow (smartctl may take 20 s on one, and the API gives up at 60 s)
+// The loading gauge's read is slower here (smartctl may take 20 s on one drive, and the
+// API gives up at 60 s); <count> is the drives' count
 const LOAD_EXPECTED_MS = 4000;
 const LOAD_SLOW_MS = 10000;
-// each loading state's icon, word, line under the bar and tone; <count> is the drives'
-// count
-const LOAD_STATES = {
-  asking:  { icon: WINDOW_ICON, word: 'Loading', line: 'Submitted request to read the drives' },
-  slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'The drives are slow to answer' },
-  drawing: { icon: WINDOW_ICON, word: 'Loading', line: 'Loading <count> drives' },
-  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press Refresh to try again', tone: 'failed' }
-};
+const LOAD_STATES = loadStates(WINDOW_ICON, {
+  asking: 'Submitted request to read the drives',
+  slow: 'The drives are slow to answer',
+  drawing: 'Loading <count> drives',
+  offline: 'Press Refresh to try again'
+});
 // A disk needs a look from these: a temperature at or over its kind's limit (°C), an
 // SSD worn this far (%)
 const HDD_HOT_CELSIUS = 50;
@@ -99,22 +92,11 @@ const HOURS_PER_MONTH = 730;
 
 // Reads the status: { updated, pools, datasets, filesystems, disks, snapshots }
 // (nodeapi/disks.js), or throws HttpError.
-async function requestStatus() {
-  const response = await fetch(apiURL(STATUS_ROUTE), { cache: 'no-store' });
-  const answerText = await response.text();
-  if (!response.ok) {
-    throw new HttpError(response.status, answerText);
-  }
-  return JSON.parse(answerText);
+function requestStatus() {
+  return requestJSON(apiURL(STATUS_ROUTE));
 }
 
 //// text ////
-
-// Text from the host as markup that shows it as it is: 'a<b' -> 'a&lt;b'
-function escapeText(text) {
-  const replacements = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-  return String(text).replace(/[&<>"']/g, character => replacements[character]);
-}
 
 // Whether a reading has something to show: not unknown and not exactly 0, which the
 // window leaves out (an error count's 0 is shown, as 0 is its reading).
@@ -1501,122 +1483,62 @@ function snapshotNode(snapshots, group, snapshot, now) {
 // px, { width, height }, which it keeps throughout, its loading gauge included:
 // openDisksWindow({ onBack }), openDisksWindow({ backupPool, frame, onBack, onClose })
 export function openDisksWindow(actions = {}) {
-  if (App.disksWindow) {
-    return;
-  }
-  removeDropdowns();
   const backupPool = actions.backupPool || null;
-  let titleMarkup = windowTitleTemplate({ icon: WINDOW_ICON, text: WINDOW_TITLE });
+  const frame = actions.frame || null;
+  let titleText = WINDOW_TITLE;
   if (backupPool !== null) {
-    titleMarkup = windowTitleTemplate({ icon: WINDOW_ICON, text: `${BACKUP_TITLE} ${backupPool.name}` });
+    titleText = `${BACKUP_TITLE} ${backupPool.name}`;
   }
-  const win = promptWindow(WINDOW_ID, `
-    ${titleMarkup}
-    ${loadGaugeTemplate('disks__gauge')}
-    <div class="disks__list scroll-bar-style" id="${LIST_ID}"></div>
-    <div class="disks__actions">
-      ${closeButtonTemplate({ buttonId: 'disks__close', onClose: () => closeFromButton(actions.onClose), buttonClass: 'disks__action' })}
-      ${gridButtonTemplate({ buttonId: 'disks__back', icon: 'fad fa-arrow-left', buttonClass: 'disks__action' })}
-      ${gridButtonTemplate({
-        buttonId: 'disks__refresh',
-        icon: 'fad fa-sync-alt',
-        buttonClass: 'disks__action',
-        ...REFRESH_BUTTON,
-        iconSpinner: true
-      })}
-    </div>
-  `);
-  const disksWin = {
-    win: win,
+  serverStatusWindow({
+    appSlot: 'disksWindow',
+    windowId: WINDOW_ID,
+    prefix: 'disks',
+    icon: WINDOW_ICON,
+    title: titleText,
     onBack: actions.onBack,
-    // the backup drive this view shows, or null for the Disks window
-    backupPool: backupPool,
-    // the size the opener gave the window, or null to fit it to its widest row
-    frame: actions.frame || null,
-    list: document.getElementById(LIST_ID),
-    // the loading gauge, in the window's place until the first read lands
-    gauge: null,
-    refreshText: document.getElementById(REFRESH_BUTTON.textId),
-    refreshSpinner: document.getElementById(REFRESH_BUTTON.spinnerId),
-    // the last status read, or null
-    status: null,
-    reading: false,
-    // the nodes pressed open or shut, against their default (nodeOpen())
-    turned: new Set(),
-    // what each opening row's button toggles, by the number in its id, filled as drawn
-    toggles: [],
-    closed: false
-  };
-  App.disksWindow = disksWin;
-  if (disksWin.frame !== null) {
-    win.classList.add(FRAMED_CLASS);
-    win.style.width = `${disksWin.frame.width}px`;
-    win.style.minWidth = '0';
-    win.style.height = `${disksWin.frame.height}px`;
-  }
-  disksWin.gauge = new LoadGauge({
-    win: win,
-    gaugeId: 'disks__gauge',
-    parts: [disksWin.list],
-    states: LOAD_STATES,
+    onClosed: actions.onClose,
+    loadStates: LOAD_STATES,
     expectedMs: LOAD_EXPECTED_MS,
     slowMs: LOAD_SLOW_MS,
-    keepSize: disksWin.frame !== null
+    read: requestStatus,
+    readWhat: 'reading the disks',
+    // the list must be the frame's own flex child, so it scrolls in the fixed height
+    bareBody: true,
+    bodyMarkup: `<div class="disks__list scroll-bar-style" id="${LIST_ID}"></div>`,
+    keepSize: frame !== null,
+    gaugeParts: disksWin => [disksWin.list],
+    // the window's own fields, stashed on the kit window
+    onOpen: disksWin => {
+      // the backup drive this view shows, or null for the Disks window
+      disksWin.backupPool = backupPool;
+      // the size the opener gave the window, or null to fit it to its widest row
+      disksWin.frame = frame;
+      disksWin.list = document.getElementById(LIST_ID);
+      // the nodes pressed open or shut, against their default (nodeOpen())
+      disksWin.turned = new Set();
+      // what each opening row's button toggles, by the number in its id, filled as drawn
+      disksWin.toggles = [];
+      if (frame !== null) {
+        disksWin.win.classList.add(FRAMED_CLASS);
+        disksWin.win.style.width = `${frame.width}px`;
+        disksWin.win.style.minWidth = '0';
+        disksWin.win.style.height = `${frame.height}px`;
+      }
+    },
+    gaugeFinish: disksWin => finishGauge(disksWin),
+    draw: disksWin => {
+      if (!disksWin.gauge.shown) {
+        fitWindowWidth(disksWin);
+      }
+      drawWindow(disksWin);
+    },
+    onButton: (disksWin, button) => pressButton(disksWin, button)
   });
-  onButtons(win, button => pressButton(disksWin, button));
-  readStatus(disksWin);
-}
-
-// Close: closes the window, then runs onClose when the opener gave one (the backup
-// wizard closes with its drive's view).
-function closeFromButton(onClose) {
-  closeDisksWindow();
-  if (onClose) {
-    onClose();
-  }
 }
 
 // Closes the window; a read under way lands nowhere.
 export function closeDisksWindow() {
-  const disksWin = App.disksWindow;
-  if (!disksWin) {
-    return;
-  }
-  App.disksWindow = null;
-  disksWin.closed = true;
-  disksWin.gauge.destroy();
-  disksWin.win.remove();
-}
-
-// Reads the status and draws it, Refresh's spinner turning meanwhile; a press while it
-// reads joins that read. Until a read lands the gauge follows it. A failed read is
-// reported and leaves what was drawn.
-async function readStatus(disksWin) {
-  if (disksWin.reading) {
-    return;
-  }
-  disksWin.reading = true;
-  showSpinner(disksWin.refreshText, disksWin.refreshSpinner, true);
-  if (disksWin.status === null) {
-    disksWin.gauge.start();
-  }
-  try {
-    disksWin.status = await requestStatus();
-  } catch (error) {
-    if (!disksWin.closed) {
-      reportError('reading the disks', error);
-    }
-  }
-  disksWin.reading = false;
-  if (disksWin.closed) {
-    return;
-  }
-  showSpinner(disksWin.refreshText, disksWin.refreshSpinner, false);
-  drawGaugeAfterRead(disksWin);
-  if (!disksWin.gauge.shown) {
-    fitWindowWidth(disksWin);
-  }
-  drawWindow(disksWin);
+  closeServerWindow('disksWindow');
 }
 
 // Widens the window to its widest row, measured with every node open so that opening one
@@ -1645,14 +1567,9 @@ function fitWindowWidth(disksWin) {
 
 //// loading gauge ////
 
-// After a read, while the gauge shows: no answer (Refresh tries again), or the drives
-// drawing, which then take its place, the window then fitted to its widest row.
-function drawGaugeAfterRead(disksWin) {
-  const status = disksWin.status;
-  if (status === null) {
-    disksWin.gauge.show('offline');
-    return;
-  }
+// Ends the gauge after a landed read (the kit's gaugeFinish): the drives drawing with
+// their count, the window then fitted to its widest row.
+function finishGauge(disksWin) {
   disksWin.gauge.finish('drawing', { count: drawnDiskCount(disksWin) }, () => {
     if (!disksWin.closed) {
       fitWindowWidth(disksWin);
@@ -1674,7 +1591,7 @@ function drawWindow(disksWin) {
   disksWin.list.scrollTop = scrollTop;
 }
 
-// One handler for the window's buttons: a row opens or shuts, Back and Refresh.
+// The window's own buttons (the kit takes Back and Refresh): a row opens or shuts.
 function pressButton(disksWin, button) {
   const buttonId = button.id;
   if (buttonId.startsWith('disks__row-')) {
@@ -1686,17 +1603,5 @@ function pressButton(disksWin, button) {
       disksWin.turned.add(toggledKey);
     }
     drawWindow(disksWin);
-    return;
-  }
-  switch (buttonId) {
-    case 'disks__back':
-      closeDisksWindow();
-      if (disksWin.onBack) {
-        disksWin.onBack();
-      }
-      break;
-    case 'disks__refresh':
-      readStatus(disksWin);
-      break;
   }
 }

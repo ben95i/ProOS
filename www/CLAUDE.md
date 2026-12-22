@@ -68,6 +68,7 @@ All menu code is in `dropdowns.js` (`styles/dropdowns.css`). Menus are filled fr
 | `slider` · `slidercust` | 0–255 / 1–255, the bulbs on the thumb (struck through at 0, dim on the bottom half, bright from halfway); sends `<command>_set` with the level as `?value=<n>` while sliding, throttled to `SLIDER_MS` (120 ms), the release value always last |
 | `on` · `off` · `pause` | Sends the row's command |
 | `chk` | A browser-side setting kept in `localStorage`; sends nothing |
+| `chkslider` | A browser-side setting kept in `localStorage`, drawn as a 0–255 slider with the setting's own thumb icons (the main menu's stars twinkle slider); sends nothing |
 | `room` | Switches room and restarts the room status |
 | `subs` | Turns the volume buttons into subwoofer controls |
 | `link` | Opens a URL |
@@ -445,7 +446,7 @@ Each feature bigger than a room button is its own module; anything two modules n
 | `roomswipe.js` · `roomstate.js` | `RoomSwipe` · `RoomStateManager` | Room selector; room status light |
 | `colorprompt.js` | `ColorPrompt` | Colour picker; `openColorPrompt()` for a device, `showColorPrompt()` for other callers (palette `DEVICE_COLORS` or the caller's) |
 | `switch.js` | `ToggleSwitch` | Draggable on / off switch |
-| `stars.js` | `AnimatedBackground` | Star field drawn once into repeating PNG tiles, with shooting stars as compositor animations, so no per-frame work and no canvas left on the page; paused when idle |
+| `stars.js` | `AnimatedBackground` | Star field drawn once into repeating PNG tiles, with a few stars twinkling as compositor opacity animations, so no per-frame work and no canvas left on the page; the main menu's stars slider (`chkslider`, `localStorage` `stars-twinkle`, default 128) sets the twinkle rate on a log scale, 0 none, with the stars growing and varying more in size past the middle, and it pauses when idle |
 | `weather.js` · `bookmarks.js` · `camera.js` | `WeatherWidget` · `Bookmarks` · `CameraView` | Top bar weather; bookmarks with an edit lock; doorway stream played 1 s behind live |
 | `lists.js` · `encrypt.js` | `Lists`, `ListStore` · `FileCrypt` | Lists window with per-list encryption. PBKDF2 (310,000 rounds) yields an AES-256-GCM key kept only in the tab, plus a verifier stored as `V1\|SALT\|ITERATIONS\|CHECK`; the key is never stored or sent |
 | `loadgauge.js` | `LoadGauge`, `loadGaugeTemplate` | The Server windows' shared loading gauge (see *Styling*) |

@@ -9,7 +9,7 @@
 
 const {
     DEVICE_ADDRESSES, isNumeric, splitByDelimiter, hasCommand, callPico, callPicoText,
-    sendPicoCode, RoomManager, startScene, registerDeviceRoute
+    sendPicoCode, tableDevice, RoomManager, startScene, registerDeviceRoute
 } = require('./rooms');
 
 // this room's routes start /api/bathrm/
@@ -90,6 +90,10 @@ async function readLightInTurn(commands) {
     return replies.join('~');
 }
 
+// the table's commands, each one Pico call (rooms.js tableDevice)
+const sendLightCode = tableDevice(LIGHT_PICO_CODES, `${ERROR_PREFIX}: invalid command`,
+    (codes, value) => sendPicoCode(codes, DEVICE_ADDRESSES.bthrlight1, value, ERROR_PREFIX));
+
 // sendLightCommand('bthr-light1_mainon') -> turns the main light on;
 // sendLightCommand('bthr-light1_accent_set', '128'). A "_set" value is checked by
 // sendPicoCode().
@@ -97,11 +101,7 @@ async function sendLightCommand(command, value = '') {
     if (hasCommand(LIGHT_MENU_READS, command)) {
         return await readLightInTurn(LIGHT_MENU_READS[command]);
     }
-    if (!hasCommand(LIGHT_PICO_CODES, command)) {
-        return `${ERROR_PREFIX}: invalid command`;
-    }
-    const codes = LIGHT_PICO_CODES[command];
-    return await sendPicoCode(codes, DEVICE_ADDRESSES.bthrlight1, value, ERROR_PREFIX);
+    return await sendLightCode(command, value);
 }
 
 // The bathroom is on while either light is on, whether motion or the website

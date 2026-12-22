@@ -40,9 +40,10 @@
 const fsPromises = require('fs/promises');
 const path = require('path');
 const express = require('express');
-const { param, query, validationResult } = require('express-validator');
+const { param, query } = require('express-validator');
+const { badRequest } = require('./apiroutes');
 const { RAM_DIR, STORE_DIR, LOCKS_DIR, readTextOrNull, triggerCommand,
-    numberOrNull } = require('./ramdisk');
+    numberOrNull, parseRows, registerStatusRoute } = require('./ramdisk');
 
 //// settings ////
 
@@ -97,8 +98,7 @@ async function runningJob() {
 //      free: 1319413953331, size: 3985729650688 }] }
 function parseStatus(statusText) {
     const status = { state: null, updated: null, pools: [] };
-    statusText.split('\n').forEach(row => {
-        const fields = row.trim().split('|');
+    parseRows(statusText, fields => {
         if (fields[0] === 'STATE') {
             status.state = fields[1];
         }
@@ -197,15 +197,6 @@ async function readLogChunk(requestedId, requestedOffset) {
 
 //// routes ////
 
-// answers the validation errors, or null when the request is good
-function badRequest(req, res) {
-    const errs = validationResult(req);
-    if (errs.isEmpty()) {
-        return null;
-    }
-    return res.status(400).json({ errors: errs.array() });
-}
-
 // Starts an action (see the route at the top).
 async function startAction(action, body) {
     const actionSpec = BACKUP_ACTIONS[action];
@@ -225,14 +216,7 @@ async function startAction(action, body) {
 }
 
 function registerBackupRoutes(app) {
-    app.get(`${ROUTE}/status`, async (req, res) => {
-        try {
-            res.set('Cache-Control', 'no-store');
-            res.json(await readStatus());
-        } catch (error) {
-            res.status(500).json(`backup status failed: ${error.message}`);
-        }
-    });
+    registerStatusRoute(app, `${ROUTE}/status`, readStatus, 'backup status failed');
 
     app.get(`${ROUTE}/log`, [
         query('id').optional().matches(/^[0-9]*$/),

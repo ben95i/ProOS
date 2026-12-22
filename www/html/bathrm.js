@@ -1,12 +1,13 @@
 // Automate - bathroom: button grid, the Accent and Ambient buttons' menus, and the Settings
 // window for the lights' motion sensor.
 
-import { registerListeners, gridButtonTemplate, closeButtonTemplate, dropdownButtonTemplate,
+import { registerListeners, gridButtonTemplate, closeButtonTemplate,
   cleanString, isNumeric, menuRow, indicator, promptWindow, onButtons, picoReplyError,
   picoRequestQueue, parsePicoNumber, readPicoLog,
   swatchesTemplate, markSwatches, windowTitleTemplate, setWindowTitle,
   SETTINGS_WINDOW_CLASS, PICO_REFUSED } from './utils.js';
 import { openDeviceMenu, inputMenuRows, removeDropdowns, spinnerIds } from './dropdowns.js';
+import { roomGridTemplate, registerRoomGrid } from './roomgrid.js';
 
 // The room's config. key names the room on the page; apiName its routes (its status at
 // /api/bathrm/status, its scenes below /api/bathrm/scenes/). No amp, so no volume target.
@@ -24,37 +25,27 @@ export const BATHROOM_CONFIG = {
 const BTHR_ACCENT_MENU = 'bthraccentmenu';
 const BTHR_MAIN_MENU = 'bthrmainmenu';
 
-// the room's button grid: the BathroomLight Pico's two lights (Accent, and Ambient for the main
-// light) and its Settings window
+// The room's grid, one row per device (roomgrid.js), in grid order: the BathroomLight
+// Pico's two lights (Accent, and Ambient for the main light) and its Settings window.
+const BATHROOM_DEVICES = [
+  { kind: 'dropdown',
+    template: { buttonId: 'btn-bthr-accent', icon: 'fad fa-lightbulb-on', label: 'Accent',
+      ...spinnerIds(BTHR_ACCENT_MENU), menuId: BTHR_ACCENT_MENU },
+    press: () => showAccentMenu() },
+  { kind: 'dropdown',
+    template: { buttonId: 'btn-bthr-main', icon: 'fad fa-light-ceiling', label: 'Ambient',
+      ...spinnerIds(BTHR_MAIN_MENU), menuId: BTHR_MAIN_MENU },
+    press: () => showMainMenu() },
+  { kind: 'button',
+    template: { buttonId: 'btn-bthr-settings', icon: 'fad fa-cog', label: 'Settings' },
+    press: () => bathroomSettingsPrompt() }
+];
+
+// the room's button grid
 function bathroomGridTemplate() {
-  return `
-<div>
-  ${dropdownButtonTemplate({
-    buttonId: 'btn-bthr-accent',
-    icon: 'fad fa-lightbulb-on',
-    label: 'Accent',
-    ...spinnerIds(BTHR_ACCENT_MENU),
-    menuId: BTHR_ACCENT_MENU
-  })}
-  ${dropdownButtonTemplate({
-    buttonId: 'btn-bthr-main',
-    icon: 'fad fa-light-ceiling',
-    label: 'Ambient',
-    ...spinnerIds(BTHR_MAIN_MENU),
-    menuId: BTHR_MAIN_MENU
-  })}
-  ${gridButtonTemplate({
-    buttonId: 'btn-bthr-settings',
-    icon: 'fad fa-cog',
-    label: 'Settings'
-  })}
-</div>`;
+  return roomGridTemplate(BATHROOM_CONFIG, BATHROOM_DEVICES);
 }
-registerListeners({
-  'btn-bthr-accent':   () => showAccentMenu(),
-  'btn-bthr-main':     () => showMainMenu(),
-  'btn-bthr-settings': () => bathroomSettingsPrompt()
-});
+registerRoomGrid(BATHROOM_CONFIG, BATHROOM_DEVICES);
 
 //// bathroom ////
 

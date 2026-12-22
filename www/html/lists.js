@@ -303,7 +303,7 @@ class ListStore {
     const found = new Map();
     this.rows(text).forEach(cols => {
       if (cols.length < 2 || !isNumeric(cols[0])) {
-        return; // not a list row (an old lock row lands here)
+        return; // not a list row
       }
       const listId = Number(cols[0]);
       if (cols[1] === ENC_MARK) {
@@ -662,6 +662,8 @@ class ListStore {
   }
 
   // Hands the lock back as the page goes away, or it stays held until the stamp expires.
+  // A page the browser restores from its back/forward cache reloads (main.js), so the
+  // lock is never taken again on this instance.
   releaseBeacon() {
     if (this.lock.owned !== true) {
       return false;
@@ -669,28 +671,9 @@ class ListStore {
     const handed = this.lock.sendFreeBeacon();
     if (handed === true) {
       this.lock.abandon();
-      // a page in the back/forward cache comes back; reclaim() undoes this
       this.readOnly = true;
     }
     return handed;
-  }
-
-  // takes the lock again after a back/forward cache restore
-  async reclaim() {
-    if (this.lock.owned === true) {
-      return true;
-    }
-    if (this.loaded !== true) {
-      return false; // nothing worth holding the lock for
-    }
-    const lockText = await this.lock.read();
-    if (await this.lock.claim(lockText)) {
-      this.readOnly = false;
-      this.lock.confirm();
-      return true;
-    }
-    this.readOnly = true;
-    return false;
   }
 
   // Writes anything unsaved and hands the lock back, one at a time.
@@ -774,13 +757,10 @@ export default class Lists {
     // Page level listeners for the instance's life; each checks the lock first.
     this.pageListeners = {
       hidden: () => this.handleHidden(),
-      unload: () => this.handleUnload(),
-      restore: (event) => this.handleRestore(event)
+      unload: () => this.handleUnload()
     };
     document.addEventListener('visibilitychange', this.pageListeners.hidden);
     window.addEventListener('pagehide', this.pageListeners.unload);
-    window.addEventListener('unload', this.pageListeners.unload);
-    window.addEventListener('pageshow', this.pageListeners.restore);
   }
 
   //// saving ////
@@ -794,24 +774,13 @@ export default class Lists {
   }
 
   // The page is being torn down: the browser is handed the list to finish. iOS Safari
-  // often skips this, and the lock expiring covers that.
+  // often skips this, and the lock expiring covers that. main.js calls this from
+  // App.destroyAll() on pagehide, before dispose() takes the listeners down.
   handleUnload() {
     // the list first, while the lock is held
     this.store.saveBeacon();
     // then the lock, or the next window opens read only
     this.store.releaseBeacon();
-  }
-
-  // A back/forward cache restore: the lock went back on the way out, so asks again.
-  async handleRestore(event) {
-    if (event.persisted !== true) {
-      return; // an ordinary load starts from nothing anyway
-    }
-    if (!this.isOpen()) {
-      return;
-    }
-    await this.store.reclaim();
-    this.render();
   }
 
   //// window lifecycle ////
@@ -904,8 +873,6 @@ export default class Lists {
   dispose() {
     document.removeEventListener('visibilitychange', this.pageListeners.hidden);
     window.removeEventListener('pagehide', this.pageListeners.unload);
-    window.removeEventListener('unload', this.pageListeners.unload);
-    window.removeEventListener('pageshow', this.pageListeners.restore);
     this.destroy();
   }
 

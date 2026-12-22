@@ -1,4 +1,4 @@
-/* Automate: the star field behind the page and the shooting stars over it. stars.js sizes
+/* Automate: the star field behind the page and the twinkling stars over it. stars.js sizes
    the field to the window and sets its two tiles as background images. */
 
 #star-field {
@@ -16,7 +16,7 @@
 }
 
 /* clipped to the window by the field it sits in */
-#shooting-star-layer {
+#twinkle-star-layer {
   position: absolute;
   top: 0;
   left: 0;
@@ -24,9 +24,12 @@
   height: 100%;
 }
 
-.shooting-star {
+/* A twinkling star's dot and glow, in the tint stars.js puts on its colour. Unseen until
+   its twinkle animates the opacity, and again between twinkles. */
+.twinkle-star {
   position: absolute;
-  top: 0;
-  left: 0;
-  display: block;
+  border-radius: 50%;
+  background-color: currentColor;
+  box-shadow: 0 0 3px currentColor;
+  opacity: 0;
 }

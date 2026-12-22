@@ -42,9 +42,10 @@
 //      { result: 'refused', reason }                  the reason, as a sentence
 
 const path = require('path');
-const { param, validationResult } = require('express-validator');
-const { STORE_DIR, triggerCommand, numberOrNull, textOrNull,
-    requestHostStatus } = require('./ramdisk');
+const { param } = require('express-validator');
+const { badRequest, singleFlight } = require('./apiroutes');
+const { STORE_DIR, triggerCommand, numberOrNull, textOrNull, parseRows,
+    requestHostStatus, registerStatusRoute } = require('./ramdisk');
 
 //// settings ////
 
@@ -68,8 +69,6 @@ const VM_ACTIONS = {
     stop:     { needs: 'running', fullOnly: true }
 };
 
-// the status request awaited now, which later requests share; null while none is
-let statusRequest = null;
 // the actions sent to the host whose job has not begun yet, by guest id:
 // 105 -> { action: 'start', requested: 1765200000000 }
 const queuedJobs = new Map();
@@ -102,8 +101,7 @@ function parseJob(jobFields) {
 //      uptime: 3600, cpus: 2, pveLock: null, job: null }] }
 function parseStatus(statusText) {
     const status = { updated: null, guests: [] };
-    statusText.split('\n').forEach(row => {
-        const fields = row.trim().split('|');
+    parseRows(statusText, fields => {
         if (fields[0] === 'UPDATED') {
             status.updated = numberOrNull(fields[1]);
         }
@@ -150,15 +148,8 @@ async function requestStatus() {
     return status;
 }
 
-// A new status (see requestStatus()), shared by every request made while one is awaited.
-function currentStatus() {
-    if (statusRequest === null) {
-        statusRequest = requestStatus().finally(() => {
-            statusRequest = null;
-        });
-    }
-    return statusRequest;
-}
+// a new status (see requestStatus()), shared by every request made while one is awaited
+const currentStatus = singleFlight(requestStatus);
 
 //// actions ////
 
@@ -248,24 +239,8 @@ async function startAction(action, guestId) {
 
 //// routes ////
 
-// answers the validation errors, or null when the request is good
-function badRequest(req, res) {
-    const errs = validationResult(req);
-    if (errs.isEmpty()) {
-        return null;
-    }
-    return res.status(400).json({ errors: errs.array() });
-}
-
 function registerVmRoutes(app) {
-    app.get(`${ROUTE}/status`, async (req, res) => {
-        try {
-            res.set('Cache-Control', 'no-store');
-            res.json(await currentStatus());
-        } catch (error) {
-            res.status(500).json(`VM status failed: ${error.message}`);
-        }
-    });
+    registerStatusRoute(app, `${ROUTE}/status`, currentStatus, 'VM status failed');
 
     app.post(`${ROUTE}/:action/:id`, [
         param('action').isIn(Object.keys(VM_ACTIONS)),

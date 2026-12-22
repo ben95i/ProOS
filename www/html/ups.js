@@ -9,11 +9,9 @@
 // stands in the tiles' place.
 // Loaded on demand by server.js; App.upsWindow while open.
 
-import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
-  showSpinner, apiURL, windowTitleTemplate, uptimeText } from './utils.js';
-import { removeDropdowns, spinnerIds } from './dropdowns.js';
-import { LoadGauge, loadGaugeTemplate } from './loadgauge.js';
-import { HttpError, reportError } from './error.js';
+import { apiURL, requestJSON, escapeText, uptimeText } from './utils.js';
+import { serverStatusWindow, closeServerWindow, loadStates, toneClass, indicatorMark,
+  miniBarMarkup } from './winkit.js';
 
 //// settings ////
 
@@ -21,20 +19,13 @@ const STATUS_ROUTE = 'api/ups/status';
 const WINDOW_ID = 'ups__prompt';
 const WINDOW_ICON = 'fad fa-car-battery';
 const WINDOW_TITLE = 'UPS Battery';
-const REFRESH_BUTTON = spinnerIds('ups__refresh');
 
-// The loading gauge (loadgauge.js) until the first read lands: a read of about
-// LOAD_EXPECTED_MS fills two thirds of its bar, and one still waiting after LOAD_SLOW_MS
-// says apcupsd is slow (the host gives up at 10 s)
-const LOAD_EXPECTED_MS = 1500;
-const LOAD_SLOW_MS = 5000;
-// each loading state's icon, word, line under the bar and tone
-const LOAD_STATES = {
-  asking:  { icon: WINDOW_ICON, word: 'Loading', line: 'Submitted request to APC daemon' },
-  slow:    { icon: 'fad fa-hourglass-half', word: 'Loading', line: 'APC daemon is slow to answer' },
-  drawing: { icon: WINDOW_ICON, word: 'Loading', line: 'Processing the APC request' },
-  offline: { icon: 'fad fa-wifi-slash', word: 'No answer', line: 'Press refresh to try again', tone: 'failed' }
-};
+// the loading gauge's states until the first read lands (the host gives up at 10 s)
+const LOAD_STATES = loadStates(WINDOW_ICON, {
+  asking: 'Submitted request to APC daemon',
+  slow: 'APC daemon is slow to answer',
+  drawing: 'Processing the APC request'
+});
 
 // The UPS's power in watts when it does not report NOMPOWER, for the load in watts: the
 // Smart-UPS SC620 is 620 VA, 390 W
@@ -62,33 +53,16 @@ const STATE_LOOKS = [
 ];
 // the banner while apcaccess gave no reading
 const NO_READING_LOOK = { word: 'No Reading', icon: 'fad fa-unlink', tone: 'fail' };
-// the indicator's inside per tone: a ! on yellow and red, nothing on green
-const INDICATOR_TEXT = {
-  ok: '',
-  warn: '<i class="fas fa-exclamation"></i>',
-  fail: '<i class="fas fa-exclamation"></i>'
-};
 
 //// API ////
 
 // Reads the status: { updated, error, ups } (nodeapi/ups.js), or throws
 // HttpError.
-async function requestStatus() {
-  const response = await fetch(apiURL(STATUS_ROUTE), { cache: 'no-store' });
-  const answerText = await response.text();
-  if (!response.ok) {
-    throw new HttpError(response.status, answerText);
-  }
-  return JSON.parse(answerText);
+function requestStatus() {
+  return requestJSON(apiURL(STATUS_ROUTE));
 }
 
 //// text ////
-
-// Text from the host as markup that shows it as it is: 'a<b' -> 'a&lt;b'
-function escapeText(text) {
-  const replacements = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-  return String(text).replace(/[&<>"']/g, character => replacements[character]);
-}
 
 // a reading with its unit, or NO_VALUE: (120.9, 'V') -> '120.9 V'
 function readingText(value, unit) {
@@ -173,14 +147,6 @@ function batteryIcon(charge) {
   return 'fad fa-battery-quarter';
 }
 
-// the class of a tile in a tone: 'warn' -> 'is-warn', 'ok' -> ''
-function toneClass(tone) {
-  if (tone === 'ok') {
-    return '';
-  }
-  return `is-${tone}`;
-}
-
 // whether a reading is at or under its shutdown point: (30, 35) -> true
 function atOrUnder(reading, limit) {
   if (reading === null || limit === null) {
@@ -199,28 +165,19 @@ function tileTemplate(tile) {
     barMarkup = tile.bar;
   }
   return `
-    <div class="ups__tile ${toneClass(tile.tone)}">
-      <div class="ups__tile-top"><i class="${tile.icon} ups__tile-icon"></i><span class="ups__tile-name">${tile.name}</span></div>
-      <div class="ups__tile-value">${tile.value}</div>
+    <div class="win-tile ${toneClass(tile.tone)}">
+      <div class="win-tile-top"><i class="${tile.icon} win-tile-icon"></i><span class="win-tile-name">${tile.name}</span></div>
+      <div class="win-tile-value">${tile.value}</div>
       ${barMarkup}
-      <div class="ups__tile-sub">${tile.sub}</div>
+      <div class="win-tile-sub">${tile.sub}</div>
     </div>`;
-}
-
-// A small bar filled to a percent, in a tone: miniBarMarkup(72, 'warn')
-function miniBarMarkup(percent, tone) {
-  let filledPercent = 0;
-  if (percent !== null) {
-    filledPercent = Math.min(Math.max(percent, 0), 100);
-  }
-  return `<span class="ups__minibar ${toneClass(tone)}"><span style="width: ${filledPercent}%"></span></span>`;
 }
 
 // The input voltage on its transfer band, the low to the high transfer point: a mark at
 // the reading, held at the band's ends, the band red while the input is outside it.
 function bandMarkup(ups, inputOut) {
   if (ups.loTrans === null || ups.hiTrans === null || ups.lineV === null) {
-    return miniBarMarkup(null, 'ok');
+    return miniBarMarkup(null, '');
   }
   const bandSpan = ups.hiTrans - ups.loTrans;
   const heldVolts = Math.min(Math.max(ups.lineV, ups.loTrans), ups.hiTrans);
@@ -319,11 +276,11 @@ function tilesMarkup(ups, nowMs) {
 
   return [
     tileTemplate({ icon: batteryIcon(ups.charge), name: 'Charge', value: readingText(ups.charge, '%'),
-      bar: miniBarMarkup(ups.charge, chargeBarTone), sub: chargeSub, tone: chargeTone }),
+      bar: miniBarMarkup(ups.charge, toneClass(chargeBarTone)), sub: chargeSub, tone: chargeTone }),
     tileTemplate({ icon: 'fad fa-hourglass-half', name: 'Runtime', value: timeLeftText,
       sub: runtimeSub, tone: runtimeTone }),
     tileTemplate({ icon: 'fad fa-tachometer-alt', name: 'Load', value: readingText(ups.load, '%'),
-      bar: miniBarMarkup(ups.load, loadTone), sub: loadSub, tone: loadTone }),
+      bar: miniBarMarkup(ups.load, toneClass(loadTone)), sub: loadSub, tone: loadTone }),
     tileTemplate({ icon: 'fad fa-plug', name: 'Input', value: readingText(ups.lineV, ' V'),
       bar: bandMarkup(ups, inputOut), sub: bandText, tone: inputTone }),
     tileTemplate({ icon: 'fad fa-outlet', name: 'Output', value: readingText(ups.outputV, ' V'),
@@ -353,19 +310,24 @@ function transfersMarkup(ups) {
 
 //// window ////
 
-// Opens the window and starts reading the UPS. actions.onBack is its Back (server.js:
-// the options window's main panel): openUpsWindow({ onBack }).
+// Opens the window through the kit (winkit.js) and starts reading the UPS.
+// actions.onBack is its Back (server.js: the options window's main panel):
+// openUpsWindow({ onBack }).
 export function openUpsWindow(actions = {}) {
-  if (App.upsWindow) {
-    return;
-  }
-  removeDropdowns();
-  const win = promptWindow(WINDOW_ID, `
-    ${windowTitleTemplate({ icon: WINDOW_ICON, text: WINDOW_TITLE })}
-    ${loadGaugeTemplate('ups__gauge')}
-    <div class="ups__body" id="ups__body">
+  serverStatusWindow({
+    appSlot: 'upsWindow',
+    windowId: WINDOW_ID,
+    prefix: 'ups',
+    icon: WINDOW_ICON,
+    title: WINDOW_TITLE,
+    onBack: actions.onBack,
+    loadStates: LOAD_STATES,
+    read: requestStatus,
+    readWhat: 'reading the UPS',
+    draw: upsWin => drawWindow(upsWin),
+    bodyMarkup: `
       <div class="ups__banner" id="ups__banner">
-        <span class="ups__ind" id="ups__ind"></span>
+        <span class="win-ind" id="ups__ind"></span>
         <div class="ups__banner-text">
           <span class="ups__banner-word" id="ups__banner-word"></span>
           <span class="ups__banner-sub" id="ups__banner-sub"></span>
@@ -376,96 +338,13 @@ export function openUpsWindow(actions = {}) {
       <div class="ups__foot" id="ups__foot">
         <i class="fad fa-exchange"></i>
         <span id="ups__foot-text"></span>
-      </div>
-    </div>
-    <div class="ups__actions">
-      ${closeButtonTemplate({ buttonId: 'ups__close', onClose: () => closeUpsWindow(), buttonClass: 'ups__action' })}
-      ${gridButtonTemplate({ buttonId: 'ups__back', icon: 'fad fa-arrow-left', buttonClass: 'ups__action' })}
-      ${gridButtonTemplate({
-        buttonId: 'ups__refresh',
-        icon: 'fad fa-sync-alt',
-        buttonClass: 'ups__action',
-        ...REFRESH_BUTTON,
-        iconSpinner: true
-      })}
-    </div>
-  `);
-  const upsWin = {
-    win: win,
-    onBack: actions.onBack,
-    body: document.getElementById('ups__body'),
-    // the loading gauge, in the window's place until the first read lands
-    gauge: null,
-    refreshText: document.getElementById(REFRESH_BUTTON.textId),
-    refreshSpinner: document.getElementById(REFRESH_BUTTON.spinnerId),
-    // the last status read, or null
-    status: null,
-    reading: false,
-    closed: false
-  };
-  App.upsWindow = upsWin;
-  upsWin.gauge = new LoadGauge({
-    win: win,
-    gaugeId: 'ups__gauge',
-    parts: [upsWin.body],
-    states: LOAD_STATES,
-    expectedMs: LOAD_EXPECTED_MS,
-    slowMs: LOAD_SLOW_MS
+      </div>`
   });
-  onButtons(win, button => pressButton(upsWin, button));
-  readStatus(upsWin);
 }
 
 // Closes the window; a read under way lands nowhere.
 export function closeUpsWindow() {
-  const upsWin = App.upsWindow;
-  if (!upsWin) {
-    return;
-  }
-  App.upsWindow = null;
-  upsWin.closed = true;
-  upsWin.gauge.destroy();
-  upsWin.win.remove();
-}
-
-// Reads the UPS and draws it, Refresh's spinner turning meanwhile; a press while it
-// reads joins that read. Until a read lands the gauge follows it. A failed read is
-// reported and leaves what was drawn.
-async function readStatus(upsWin) {
-  if (upsWin.reading) {
-    return;
-  }
-  upsWin.reading = true;
-  showSpinner(upsWin.refreshText, upsWin.refreshSpinner, true);
-  if (upsWin.status === null) {
-    upsWin.gauge.start();
-  }
-  try {
-    upsWin.status = await requestStatus();
-  } catch (error) {
-    if (!upsWin.closed) {
-      reportError('reading the UPS', error);
-    }
-  }
-  upsWin.reading = false;
-  if (upsWin.closed) {
-    return;
-  }
-  showSpinner(upsWin.refreshText, upsWin.refreshSpinner, false);
-  drawGaugeAfterRead(upsWin);
-  drawWindow(upsWin);
-}
-
-//// loading gauge ////
-
-// After a read, while the gauge shows: no answer (Refresh tries again), or the readings
-// drawing, which then take its place.
-function drawGaugeAfterRead(upsWin) {
-  if (upsWin.status === null) {
-    upsWin.gauge.show('offline');
-    return;
-  }
-  upsWin.gauge.finish('drawing');
+  closeServerWindow('upsWindow');
 }
 
 //// drawing ////
@@ -481,8 +360,8 @@ function drawWindow(upsWin) {
   const banner = document.getElementById('ups__banner');
   banner.className = `ups__banner ${toneClass(look.tone)}`;
   const indicator = document.getElementById('ups__ind');
-  indicator.className = `ups__ind ups__ind--${look.tone}`;
-  indicator.innerHTML = INDICATOR_TEXT[look.tone];
+  indicator.className = `win-ind win-ind--${look.tone}`;
+  indicator.innerHTML = indicatorMark(look.tone);
   document.getElementById('ups__banner-word').textContent = look.word;
   document.getElementById('ups__banner-time').textContent = clockText(status.updated);
   const bannerSub = document.getElementById('ups__banner-sub');
@@ -500,20 +379,5 @@ function drawWindow(upsWin) {
     document.getElementById('ups__foot-text').innerHTML = transfersMarkup(ups);
     tiles.style.display = '';
     foot.style.display = '';
-  }
-}
-
-// One handler for the window's buttons: Back and Refresh.
-function pressButton(upsWin, button) {
-  switch (button.id) {
-    case 'ups__back':
-      closeUpsWindow();
-      if (upsWin.onBack) {
-        upsWin.onBack();
-      }
-      break;
-    case 'ups__refresh':
-      readStatus(upsWin);
-      break;
   }
 }
