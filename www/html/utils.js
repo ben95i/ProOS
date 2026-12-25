@@ -83,7 +83,7 @@ export async function requestJSON(url, options = {}) {
 
 // Sends a command to a route (commandURL()) and answers the parsed JSON, or null with
 // the failure reported. options.quiet logs it to the console only.
-// sendCmd('bedrm/hub', 'brtvon'); sendCmd('leds', 'brightness', '120')
+// sendCmd('bedrm/hub', 'brlamp1on'); sendCmd('leds', 'brightness', '120')
 export async function sendCmd(route, command = '', value = '', options = {}) {
   const url = commandURL(route, command, value);
   try {
@@ -646,10 +646,11 @@ const THUMB_ICON_OFF_LEVEL = 0;
 const INPUT_VALUE_PROPERTY = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
 
 // Puts an icon on a wide slider's thumb, centred on it wherever it is dragged: the low
-// icon on the bottom half of the range, the high icon from halfway up, and the off icon,
-// if `icons` has one, at level 0. `container` is the slider's .slider-wide_container, which
-// the icon is placed in. The icon follows the slider while it is dragged and when code
-// sets its value.
+// icon on the bottom half of the range, the high icon from halfway up (or from the
+// fraction `icons.highFraction`, when given, as the stars slider's zones ask), and the
+// off icon, if `icons` has one, at level 0. `container` is the slider's
+// .slider-wide_container, which the icon is placed in. The icon follows the slider
+// while it is dragged and when code sets its value.
 // addThumbIcon(row, slider, { off: 'fad fa-lightbulb-slash', low: 'fad fa-lightbulb',
 //   high: 'fad fa-lightbulb-on' })
 export function addThumbIcon(container, slider, icons) {
@@ -667,8 +668,12 @@ export function addThumbIcon(container, slider, icons) {
       valueFraction = valueFromMin / sliderRange;
     }
     container.style.setProperty('--thumb-fraction', String(valueFraction));
+    let highFraction = THUMB_ICON_HIGH_FRACTION;
+    if (icons.highFraction !== undefined) {
+      highFraction = icons.highFraction;
+    }
     let iconClass = icons.low;
-    if (valueFraction >= THUMB_ICON_HIGH_FRACTION) {
+    if (valueFraction >= highFraction) {
       iconClass = icons.high;
     }
     const showsOff = icons.off && sliderLevel === THUMB_ICON_OFF_LEVEL;
@@ -1007,6 +1012,42 @@ export function requestThrottle(func, limit) {
     lastRan = Date.now();
   };
   return throttled;
+}
+
+// Sends a slider's levels in the order they were set, so an earlier one held up on the way
+// never lands after the last. Each command has one level on its way at a time; a level set
+// meanwhile waits for its answer, and a newer one takes its place.
+// const sendLevel = newestLevelSender(sendCmd); sendLevel('bedrm/pc', 'brpc_dual_set', '128')
+// sendLevel.drop('bedrm/pc', 'brpc_dual_set') forgets the level waiting, if any
+export function newestLevelSender(send) {
+  // 'route/command' -> { waitingLevel }, null when none waits, for each level on its way
+  const activeSends = new Map();
+  const sendLevel = async (route, command, level) => {
+    const sendKey = `${route}/${command}`;
+    const activeSend = activeSends.get(sendKey);
+    if (activeSend) {
+      activeSend.waitingLevel = level;
+      return;
+    }
+    const newSend = { waitingLevel: level };
+    activeSends.set(sendKey, newSend);
+    try {
+      while (newSend.waitingLevel !== null) {
+        const nextLevel = newSend.waitingLevel;
+        newSend.waitingLevel = null;
+        await send(route, command, nextLevel);
+      }
+    } finally {
+      activeSends.delete(sendKey);
+    }
+  };
+  sendLevel.drop = (route, command) => {
+    const activeSend = activeSends.get(`${route}/${command}`);
+    if (activeSend) {
+      activeSend.waitingLevel = null;
+    }
+  };
+  return sendLevel;
 }
 
 //// modules loaded on demand ////

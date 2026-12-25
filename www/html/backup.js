@@ -2077,7 +2077,7 @@ function drawLog(wizard) {
   }
   let logBox = document.getElementById('bkp__logbox');
   if (!logBox) {
-    logSlot.innerHTML = `<div class="popup-ctn bkp__logwrap"><textarea readonly spellcheck="false" class="pico-logbox bkp__logbox scroll-bar-style" id="bkp__logbox"></textarea></div>`;
+    logSlot.innerHTML = `<div class="popup-ctn bkp__logwrap"><textarea readonly spellcheck="false" class="console-logbox bkp__logbox scroll-bar-style" id="bkp__logbox"></textarea></div>`;
     logBox = document.getElementById('bkp__logbox');
   }
   // a read that brought no line draws nothing, as the wizard is drawn every second

@@ -18,7 +18,7 @@
 }
 
 /* the line of stages' and the gauge's box: the thermostat's read-out edge (main.css
-   textarea.pico-logbox, .popup-ctn textarea) */
+   textarea.console-logbox, .popup-ctn textarea) */
 .bkp__box {
   margin-bottom: var(--bkp-gap);
   padding: var(--bkp-gap);
@@ -540,7 +540,7 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
 /* Close, Back and Refresh: the boxes' full width, the first face level with their
    left edge and one gap under the box above (a .button's face sits 5 px up and left of
    its box), the last wall on their right edge */
-/* the log box: a Pico read-out's black and grey edge (main.css .pico-logbox), in a
+/* the log box: a console read-out's black and grey edge (main.css .console-logbox), in a
    wrapper with no padding of its own */
 .bkp__logwrap {
   margin-bottom: var(--bkp-gap);
@@ -620,7 +620,7 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
 }
 
 /* text sized here, and the least any text in the window has but the log's monospace
-   (main.css .pico-logbox): the * rule in main.css sets 22px on every element */
+   (main.css .console-logbox): the * rule in main.css sets 22px on every element */
 .bkp__small,
 .bkp__small * {
   font-size: var(--bkp-text-size);

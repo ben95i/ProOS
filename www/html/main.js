@@ -252,7 +252,7 @@ function handleClicks(event) {
 //// stars twinkle setting ////
 
 // the twinkle level's key, and where the slider starts with nothing saved:
-// halfway, the twinkling's written pace
+// halfway, full twinkling with the flying stars off
 const STARS_LEVEL_KEY = 'stars-twinkle';
 const STARS_DEFAULT_LEVEL = 128;
 

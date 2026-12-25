@@ -1,15 +1,16 @@
 //// Automate API - Bedroom ////
 //
 // The bedroom's devices, each on its own route (rooms.js, registerDeviceRoute):
-//   GET /api/bedrm/hub/<command>          the bedroom hub's relays (desk lamp, TV, Macs,
-//                                         RetroPi) and its temperature, over the
-//                                         Bedroom Pi's serial line
+//   GET /api/bedrm/hub/<command>          the bedroom hub's relays (desk lamp, Macs, RetroPi)
+//                                         and its temperature, over the Bedroom Pi's
+//                                         serial line
 //   GET /api/bedrm/bed/<command>[?value=] the bed's motor and LED strip
-//   GET /api/bedrm/pc/<command>           the bedroom PC: ping, wake-on-LAN, sleep
+//   GET /api/bedrm/pc/<command>[?value=]  the bedroom PC (ping, wake-on-LAN, sleep) and
+//                                         its display (power, brightness)
 //   GET /api/bedrm/amp/<command>          the amp, through the Bedroom Pi's own routes
 // and the relax sounds on the Bedroom Pi:
 //   GET /api/bedrm/relax/menu             the sounds as menu rows
-//   GET /api/bedrm/relax/play?sound=      plays one, turns the TV off, sleeps the PC
+//   GET /api/bedrm/relax/play?sound=      plays one and sleeps the PC with its display
 //   GET /api/bedrm/relax/stop             stops it
 // controller.js adds the room's status (/api/bedrm/status) and scenes
 // (/api/bedrm/scenes/<scene>) from BEDRM_ROOM. An unknown command answers
@@ -18,7 +19,7 @@
 const { execFile } = require('child_process');
 const util = require('util');
 const {
-    PROCESS_TIMEOUT, DEVICE_ADDRESSES, padOctet, processProgramError, hasCommand,
+    PROCESS_TIMEOUT, DEVICE_ADDRESSES, isNumeric, padOctet, processProgramError, hasCommand,
     callPiRoute, tableDevice, pingSwitchedDevice, RoomManager, forgetRoomStatus,
     startScene, registerDeviceRoute
 } = require('./rooms');
@@ -36,10 +37,6 @@ const INVALID_COMMAND = "brXmit: invalid command";
 // three digit status answer belongs to this device, and is left out for the
 // commands that do not read a status back.
 const HUB_CODES = {
-    brtv:            ["11033", "0"],
-    brtvoff:         ["11032"],
-    brtvon:          ["11031"],
-
     brlamp1:         ["10007", "0"],
     brlamp1on:       ["10002"],
     brlamp1off:      ["10001"],
@@ -103,7 +100,7 @@ async function sendHubCode(code, digit = '') {
     return decodeStatusDigit(reply, digit);
 }
 
-// sendHubCommand('brtvon') -> the hub's reply to the TV's on code
+// sendHubCommand('brlamp1on') -> the hub's reply to the desk lamp's on code
 const sendHubCommand = tableDevice(HUB_CODES, INVALID_COMMAND, ([code, digit]) =>
     sendHubCode(code, digit || ''));
 
@@ -144,9 +141,21 @@ async function bedroomHubStatus() {
 
 //// bedroom PC ////
 
-// Asks the bedroom PC to sleep, through its own API (brpc/config/nodeapi/controller.js)
+// The PC's own API (brpc/config/nodeapi/controller.js): its sleep, which puts the display
+// in standby first, turning the display on, and the display's brightness, 1-100 or 0 for
+// off (setting 0 puts it in standby, and any other level turns it on)
+const PC_SLEEP_ROUTE = 'pc/sleep';
+const PC_DISPLAY_ON_ROUTE = 'display/power/on';
+const PC_DISPLAY_BRIGHTNESS_ROUTE = 'display/brightness';
+
+// the page's sliders run 0-255, the display's brightness 0-100
+const PAGE_LEVEL_MAX = 255;
+const DISPLAY_LEVEL_MIN = 1;
+const DISPLAY_LEVEL_MAX = 100;
+
+// Asks the bedroom PC to sleep, its display in standby
 async function sleepBedroomPc() {
-    return await callPiRoute(DEVICE_ADDRESSES.brpc, 'pc/sleep');
+    return await callPiRoute(DEVICE_ADDRESSES.brpc, PC_SLEEP_ROUTE);
 }
 
 // Wakes the bedroom PC over the LAN: "OK", or the failure's text.
@@ -159,18 +168,128 @@ async function wakeBedroomPc() {
     }
 }
 
-// The PC's state is a ping; on wakes it over the LAN, off asks it to sleep, each
-// only when the ping says the state would change (rooms.js).
-// sendPcCommand('brpc') -> "1"
-const sendPcCommand = pingSwitchedDevice({
+// How long the menu waits for the display's brightness, in (ms). brpc answers the level it
+// last knew within 600 ms, so only a display it knows nothing of yet takes longer.
+const DISPLAY_ANSWER_LIMIT = 800;
+const DISPLAY_SLOW = "brXmit: display slow to answer";
+
+// The display's brightness from brpc: await readDisplayBrightness() -> "60", "0" while it
+// is off, or text when there is no answer in time. brpc finishes a read given up on here,
+// so the next one has its answer.
+async function readDisplayBrightness() {
+    let answerTimer = null;
+    const answerLimit = new Promise(resolve => {
+        answerTimer = setTimeout(() => resolve(DISPLAY_SLOW), DISPLAY_ANSWER_LIMIT);
+    });
+    const reading = callPiRoute(DEVICE_ADDRESSES.brpc, PC_DISPLAY_BRIGHTNESS_ROUTE, null, '');
+    const brightness = await Promise.race([reading, answerLimit]);
+    clearTimeout(answerTimer);
+    return brightness;
+}
+
+// True once the PC's display is on, which is a few seconds after a waking PC is back on
+// the network (brpc's display-wake.service)
+async function displayIsOn() {
+    const brightness = await readDisplayBrightness();
+    return isNumeric(brightness) && Number(brightness) > 0;
+}
+
+// How long the PC and its display may take to wake, and the PC to go to sleep, in (ms)
+const PC_WAKE_LIMIT = 60000;
+const PC_SLEEP_LIMIT = 30000;
+
+// The PC's state is a ping, or "waking" / "sleeping" while it changes; on wakes it over
+// the LAN, off asks it to sleep, each only when the state would change (rooms.js).
+// sendPcPowerCommand('brpc') -> "1"
+const sendPcPowerCommand = pingSwitchedDevice({
     address: DEVICE_ADDRESSES.brpc,
     stateCommand: 'brpc',
     onCommand: 'brpcon',
     offCommand: 'brpcoff',
     turnOn: wakeBedroomPc,
     turnOff: sleepBedroomPc,
+    wakeLimit: PC_WAKE_LIMIT,
+    sleepLimit: PC_SLEEP_LIMIT,
+    isReady: displayIsOn,
+    repeatTurnOn: true,
     invalid: INVALID_COMMAND
 });
+
+// The PC and its display, "state~level": the state is 1 while the PC is awake, whatever
+// its display does, and the level the display's brightness as the page's 0-255, 0 while it
+// is off. "1~153"; "1~0" awake with the display off; "1~", no level, awake with the
+// brightness not known, which the menu shows without a slider; "0~" asleep; "waking" or
+// "sleeping" while the PC changes.
+async function readPcAndDisplay() {
+    const pcState = await sendPcPowerCommand('brpc');
+    if (pcState === "0") {
+        return "0~";
+    }
+    if (pcState !== "1") {
+        return pcState;
+    }
+    const brightness = await readDisplayBrightness();
+    if (!isNumeric(brightness)) {
+        return "1~";
+    }
+    const brightnessFraction = Number(brightness) / DISPLAY_LEVEL_MAX;
+    const pageLevel = Math.round(brightnessFraction * PAGE_LEVEL_MAX);
+    return `1~${pageLevel}`;
+}
+
+// Turns the PC and its display on: wakes a sleeping PC, which turns its display on itself
+// as it wakes (brpc's display-wake.service), or turns on the display of one awake.
+async function turnOnPcAndDisplay() {
+    const pcState = await sendPcPowerCommand('brpc');
+    if (pcState === "1") {
+        return await callPiRoute(DEVICE_ADDRESSES.brpc, PC_DISPLAY_ON_ROUTE, null, '');
+    }
+    return await sendPcPowerCommand('brpcon');
+}
+
+// The page's 0-255 as the display's 0-100, where only 0 is 0, as 0 turns the display off:
+// displayLevel(153) -> 60; displayLevel(1) -> 1; displayLevel(0) -> 0
+function displayLevel(pageLevel) {
+    if (pageLevel === 0) {
+        return 0;
+    }
+    const levelFraction = pageLevel / PAGE_LEVEL_MAX;
+    const brightness = Math.round(levelFraction * DISPLAY_LEVEL_MAX);
+    return Math.max(brightness, DISPLAY_LEVEL_MIN);
+}
+
+// Sets the display's brightness from the page's 0-255: setPcBrightness('153') -> "60".
+// 0 turns the display off, leaving the PC awake, and any other level turns it on: brpc
+// does both.
+async function setPcBrightness(value) {
+    if (!isNumeric(value)) {
+        return "brXmit: non-numeric value";
+    }
+    const pageLevel = Number(value);
+    if (pageLevel < 0 || pageLevel > PAGE_LEVEL_MAX) {
+        return "brXmit: out-of-range value";
+    }
+    const brightness = displayLevel(pageLevel);
+    return await callPiRoute(DEVICE_ADDRESSES.brpc, PC_DISPLAY_BRIGHTNESS_ROUTE, { value: brightness }, '');
+}
+
+// PC commands: brpc_dual is the PC with its display (the page's TV menu), and any other
+// command the PC's power alone (sendPcPowerCommand).
+// sendPcCommand('brpc_dual') -> "1~153"; sendPcCommand('brpc_dual_set', '153') -> "60"
+async function sendPcCommand(command, value = '') {
+    switch (command) {
+        case 'brpc_dual':
+            return await readPcAndDisplay();
+        case 'brpc_dualon':
+            return await turnOnPcAndDisplay();
+        case 'brpc_dualoff':
+            return await sendPcPowerCommand('brpcoff');
+        case 'brpc_dual_set':
+            return await setPcBrightness(value);
+        default:
+            return await sendPcPowerCommand(command);
+    }
+}
 
 //// amp ////
 
@@ -203,12 +322,11 @@ async function relaxMenu() {
     return await callPiRoute(DEVICE_ADDRESSES.brpi, 'relax/menu', null, '');
 }
 
-// Plays a sound, turns the TV off and sleeps the PC, without waiting: playRelax('rain') -> "OK"
+// Plays a sound and sleeps the PC with its display, without waiting: playRelax('rain') -> "OK"
 function playRelax(sound) {
     return startScene([
         callPiRoute(DEVICE_ADDRESSES.brpi, 'relax/play', { sound: sound }),
-        sendHubCommand("brtvoff"),
-        sleepBedroomPc()
+        sendPcCommand("brpcoff")
     ]);
 }
 
@@ -221,10 +339,9 @@ async function stopRelax() {
 
 // Reads every bedroom device at once and answers { roomState, devices }.
 async function bedroomStatus() {
-    const [hubStates, bedLeds, tv, pc, amp] = await Promise.all([
+    const [hubStates, bedLeds, pc, amp] = await Promise.all([
         bedroomHubStatus(),
         sendBedCommand("bed_leds_sts"),
-        sendHubCommand("brtv"),
         sendPcCommand("brpc"),
         sendAmpCommand("ampstate")
     ]);
@@ -233,7 +350,6 @@ async function bedroomStatus() {
     room.addDevice('Bed Lights', bedLeds);
     room.addDevice('RetroPi TV', hubStates.retropi);
     room.addDevice('Vintage Macs', hubStates.brmacs);
-    room.addDevice('Bedroom TV', tv);
     room.addDevice('Bedroom PC', pc);
     room.addDevice('Audio System', amp);
     room.updateRoomState();
@@ -247,7 +363,6 @@ const BEDRM_SCENES = {
         sendHubCommand("brlamp1on"),
         sendHubCommand("retropion"),
         sendHubCommand("brmacson"),
-        sendHubCommand("brtvon"),
         sendPcCommand("brpcon"),
         sendAmpCommand("ampstateon")
     ]),
@@ -256,8 +371,7 @@ const BEDRM_SCENES = {
         sendHubCommand("brlamp1off"),
         sendHubCommand("retropioff"),
         sendHubCommand("brmacsoff"),
-        sendHubCommand("brtvoff"),
-        sleepBedroomPc(),
+        sendPcCommand("brpcoff"),
         sendAmpCommand("ampstateoff")
     ]),
     'lights-on': () => startScene([

@@ -98,8 +98,13 @@ function pressDesktopPower() {
     return callPiRoute(DEVICE_ADDRESSES.lrxmit, 'pc-power/press');
 }
 
-// The desktop's state is a ping; its on and off press the PC's power relay on the
-// LEDwall, only when the ping says the state would change (rooms.js).
+// How long the desktop may take to start or wake, and to go down, in (ms)
+const DESKTOP_WAKE_LIMIT = 120000;
+const DESKTOP_SLEEP_LIMIT = 60000;
+
+// The desktop's state is a ping, or "waking" / "sleeping" while it changes; its on and
+// off press the PC's power relay on the LEDwall, only when the state would change and
+// never twice for one change (rooms.js).
 // sendDesktopCommand('wkststate') -> "1"
 const sendDesktopCommand = pingSwitchedDevice({
     address: DEVICE_ADDRESSES.desk,
@@ -108,6 +113,8 @@ const sendDesktopCommand = pingSwitchedDevice({
     offCommand: 'wkststateoff',
     turnOn: pressDesktopPower,
     turnOff: pressDesktopPower,
+    wakeLimit: DESKTOP_WAKE_LIMIT,
+    sleepLimit: DESKTOP_SLEEP_LIMIT,
     invalid: INVALID_COMMAND
 });
 

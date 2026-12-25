@@ -2,7 +2,7 @@
 // from one table of device rows, so adding a device to a room is adding one row.
 //
 // A room module lists its grid as rows, in grid order:
-//   { kind: 'power', route: 'bedrm/hub', cmd: 'brtv', icon: 'fad fa-tv-retro', label: 'TV' }
+//   { kind: 'power', route: 'bedrm/hub', cmd: 'brlamp1', icon: 'fad fa-lamp-desk', label: 'Dresser' }
 //     a power menu button (powerButtonTemplate / showPowerMenu); route is the device's
 //     API route, cmd the command its menu reads
 //   { kind: 'volume' }  the room's volume cluster (volctrl.js), from the config's key

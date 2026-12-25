@@ -22,6 +22,9 @@
 // so it is sent twice: the second copy leaves the firmware's two frames the
 // same and shows the picture at once.
 //
+// At start the board's chip is restarted (Device::restartBoard()), so a fault a
+// reboot of the Pi left in its packet buffers is gone before the first frame.
+//
 // Idle, nothing is sent and the loop sleeps until a frame, a change of
 // brightness or the stop wakes it (FrameStore::wakeOutput()), with a timer only
 // for a fade frame, a send to try again or a board to look for. The board keeps
@@ -104,6 +107,7 @@ public:
         fadecandy::buildLutPackets(boardLayout.whitepoint, luminanceScaleFor(brightnessLevel), lutPackets);
         uint32_t seenSequence = 0;
 
+        device.restartBoard();
         while (isShutdownRequested() == false) {
             const SteadyClock::time_point wakeTime = nextWakeTime(SteadyClock::now());
             const bool isNewFrame = frameStore.waitForNewer(seenSequence, renderSource, wakeTime);

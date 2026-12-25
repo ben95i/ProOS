@@ -6,12 +6,17 @@
 /* #bthr__prompt is a settings window (.settings_win, main.css): centred on whole pixels,
    as wide as its three buttons. */
 
-/* the log or sensor read-out: double width, never wider than the screen, with the
-   thermostat window's 10px from its edge to the box */
+/* the log or sensor read-out: the HVAC Setup window's width (thermo.css: its 416px of
+   panels, 10px padding and 1px border each side), never wider than the screen, with that
+   window's 10px from its edge to the box. bthrShowPanel() holds it at the height the
+   settings had, and the read-out fills what the title leaves. */
 #bthr__prompt.bthr__prompt--wide {
-  width: 680px;
+  --bthr-wide-width: 438px;
+  width: var(--bthr-wide-width);
   max-width: 95vw;
   padding: 10px;
+  display: flex;
+  flex-direction: column;
 }
 
 /* The window's title (.win-title, groups.css) also shows a change or error for a few
@@ -99,11 +104,12 @@
 /* centred under the boxes */
 /* 18px above the buttons, as below them: a button's 8px margin plus the window's
    10px padding */
-/* a window column (.popup-ctn, main.css) cut down; hidden until Log or Sensor shows it.
-   Under the window's title, so 16px shorter than the 440px it was with its own title
-   inside, and the window keeps its height. */
+/* a window column (.popup-ctn, main.css) cut down; hidden until Log or Sensor shows it,
+   then filling the window under its title */
 .bthr__log {
   display: none;
-  height: 424px;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
   padding: 0;
 }

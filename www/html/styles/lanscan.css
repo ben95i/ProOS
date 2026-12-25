@@ -298,7 +298,3 @@
   color: var(--lanscan-off-color);
 }
 
-.lanscan__row.is-offline > .lanscan__logo {
-  background-color: var(--lanscan-off-color);
-}
-

@@ -1,5 +1,6 @@
-/* Automate: the star field behind the page and the twinkling stars over it. stars.js sizes
-   the field to the window and sets its two tiles as background images. */
+/* Automate: the star field behind the page, the twinkling stars over it and the warp
+   zone's flying stars. stars.js sizes the field to the window and sets its two tiles as
+   background images. */
 
 #star-field {
   position: fixed;
@@ -11,8 +12,19 @@
   overflow: hidden;
   pointer-events: none;
   background-color: #000;
+}
+
+/* The still field's tiles, on their own layer under the animated stars: stars.js fades
+   it away while the warp zone's flying stars run, so every star on screen moves. */
+#star-field-tiles {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
   background-position: 0 0;
   background-repeat: repeat;
+  transition: opacity 2s ease;
 }
 
 /* clipped to the window by the field it sits in */
@@ -24,12 +36,19 @@
   height: 100%;
 }
 
-/* A twinkling star's dot and glow, in the tint stars.js puts on its colour. Unseen until
-   its twinkle animates the opacity, and again between twinkles. */
-.twinkle-star {
+/* A twinkling or flying star's dot and glow, in the tint stars.js puts on its colour.
+   Unseen until its animation shows it, and again between runs. */
+.twinkle-star,
+.warp-star {
   position: absolute;
   border-radius: 50%;
   background-color: currentColor;
   box-shadow: 0 0 3px currentColor;
   opacity: 0;
+}
+
+/* a flying star sits on the window's centre, and its flight translates it outward */
+.warp-star {
+  left: 50%;
+  top: 50%;
 }

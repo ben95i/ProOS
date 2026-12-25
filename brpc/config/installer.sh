@@ -22,7 +22,7 @@ apt-get --yes update
 apt-get install -y --no-upgrade --ignore-missing dirmngr ca-certificates htop \
  apt-transport-https wget unzip gnupg rsync curl screen ethtool libdbus-1-dev \
  libdbus-glib-1-dev locales gnupg scrub binutils avahi-daemon kodi autofs \
- cifs-utils playerctl fastfetch vivaldi-stable
+ cifs-utils playerctl fastfetch vivaldi-stable ddcutil
 
 ## SSH Configuration
 cp -f $CFGDIR/sshd_config /etc/ssh/
@@ -55,6 +55,20 @@ rm -f /etc/triggerhappy/triggers.d/hotkeys.conf
 if systemctl list-unit-files triggerhappy.service > /dev/null 2>&1; then
   systemctl disable --now triggerhappy
 fi
+
+## Display Control (ddcutil, over the video cable's I2C lines)
+cp -f $CFGDIR/i2c-modules.conf /etc/modules-load.d/i2c.conf
+chmod 644 /etc/modules-load.d/i2c.conf
+chown root:root /etc/modules-load.d/i2c.conf
+modprobe i2c-dev
+cp -f $CFGDIR/display-wake.sh /usr/bin/
+chmod 755 /usr/bin/display-wake.sh
+chown root:root /usr/bin/display-wake.sh
+cp -f $CFGDIR/display-wake.service /etc/systemd/system/
+chmod 644 /etc/systemd/system/display-wake.service
+chown root:root /etc/systemd/system/display-wake.service
+systemctl daemon-reload
+systemctl enable display-wake
 
 ## Node.JS API Server
 apt-get install -y --no-upgrade nodejs npm
@@ -91,6 +105,16 @@ rm -f /etc/sudoers.d/www-perms
 sh -c "touch /etc/sudoers.d/www-perms"
 ## the API's sleep (controller.js), with its argument
 sh -c "echo \"www-data ALL=(root) NOPASSWD:/usr/bin/systemctl suspend\" >> /etc/sudoers.d/www-perms"
+## the API's display commands: state, brightness, on, standby
+sh -c "echo \"www-data ALL=(root) NOPASSWD:/usr/bin/timeout 10 /usr/bin/ddcutil --terse getvcp D6\" >> /etc/sudoers.d/www-perms"
+sh -c "echo \"www-data ALL=(root) NOPASSWD:/usr/bin/timeout 10 /usr/bin/ddcutil --terse getvcp 10\" >> /etc/sudoers.d/www-perms"
+sh -c "echo \"www-data ALL=(root) NOPASSWD:/usr/bin/timeout 10 /usr/bin/ddcutil --skip-ddc-checks --noverify setvcp D6 1\" >> /etc/sudoers.d/www-perms"
+sh -c "echo \"www-data ALL=(root) NOPASSWD:/usr/bin/timeout 10 /usr/bin/ddcutil --noverify setvcp D6 4\" >> /etc/sudoers.d/www-perms"
+## one rule per brightness level, as sudo-rs (Ubuntu's sudo) takes no wildcards in arguments
+## (level 0 is the display's standby, above)
+for brightnessLevel in $(seq 1 100); do
+  sh -c "echo \"www-data ALL=(root) NOPASSWD:/usr/bin/timeout 10 /usr/bin/ddcutil --noverify setvcp 10 $brightnessLevel\" >> /etc/sudoers.d/www-perms"
+done
 chown root:root /etc/sudoers.d/www-perms
 chmod u=rwx,g=rx,o=rx /etc/sudoers.d/www-perms
 chmod u=r,g=r,o= /etc/sudoers.d/www-perms

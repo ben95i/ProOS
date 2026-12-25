@@ -21,6 +21,7 @@
 //   fadecandy::PacketBlock framePackets = fadecandy::emptyFramePackets();
 //   framePacker.pack(frame.data(), frame.size(), framePackets);
 //   fadecandy::Device device;
+//   device.restartBoard();  // once, before the board is first opened
 //   if (device.tryOpen(now)) device.send(framePackets.data(), framePackets.size());
 
 #pragma once
@@ -139,6 +140,21 @@ public:
     // True while the board is open.
     bool isOpen() const { return deviceHandle != nullptr; }
 
+    // Restarts the board's chip, which starts it with its packet buffers clean;
+    // call once at start, before tryOpen(). Firmware 1.07 frees a buffer still in
+    // use each time USB sets it up again without a loss of power, as a reboot of
+    // a Pi that keeps its USB port powered does. A colour LUT sent later can then
+    // leave two packets sharing a buffer, and a dark gap sweeps along the LEDs
+    // until the chip restarts.
+    //
+    // The restart goes through the firmware update mode (DFU): the board is sent
+    // to its bootloader, which an empty update makes start the firmware again. No
+    // flash is written. It takes about a second, a few at most, and returns early
+    // on a shutdown before the board has left its firmware. With no board, or one
+    // that does not restart, it says so where it matters and tryOpen() carries on.
+    // A board an earlier run left in its bootloader is started again too.
+    void restartBoard();
+
     // When a closed board is next looked for by tryOpen().
     TimePoint nextOpenAttemptTime() const { return nextOpenTime; }
 
@@ -153,6 +169,22 @@ public:
     bool send(const uint8_t* bytes, size_t byteCount);
 
 private:
+    // Starts libusb when it is not yet; false, having said why, when it cannot.
+    bool startUsb();
+
+    // Waits up to `timeoutMs` for the product to be on USB and opens it; nullptr
+    // when it does not come, or with `endsOnShutdown` once a shutdown is asked
+    // for: waitForProduct(PRODUCT_ID, 3000, true)
+    libusb_device_handle* waitForProduct(uint16_t productId, int timeoutMs, bool endsOnShutdown);
+
+    // Sends a board running its firmware to its bootloader, and closes
+    // `boardHandle`. False, having said why, when it refused and so stays as it is.
+    bool enterBootloader(libusb_device_handle* boardHandle);
+
+    // Has an idle bootloader start the firmware, and closes `bootloaderHandle`.
+    // False, having said why, when it is not idle or does not take it.
+    bool leaveBootloader(libusb_device_handle* bootloaderHandle);
+
     // Releases and closes the board, saying why, to be looked for again later.
     void closeDevice(const char* reason);
 

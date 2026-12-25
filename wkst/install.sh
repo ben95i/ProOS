@@ -68,5 +68,14 @@ chown ben:ben /home/ben/.bashrc
 cp "$SCRIPT_DIR/toggle_split_screen.sh" /opt/scripts/toggle_split_screen.sh
 chmod +x /opt/scripts/toggle_split_screen.sh
 
+## No bouncing cursor for ben: set only when his klaunchrc has no value yet,
+## so a choice he makes in System Settings > Launch Feedback is kept.
+## The KDE config tools run as ben so the setting lands in his ~/.config.
+apt-get install -y --no-upgrade --ignore-missing libkf6config-bin
+bouncingSetting="$(runuser -u ben -- kreadconfig6 --file klaunchrc --group BusyCursorSettings --key Bouncing)"
+if [ -z "$bouncingSetting" ]; then
+    runuser -u ben -- kwriteconfig6 --file klaunchrc --group BusyCursorSettings --key Bouncing false
+fi
+
 echo "Complete, reboot system for changes to take effect."
 exit

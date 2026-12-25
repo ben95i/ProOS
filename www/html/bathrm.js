@@ -276,7 +276,7 @@ function bathroomSettingsPrompt() {
       </div>
     </div>
     <div class="popup-ctn bthr__log" id="bthr__log">
-      <textarea readonly class="scroll-bar-style pico-logbox" id="bthr__logbox" spellcheck="false"></textarea>
+      <textarea readonly class="scroll-bar-style console-logbox" id="bthr__logbox" spellcheck="false"></textarea>
       <div class="popup-actions settings-actions">
         ${closeButtonTemplate({
           buttonId: 'bthr__btn-logclose',
@@ -472,6 +472,14 @@ function bthrShowPanel(settingsWindow, name) {
   if (name === 'settings') {
     settingsDisplay = 'block';
     logDisplay = 'none';
+  }
+  // the log and sensor status keep the height the settings had (the window's, read
+  // before they swap), so the window only grows wider
+  if (name === 'settings') {
+    settingsWindow.win.style.height = '';
+  } else if (settingsWindow.panel === 'settings') {
+    const settingsHeight = settingsWindow.win.offsetHeight;
+    settingsWindow.win.style.height = `${settingsHeight}px`;
   }
   settingsWindow.settingsPanel.style.display = settingsDisplay;
   settingsWindow.logPanel.style.display = logDisplay;

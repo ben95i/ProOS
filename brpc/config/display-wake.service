@@ -1,0 +1,13 @@
+[Unit]
+Description=Turn the display on at boot and after a suspend
+# suspend.target is reached once the PC has woken; the sleep command (controller.js)
+# turned the display off, and not every display comes back with the picture
+After=suspend.target
+
+[Service]
+# started once the script runs, so a boot never waits for the display
+Type=exec
+ExecStart=/usr/bin/display-wake.sh
+
+[Install]
+WantedBy=multi-user.target suspend.target

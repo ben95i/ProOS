@@ -72,7 +72,6 @@ function showVolumePopup(volumePercent) {
 //// volume controls ////
 
 // the class a volume button carries while it controls the subwoofers
-// the class a volume button carries while it controls the subwoofers
 export const SUBWOOFER_CLASS = 'red_btn_menu';
 
 // The three buttons every amp room draws. suffix ends the button's id, and command

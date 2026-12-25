@@ -7,8 +7,11 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <thread>
 
 #include <libusb.h>
+
+#include "shutdownsignal.h"
 
 namespace fadecandy {
 
@@ -37,6 +40,29 @@ constexpr unsigned int SEND_TIMEOUT_MS = 100;
 // Range 1-50. Sends in a row that time out before the board is taken for wedged
 // and opened again.
 constexpr int MAX_FAILED_SENDS = 5;
+
+// The board's restart through its firmware update mode (USB DFU 1.1): the
+// bootloader's product, each side's DFU interface, and the requests used.
+constexpr uint16_t BOOTLOADER_PRODUCT_ID = 0x6082;
+constexpr int FIRMWARE_DFU_INTERFACE = 1;
+constexpr int BOOTLOADER_DFU_INTERFACE = 0;
+constexpr uint8_t DFU_REQUEST_OUT = 0x21;  // class request to an interface
+constexpr uint8_t DFU_REQUEST_IN = 0xA1;   // the same, with an answer
+constexpr uint8_t DFU_DETACH = 0;
+constexpr uint8_t DFU_DOWNLOAD = 1;
+constexpr uint8_t DFU_GET_STATUS = 3;
+constexpr uint8_t DFU_GET_STATE = 5;
+constexpr uint8_t DFU_STATE_IDLE = 2;
+constexpr uint16_t DFU_STATE_BYTES = 1;
+constexpr uint16_t DFU_STATUS_BYTES = 6;
+constexpr uint16_t DFU_DETACH_TIMEOUT_MS = 1000;
+// Range 100-300 ms. With PRODUCT_WAIT_MS it keeps a restart that a stop cannot
+// cut short under the 5 s systemd gives the stop.
+constexpr unsigned int DFU_REQUEST_TIMEOUT_MS = 300;
+// Range 1000-3000 ms. How long the board is waited for on USB, as its bootloader
+// and then as its firmware; each normally takes under a second to appear.
+constexpr int PRODUCT_WAIT_MS = 3000;
+constexpr int PRODUCT_POLL_MS = 50;
 
 constexpr int BYTES_PER_PIXEL = 3;
 
@@ -249,19 +275,151 @@ Device::~Device() {
     }
 }
 
+bool Device::startUsb() {
+    if (usbContext != nullptr) {
+        return true;
+    }
+    const int initResult = libusb_init(&usbContext);
+    if (initResult < 0) {
+        std::cerr << "fadecandy: libusb_init failed: " << libusb_error_name(initResult) << "\n";
+        usbContext = nullptr;
+        return false;
+    }
+    return true;
+}
+
+libusb_device_handle* Device::waitForProduct(uint16_t productId, int timeoutMs, bool endsOnShutdown) {
+    const TimePoint deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    libusb_device_handle* productHandle = libusb_open_device_with_vid_pid(usbContext, VENDOR_ID, productId);
+    while (productHandle == nullptr && std::chrono::steady_clock::now() < deadline) {
+        if (endsOnShutdown == true && isShutdownRequested() == true) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(PRODUCT_POLL_MS));
+        productHandle = libusb_open_device_with_vid_pid(usbContext, VENDOR_ID, productId);
+    }
+    return productHandle;
+}
+
+bool Device::enterBootloader(libusb_device_handle* boardHandle) {
+    const int claimResult = libusb_claim_interface(boardHandle, FIRMWARE_DFU_INTERFACE);
+    if (claimResult < 0) {
+        std::cerr << "fadecandy: cannot claim the board to restart it: " << libusb_error_name(claimResult) << "\n";
+        libusb_close(boardHandle);
+        return false;
+    }
+    const int detachResult =
+        libusb_control_transfer(boardHandle, DFU_REQUEST_OUT, DFU_DETACH, DFU_DETACH_TIMEOUT_MS,
+                                FIRMWARE_DFU_INTERFACE, nullptr, 0, DFU_REQUEST_TIMEOUT_MS);
+    libusb_release_interface(boardHandle, FIRMWARE_DFU_INTERFACE);
+    libusb_close(boardHandle);
+    // Only a stall is a refusal: after any other error the board may be on its
+    // way to the bootloader all the same, and must be brought back from it.
+    if (detachResult == LIBUSB_ERROR_PIPE) {
+        std::cerr << "fadecandy: the board refused a restart\n";
+        return false;
+    }
+    return true;
+}
+
+bool Device::leaveBootloader(libusb_device_handle* bootloaderHandle) {
+    int requestResult = libusb_claim_interface(bootloaderHandle, BOOTLOADER_DFU_INTERFACE);
+    if (requestResult < 0) {
+        std::cerr << "fadecandy: cannot claim the bootloader: " << libusb_error_name(requestResult) << "\n";
+        libusb_close(bootloaderHandle);
+        return false;
+    }
+
+    // A bootloader in any other state may be taking a firmware update, which an
+    // empty one would cut short.
+    unsigned char dfuState = 0;
+    requestResult = libusb_control_transfer(bootloaderHandle, DFU_REQUEST_IN, DFU_GET_STATE, 0,
+                                            BOOTLOADER_DFU_INTERFACE, &dfuState, DFU_STATE_BYTES,
+                                            DFU_REQUEST_TIMEOUT_MS);
+    const bool isIdle = (requestResult == DFU_STATE_BYTES) && (dfuState == DFU_STATE_IDLE);
+    if (isIdle == true) {
+        // The empty download ends the update with nothing written, and reading
+        // the status after it is what starts the firmware.
+        requestResult = libusb_control_transfer(bootloaderHandle, DFU_REQUEST_OUT, DFU_DOWNLOAD, 0,
+                                                BOOTLOADER_DFU_INTERFACE, nullptr, 0, DFU_REQUEST_TIMEOUT_MS);
+        if (requestResult >= 0) {
+            unsigned char dfuStatus[DFU_STATUS_BYTES] = {0};
+            requestResult = libusb_control_transfer(bootloaderHandle, DFU_REQUEST_IN, DFU_GET_STATUS, 0,
+                                                    BOOTLOADER_DFU_INTERFACE, dfuStatus, DFU_STATUS_BYTES,
+                                                    DFU_REQUEST_TIMEOUT_MS);
+        }
+    }
+    libusb_release_interface(bootloaderHandle, BOOTLOADER_DFU_INTERFACE);
+    libusb_close(bootloaderHandle);
+
+    if (requestResult < 0) {
+        std::cerr << "fadecandy: the bootloader did not start the firmware: " << libusb_error_name(requestResult)
+                  << "\n";
+        return false;
+    }
+    if (isIdle == false) {
+        std::cerr << "fadecandy: the bootloader is busy (state " << static_cast<int>(dfuState)
+                  << "), left as it is\n";
+        return false;
+    }
+    return true;
+}
+
+void Device::restartBoard() {
+    const bool isUsbStarted = startUsb();
+    if (isUsbStarted == false || isShutdownRequested() == true) {
+        return;
+    }
+
+    libusb_device_handle* bootloaderHandle =
+        libusb_open_device_with_vid_pid(usbContext, VENDOR_ID, BOOTLOADER_PRODUCT_ID);
+    if (bootloaderHandle == nullptr) {
+        libusb_device_handle* const boardHandle =
+            libusb_open_device_with_vid_pid(usbContext, VENDOR_ID, PRODUCT_ID);
+        if (boardHandle == nullptr) {
+            return;  // tryOpen() says so, and a board plugged in later starts clean
+        }
+        const bool isDetached = enterBootloader(boardHandle);
+        if (isDetached == false) {
+            return;
+        }
+        // From here a shutdown is not looked at until the firmware is started
+        // again, so a stop does not leave the board in its bootloader.
+        bootloaderHandle = waitForProduct(BOOTLOADER_PRODUCT_ID, PRODUCT_WAIT_MS, false);
+        if (bootloaderHandle == nullptr) {
+            std::cerr << "fadecandy: the board's bootloader did not appear, carrying on without a restart\n";
+            return;
+        }
+    }
+
+    const bool isStarted = leaveBootloader(bootloaderHandle);
+    if (isStarted == false || isShutdownRequested() == true) {
+        return;
+    }
+    libusb_device_handle* const restartedHandle = waitForProduct(PRODUCT_ID, PRODUCT_WAIT_MS, true);
+    if (isShutdownRequested() == true) {
+        if (restartedHandle != nullptr) {
+            libusb_close(restartedHandle);
+        }
+        return;
+    }
+    if (restartedHandle == nullptr) {
+        std::cerr << "fadecandy: the board has not come back from its restart yet\n";
+        return;
+    }
+    libusb_close(restartedHandle);
+    std::cerr << "fadecandy: restarted the board\n";
+}
+
 bool Device::tryOpen(TimePoint now) {
     if (deviceHandle != nullptr || now < nextOpenTime) {
         return false;
     }
     nextOpenTime = now + std::chrono::milliseconds(OPEN_RETRY_MS);
 
-    if (usbContext == nullptr) {
-        const int initResult = libusb_init(&usbContext);
-        if (initResult < 0) {
-            std::cerr << "fadecandy: libusb_init failed: " << libusb_error_name(initResult) << "\n";
-            usbContext = nullptr;
-            return false;
-        }
+    const bool isUsbStarted = startUsb();
+    if (isUsbStarted == false) {
+        return false;
     }
 
     libusb_device_handle* const openedHandle = libusb_open_device_with_vid_pid(usbContext, VENDOR_ID, PRODUCT_ID);

@@ -202,28 +202,129 @@ function tableDevice(table, invalid, act) {
     };
 }
 
-// A PC-style device driven by a ping and two actions: its state command answers the
-// ping ("1" online), and its on and off commands act (turnOn, turnOff) only when the
-// ping says the state would change, answering "<address> is already online" or
-// "… offline" otherwise. Any other command answers invalid.
+// What a PC-style device's state command answers, in place of the ping, from the moment
+// it is told to turn on or off until it has: pings alone would show it off for the
+// seconds it takes to wake, and on while it goes to sleep.
+const PC_WAKING = 'waking';
+const PC_SLEEPING = 'sleeping';
+
+// How long a PC's state read waits for its ping, in (sec). A PC that is on answers within
+// a few milliseconds, so this is how long one that is off takes to show as off. The on and
+// off commands wait the longer time of ping.js, as they act on the answer.
+const PC_STATE_PING_WAIT = "0.25";
+
+// how the calls below word a command that never reached its device
+const FAILED_REPLY = /^(commonAPIRequest|Command failed)/;
+
+// A PC-style device driven by a ping and two actions. Its state command answers "1"
+// online, "0" offline, or "waking" / "sleeping" from an on or off command until the PC
+// has done it, or its time is over (wakeLimit, sleepLimit, in ms), when the ping counts
+// again. The state is checked afresh each time it is asked for. Its on and off commands
+// act (turnOn, turnOff) only when the ping says the state would change, answering
+// "<address> is already online" (or offline, waking, sleeping) otherwise, so a power
+// button is never pressed twice for one change. Any other command answers invalid.
+// Optional: isReady, async () => true once a waking PC that answers its ping can be used;
+// repeatTurnOn, true to send turnOn again at each check while it wakes, for a turnOn that
+// is harmless to repeat and may get lost (wake-on-LAN while the PC is still going down).
 // pingSwitchedDevice({ address, stateCommand: 'brpc', onCommand: 'brpcon',
-//   offCommand: 'brpcoff', turnOn, turnOff, invalid: INVALID_COMMAND })
+//   offCommand: 'brpcoff', turnOn, turnOff, wakeLimit: 60000, sleepLimit: 30000,
+//   isReady, repeatTurnOn: true, invalid: INVALID_COMMAND })
 // -> async (command) => the reply
 function pingSwitchedDevice(device) {
+    // the change under way, { state: PC_WAKING or PC_SLEEPING, endsAt }, or null
+    let powerChange = null;
+    // the newest on or off command's check, which the next command and any state read
+    // wait for, so two commands at once never both act
+    let lastCheck = Promise.resolve();
+
+    // the change under way, or null once its time is over
+    function currentChange() {
+        if (powerChange !== null && Date.now() >= powerChange.endsAt) {
+            powerChange = null;
+        }
+        return powerChange;
+    }
+
+    // Notes a change as begun when the ping says the state would change, or answers why
+    // not: { change, refusal }, one of them null
+    async function beginChange(newState, limit) {
+        const isOnline = await localPing(device.address) === "1";
+        const runningChange = currentChange();
+        if (runningChange !== null && runningChange.state === newState) {
+            return { change: null, refusal: `${device.address} is already ${newState}` };
+        }
+        if (newState === PC_WAKING && isOnline) {
+            return { change: null, refusal: `${device.address} is already online` };
+        }
+        if (newState === PC_SLEEPING && !isOnline) {
+            return { change: null, refusal: `${device.address} is already offline` };
+        }
+        powerChange = { state: newState, endsAt: Date.now() + limit };
+        return { change: powerChange, refusal: null };
+    }
+
+    // Runs an on or off command: switchPower(PC_WAKING, device.wakeLimit, device.turnOn).
+    // One that did not reach the PC leaves no change behind.
+    async function switchPower(newState, limit, act) {
+        const check = lastCheck.then(() => beginChange(newState, limit));
+        lastCheck = check.catch(() => {});
+        const { change, refusal } = await check;
+        if (refusal !== null) {
+            return refusal;
+        }
+        const reply = await act();
+        const hasFailed = FAILED_REPLY.test(String(reply));
+        if (hasFailed && powerChange === change) {
+            powerChange = null;
+        }
+        return reply;
+    }
+
+    // True once the change under way is done, by the ping (and isReady for a waking PC)
+    async function changeIsDone(change, isOnline) {
+        if (change.state === PC_SLEEPING) {
+            return !isOnline;
+        }
+        if (!isOnline) {
+            return false;
+        }
+        if (device.isReady) {
+            return await device.isReady();
+        }
+        return true;
+    }
+
+    // the state command's answer: "1", "0", "waking" or "sleeping"
+    async function readState() {
+        await lastCheck;
+        const pingState = await localPing(device.address, PC_STATE_PING_WAIT);
+        const change = currentChange();
+        if (change === null) {
+            return pingState;
+        }
+        const isOnline = pingState === "1";
+        if (await changeIsDone(change, isOnline)) {
+            if (powerChange === change) {
+                powerChange = null;
+            }
+            return pingState;
+        }
+        const sendAgain = device.repeatTurnOn === true && change.state === PC_WAKING && !isOnline;
+        if (sendAgain) {
+            // not waited for: a failure only means the next check sends it again
+            device.turnOn().catch(() => {});
+        }
+        return change.state;
+    }
+
     return async function sendCommand(command) {
         switch (command) {
             case device.stateCommand:
-                return await localPing(device.address);
+                return await readState();
             case device.offCommand:
-                if (await localPing(device.address) === "1") {
-                    return await device.turnOff();
-                }
-                return `${device.address} is already offline`;
+                return await switchPower(PC_SLEEPING, device.sleepLimit, device.turnOff);
             case device.onCommand:
-                if (await localPing(device.address) === "1") {
-                    return `${device.address} is already online`;
-                }
-                return await device.turnOn();
+                return await switchPower(PC_WAKING, device.wakeLimit, device.turnOn);
             default:
                 return device.invalid;
         }
@@ -258,9 +359,10 @@ class RoomManager {
     // addDevice('Floor Lamp', '1')
     addDevice(name, value) {
         let deviceStatus = null;
-        if (value === 0 || value === '0') {
+        // a waking PC is still off, and one going to sleep still on
+        if (value === 0 || value === '0' || value === PC_WAKING) {
             deviceStatus = false;
-        } else if (isNumeric(value)) {
+        } else if (isNumeric(value) || value === PC_SLEEPING) {
             deviceStatus = true;
         }
         this.devices.push({

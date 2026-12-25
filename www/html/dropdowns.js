@@ -6,7 +6,7 @@
 
 import { classDisplay, cleanString, splitMenuData, isNumeric, splitByDelimiter,
   sendCmd, loadMenu, commandURL, makeElement, setSpinner, menuRow,
-  indicator, requestThrottle, dropdownButtonTemplate, addThumbIcon } from './utils.js';
+  indicator, requestThrottle, newestLevelSender, dropdownButtonTemplate, addThumbIcon } from './utils.js';
 import { reportException, reportNotConnected, logError } from './error.js';
 import { LED_EFFECTS } from './opts.js';
 import { subwooferVolumeEnabled, subwooferVolumeMode,
@@ -236,12 +236,21 @@ export const SLIDER_MS = 120;
 // bottom half of its range and the high one from halfway up, and the off one, if given, at
 // level 0. Every brightness slider (the lamps, the bed, the Pixels, the thermostat's
 // backlight) shows the bulbs, struck through at 0. The twinkle icons are the main menu's
-// stars slider's: the stars struck through at no twinkling (icon-slash in dropdowns.css,
-// as the kit has no slashed stars), one star while gentle, sparkles when fast.
+// stars slider's, one per zone: the stars through the twinkle zone, struck through at no
+// twinkling (icon-slash in dropdowns.css, as the kit has no slashed stars), and a
+// meteor through the warp zone, where the stars fly outward. The meteor begins at the
+// warp zone's first level, just past the slider's middle, not at the icons' usual
+// halfway point, which the twinkle zone's top level still belongs to.
+const TWINKLE_HIGH_FRACTION = 129 / 255;
 export const SLIDER_ICONS = {
   brightness: { off: 'fad fa-lightbulb-slash', low: 'fad fa-lightbulb', high: 'fad fa-lightbulb-on' },
   speed: { low: 'fad fa-turtle', high: 'fad fa-rabbit-fast' },
-  twinkle: { off: 'fad fa-stars icon-slash', low: 'fad fa-star', high: 'fad fa-sparkles' }
+  twinkle: {
+    off: 'fad fa-stars icon-slash',
+    low: 'fad fa-stars',
+    high: 'fad fa-meteor',
+    highFraction: TWINKLE_HIGH_FRACTION
+  }
 };
 
 // The Pixels sliders, in the Control menu and in the Pixels window (pixels.js): their
@@ -266,8 +275,10 @@ const PIXELS_SLIDER_ROWS = {
   'pixelsbrightness': PIXELS_SLIDERS.brightness,
   'pixelsspeed': PIXELS_SLIDERS.speed
 };
+// every slider row's levels, in the order they were set
+const sendNewestLevel = newestLevelSender(sendCmd);
 const throttledSliderSend = requestThrottle((route, command, level) => {
-  sendCmd(route, command, level);
+  sendNewestLevel(route, command, level);
 }, SLIDER_MS);
 // a dragged setting slider ('chkslider') saves and applies at the same pace
 const throttledSettingSet = requestThrottle((setting, level) => {
@@ -296,6 +307,7 @@ const ROW_BUILDERS = {
   'chkslider': buildSettingSliderRow,
   'slider': buildSliderRow,
   'slidercust': buildSliderRow,
+  'slideron': buildSliderRow,
   'subs': buildSubwooferRow,
   'toggle': buildToggleRow,
   'on': buildActionRow,
@@ -485,9 +497,12 @@ function buildSettingSliderRow(row) {
   addThumbIcon(row.element, slider, thumbIcons);
 }
 
+// on a slider row that goes with its menu's switch (a 'slideron' row)
+const SLIDER_WHILE_ON_CLASS = 'slider-while-on';
+
 // Slider row, at the first field's level, its thumb showing the bulbs, or a Pixels
 // slider's own icons. Sends while dragged, throttled, and once more on release so the
-// last one lands.
+// last one lands. A 'slideron' row is taken out when its menu's switch is turned off.
 function buildSliderRow(row) {
   const slider = document.createElement('input');
   slider.classList.add("slider-wide");
@@ -501,6 +516,9 @@ function buildSliderRow(row) {
   slider.value = row.value;
   slider.step = SLIDER_STEP;
   sendSliderLevel(slider, row);
+  if (row.type === 'slideron') {
+    row.element.classList.add(SLIDER_WHILE_ON_CLASS);
+  }
   row.element.appendChild(slider);
   row.element.classList.add('slider-wide_container');
   row.element.classList.add('no-hover');
@@ -522,7 +540,8 @@ function sliderCommand(row) {
 }
 
 // A slider row's sends: its level as the value of sliderCommand() on its host's route
-// while dragged, throttled, and once more on release so the last one lands.
+// while dragged, throttled, and once more on release so the last one lands, always after
+// the ones before it.
 function sendSliderLevel(slider, row) {
   const command = sliderCommand(row);
   slider.addEventListener('input', (event) => {
@@ -530,7 +549,7 @@ function sendSliderLevel(slider, row) {
   });
   slider.addEventListener('change', (event) => {
     throttledSliderSend.cancel();
-    sendCmd(row.host, command, event.target.value);
+    sendNewestLevel(row.host, command, event.target.value);
   });
 }
 
@@ -547,6 +566,17 @@ function buildSubwooferRow(row) {
   });
 }
 
+// Takes the 'slideron' sliders out of the menu a switch's row is in, with any level still
+// waiting to be sent
+function removeSlidersWhileOn(row) {
+  const menuElement = row.element.parentElement;
+  sendNewestLevel.drop(row.host, sliderCommand(row));
+  menuElement.querySelectorAll(`.${SLIDER_WHILE_ON_CLASS}`).forEach(sliderRow => {
+    throttledSliderSend.cancel();
+    sliderRow.remove();
+  });
+}
+
 // switch row for a device that is on (1) or off (0)
 function buildToggleRow(row) {
   row.element.classList.add('no-hover');
@@ -555,7 +585,12 @@ function buildToggleRow(row) {
     checked: row.value === '1',
     cmdHost: row.host,
     command: row.command,
-    onToggle: toggleSwitchCallback
+    onToggle: (payload) => {
+      if (payload.cmd === `${row.command}off`) {
+        removeSlidersWhileOn(row);
+      }
+      toggleSwitchCallback(payload);
+    }
   });
   toggleSwitch.activate();
   App.activeSwitches.push(toggleSwitch);
@@ -729,6 +764,14 @@ export function showInputMenu(config) {
 
 //// power menus ////
 
+// The row a PC's menu shows in place of its switch while the PC wakes or goes to sleep,
+// by what the API answers for its state (pingSwitchedDevice() in nodeapi/rooms.js). Each
+// opening of the menu asks again.
+const POWER_CHANGE_ROWS = {
+  'waking': { label: 'Waking...', icon: 'fad fa-sunrise' },
+  'sleeping': { label: 'Sleeping...', icon: 'fad fa-moon' }
+};
+
 // LED strips whose level counts 0 as off: no slider while off, Off and Pause rows while on
 const CUSTOM_LEDS = {
   'bed_leds': {
@@ -738,12 +781,17 @@ const CUSTOM_LEDS = {
   }
 };
 
+// Dual menus whose slider is there only while the device is on: the bedroom PC's, whose
+// switch is the PC and whose slider its display, 0 turning only the display off. They
+// answer no level while off, or while it is not known.
+const SLIDER_WHILE_ON_MENUS = ['brpc_dual'];
+
 // the Fadecandy pixels' Control menu, its levels read from /api/leds/levels
 const FADECANDY_MENU = 'fc_leds';
 const FADECANDY_LEVELS_CMD = 'levels';
 const PIXELS_MORE_LABEL = 'More...';
 
-// A power menu's button and dropdown: powerButtonTemplate('brtv', 'fad fa-tv-retro', 'TV')
+// A power menu's button and dropdown: powerButtonTemplate('brlamp1', 'fad fa-lamp-desk', 'Dresser')
 export function powerButtonTemplate(name, icon, label) {
   return dropdownButtonTemplate({
     buttonId: `btn-power-${name}`,
@@ -755,7 +803,7 @@ export function powerButtonTemplate(name, icon, label) {
 }
 
 // Handlers for power menu buttons of one target route, in the shape registerListeners() takes.
-// powerListeners('bedrm/hub', ['brtv']) -> { 'btn-power-brtv': () => showPowerMenu('bedrm/hub', 'brtv') }
+// powerListeners('bedrm/hub', ['brmacs']) -> { 'btn-power-brmacs': () => showPowerMenu('bedrm/hub', 'brmacs') }
 export function powerListeners(target, names) {
   const listeners = {};
   names.forEach(name => {
@@ -774,6 +822,12 @@ function powerMenuRows(menu, target, state, level) {
   let rows = '';
   if (!isLedSlider && (state == '1' || state == '0')) {
     rows += menuRow(`${state}~${target}~${menu}`, 'toggle', '');
+  }
+  if (SLIDER_WHILE_ON_MENUS.includes(menu)) {
+    if (isNumeric(level)) {
+      rows += menuRow(`${level}~${target}~${menu}`, 'slideron', '');
+    }
+    return rows;
   }
   if (isDualToggleSlider) {
     rows += menuRow(`${level}~${target}~${menu}`, 'slider', '');
@@ -808,8 +862,9 @@ function powerMenuRows(menu, target, state, level) {
 }
 
 // Opens a device's power menu: asks the `target` route for the state of `menu` and draws
-// a switch, a slider or both from the answer. The Pixels' Control menu (FADECANDY_MENU)
-// reads the LED levels. showPowerMenu('livingrm/lamp', 'wl1_dual'); showPowerMenu('leds', 'fc_leds')
+// a switch, a slider or both from the answer, or Waking... / Sleeping... for a PC in
+// between. The Pixels' Control menu (FADECANDY_MENU) reads the LED levels.
+// showPowerMenu('livingrm/lamp', 'wl1_dual'); showPowerMenu('leds', 'fc_leds')
 export function showPowerMenu(target, menu) {
   let command = menu;
   if (menu == FADECANDY_MENU) {
@@ -823,7 +878,10 @@ export function showPowerMenu(target, menu) {
     build: (reply) => {
       let menuData = '';
       const [state, level] = splitByDelimiter(reply, '~');
-      if (isNumeric(state) === false) {
+      const powerChange = POWER_CHANGE_ROWS[state];
+      if (powerChange) {
+        menuData += menuRow(`${menu}-${state}`, 'noind', powerChange.label, powerChange.icon);
+      } else if (isNumeric(state) === false) {
         menuData += menuErrorRow(menu);
       } else {
         menuData += powerMenuRows(menu, target, state, level);

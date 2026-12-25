@@ -315,7 +315,7 @@ function popupElement(tag, className, text = '') {
 
 // A command as the popup names it: its route, command and value, a long value shortened
 // and query values joined as name=value.
-// ('bedrm/hub', 'brtvon', '') -> 'bedrm/hub brtvon'; ('leds', 'brightness', '120') -> 'leds brightness 120'
+// ('bedrm/hub', 'brlamp1on', '') -> 'bedrm/hub brlamp1on'; ('leds', 'brightness', '120') -> 'leds brightness 120'
 export function describeCommand(route, command, value) {
   const parts = [route];
   if (command) {

@@ -16,6 +16,14 @@
   font-style: normal;
 }
 
+/* the monospace read-outs (.popup-ctn textarea) and the colour prompt's hex box */
+@font-face {
+  font-family: 'Monaco';
+  src: url('../fonts/Monaco.woff2') format('woff2');
+  font-weight: normal;
+  font-style: normal;
+}
+
 * {
   font-family: 'JosefinSans', system-ui;
   font-size: 22px;
@@ -405,10 +413,6 @@ input[type="checkbox"] {
   overflow: hidden;
 }
 
-.right-padding {
-  padding-right: 8px;
-}
-
 .grid {
   display: flex;
   flex-wrap: nowrap;
@@ -598,17 +602,18 @@ input[type="checkbox"] {
   border: none;
   outline: none;
   resize: none;
-  font-family: monospace;
+  font-family: 'Monaco', monospace;
   font-size: 14px;
   text-wrap-mode: nowrap;
   text-overflow: ellipsis;
   overflow-x: scroll;
 }
 
-/* a Pico's read-out (the thermostat's status and log, the bathroom light's log and
-   sensor status): smaller, edged in the setting boxes' light grey, long lines wrapped */
-.popup-ctn textarea.pico-logbox {
-  font-size: 12px;
+/* a console read-out (the backup log, the thermostat's status and log, the bathroom
+   light's log and sensor status): smaller, edged in the setting boxes' light grey, long
+   lines wrapped */
+.popup-ctn textarea.console-logbox {
+  font-size: 13px;
   text-align: left;
   border: 1px solid var(--border-color);
   text-wrap-mode: wrap;
