@@ -73,9 +73,6 @@ systemctl enable display-wake
 ## Node.JS API Server
 apt-get install -y --no-upgrade nodejs npm
 mkdir -p /opt/nodeapi
-## the API was server-min.js and webapi.sh before controller.js
-rm -f /opt/nodeapi/server-min.js
-rm -f /opt/system/webapi.sh
 cp -r $CFGDIR/nodeapi/* /opt/nodeapi/
 chown -R root:root /opt/nodeapi
 mv -f /opt/nodeapi/nodeapi.service /etc/systemd/system/

@@ -2,8 +2,9 @@
  * -----------------------------------------------------------
  * Bedroom Hub External - companion node for AutomateHub #1
  * Runs on an ATmega328P wired to the hub's external serial port #2. Adds
- * WS2812 strip control, switched-outlet control and bed motor control, using
- * the same framed serial protocol as AutomateHub_1.
+ * WS2812 strip control, bed motor control, four general-purpose inputs and two
+ * general-purpose outputs, using the same framed serial protocol as
+ * AutomateHub_1.
  * -----------------------------------------------------------
  *
  * v1 - 07/26/2026 - SoftwareSerial link, hello only
@@ -73,42 +74,6 @@
  *                   so the reply's leading '|' was lost and the hub timed out.
  *                   The reply now waits for that terminator (REPLY_GUARD_MS
  *                   cap) before it is sent
- * v21- 08/11/2026 - fix: the fade never ran. Its abort test was linkIsBusy(),
- *                   but the fade is reached from inside decodeMessage(), where
- *                   serialMsgEnd is still set for the command being answered
- *                   and the master's terminator byte is already buffered by
- *                   waitForMasterTerminator() - so it was always true and the
- *                   fade cut to black on step 1, blanking instantly. It now
- *                   samples the pending byte count once and aborts only on
- *                   growth past it, which is what a NEW command looks like.
- *                   Command 011000 also fades a static color out now, not just
- *                   a running effect; color-to-color changes stay instant
- * v20- 08/14/2026 - fade snapshot stored as three bytes per pixel instead of a
- *                   packed 32-bit color, saving one byte per pixel of stack
- *                   (180 rather than 240 at 60 pixels) for the length of a
- *                   fade. It is repacked per pixel per step so scaleColor()
- *                   still does the scaling; no behavior change
- * v19- 08/14/2026 - removed command 011002 (fill all) and its case; staging
- *                   the three color channels is now the only path to a solid
- *                   color, and fillStripWithStagedColor() is reached only from
- *                   there. Command value 2 joins 3 and 10 as a gap that
- *                   answers with the error frame. Tidied alongside it, with no
- *                   change in behavior: fadeStripOut() now reuses scaleColor()
- *                   rather than repeating its math per channel, drops the
- *                   clearStrip() that used to rewrite an already-black strip
- *                   after the last fade step, and returns immediately when the
- *                   strip is not lit instead of writing black over black
- * v18- 08/14/2026 - stopEffect() now fades the strip out over STOP_FADE_MS
- *                   instead of leaving the last frame frozen on the pixels.
- *                   Staging all three color channels (registers 12/13/14)
- *                   fills the strip on its own; command 011002 still works but
- *                   is no longer required. Removed: command 011003 (set one
- *                   pixel), command 011010 (theater chase) and register 15
- *                   (stage pixel index), along with their effect, draw
- *                   function, pattern constants and the staged-color helper
- *                   that only the chase used. Remaining command values are
- *                   UNCHANGED - 3 and 10 are simply gaps now and reply with
- *                   the error frame, so nothing else on the hub side moves
  * v17- 08/14/2026 - color cycle: pixels are now fanned across a small hue
  *                   range (CYCLE_DITHER_SPREAD) so the strip dissolves across
  *                   an output quantization step instead of every pixel
@@ -121,6 +86,77 @@
  *                   COMET_PIXEL_STEP / COMET_PERIOD are now BAR_PIXEL_STEP /
  *                   BAR_PERIOD; the bar ignores the staged color, so registers
  *                   12-14 now only feed the theater chase
+ * v18- 08/14/2026 - stopEffect() now fades the strip out over STOP_FADE_MS
+ *                   instead of leaving the last frame frozen on the pixels.
+ *                   Staging all three color channels (registers 12/13/14)
+ *                   fills the strip on its own; command 011002 still works but
+ *                   is no longer required. Removed: command 011003 (set one
+ *                   pixel), command 011010 (theater chase) and register 15
+ *                   (stage pixel index), along with their effect, draw
+ *                   function, pattern constants and the staged-color helper
+ *                   that only the chase used. Remaining command values are
+ *                   UNCHANGED - 3 and 10 are simply gaps now and reply with
+ *                   the error frame, so nothing else on the hub side moves
+ * v19- 08/14/2026 - removed command 011002 (fill all) and its case; staging
+ *                   the three color channels is now the only path to a solid
+ *                   color, and fillStripWithStagedColor() is reached only from
+ *                   there. Command value 2 joins 3 and 10 as a gap that
+ *                   answers with the error frame. Tidied alongside it, with no
+ *                   change in behavior: fadeStripOut() now reuses scaleColor()
+ *                   rather than repeating its math per channel, drops the
+ *                   clearStrip() that used to rewrite an already-black strip
+ *                   after the last fade step, and returns immediately when the
+ *                   strip is not lit instead of writing black over black
+ * v20- 08/14/2026 - fade snapshot stored as three bytes per pixel instead of a
+ *                   packed 32-bit color, saving one byte per pixel of stack
+ *                   (180 rather than 240 at 60 pixels) for the length of a
+ *                   fade. It is repacked per pixel per step so scaleColor()
+ *                   still does the scaling; no behavior change
+ * v21- 08/11/2026 - fix: the fade never ran. Its abort test was linkIsBusy(),
+ *                   but the fade is reached from inside decodeMessage(), where
+ *                   serialMsgEnd is still set for the command being answered
+ *                   and the master's terminator byte is already buffered by
+ *                   waitForMasterTerminator() - so it was always true and the
+ *                   fade cut to black on step 1, blanking instantly. It now
+ *                   samples the pending byte count once and aborts only on
+ *                   growth past it, which is what a NEW command looks like.
+ *                   Command 011000 also fades a static color out now, not just
+ *                   a running effect; color-to-color changes stay instant
+ * v22- 12/25/2026 - general-purpose I/O in place of the Bedroom TV outlet, a
+ *                   faster brightness reply and three fixes; the protocol and
+ *                   the strip and motor commands are unchanged. The outlet on
+ *                   port #4 is gone: its commands (11031-11034), trigger
+ *                   pulse and sense reading are removed, and those values now
+ *                   answer with the error frame. Port #4's two pins (D9, D10)
+ *                   are general-purpose outputs instead, and ports #1 (D2, D3)
+ *                   and #2 (D5, D6) are general-purpose inputs, none with a
+ *                   function of its own yet: commands 11050-11054 read the
+ *                   inputs, and 11061-11064 / 11071-11074 set an output
+ *                   high or low, read it and toggle it. Brightness (register
+ *                   16) now answers before it acts, as the other strip commands
+ *                   do, and the strip status reads scan the pixel buffer
+ *                   directly. Fixes: a brightness change repaints the strip
+ *                   from its source (the staged color or the effect's frame)
+ *                   instead of leaving the library's lossy in-place rescale,
+ *                   which shifted a color's hue or blanked it after a dip to a
+ *                   low level; the motor's cooldown and duty bucket are settled
+ *                   while it rests, so neither can misread across a millis()
+ *                   rollover; the link LED goes out when a stalled frame is
+ *                   abandoned. The command map below now lists the values the
+ *                   code and the API use
+ * v23- 12/25/2026 - three slow effects: stars (11008), aurora (11009) and
+ *                   lava (11010). They run on the shared frame clock and phase
+ *                   accumulator as the others do, each drawn from its place in
+ *                   a six-minute loop that closes on itself. The other
+ *                   commands and effects are unchanged
+ * v24- 12/25/2026 - the strip's brightness ceiling is a power limit set over
+ *                   the link and kept in the EEPROM, in place of the
+ *                   MAX_BRIGHTNESS / MIN_BRIGHTNESS constants: 11021 limits the
+ *                   strip to 50% power, 11022 to 90%, 11023 removes the limit
+ *                   (100%) and 11024 reads it back. It is 50% until one is
+ *                   saved, or if the saved one cannot be read. The floor is
+ *                   always 1. Every command is listed with its replies in
+ *                   "BedroomHubExt Serial Command Reference.md"
  *
  * Link: hardware UART at 9600 baud - pin 0 = RX (hub ExtSerial2 TX), pin 1 =
  * TX (hub ExtSerial2 RX). On an Uno this port is shared with the USB/bootloader
@@ -133,12 +169,24 @@
  *
  * Command map (the hub routes registers 11-20 to this node):
  *   Reg 11: control commands
- *           000 LEDs off (fades out)  001 hello               004 rainbow
- *           005 color cycle           006 pause               007 loading bar
- *           008 strip lit? (0/1)      009 brightness level read-back
- *           031/032/033/034 outlet on / off / status / toggle
+ *           000 hello                 001 LEDs off (fades out) 002 pause
+ *           003 strip lit? (0/1)      004 brightness level read-back (0 = blank)
+ *           005 rainbow               006 color cycle          007 loading bar
+ *           008 stars                 009 aurora               010 lava
+ *           021/022/023 limit the strip to 50% / 90% / 100% (no limit) of its
+ *               full power, saved in the EEPROM; 024 reads the limit back
+ *               ("50", "90" or "100"). 50% until one is saved.
  *           041/042/043/044 motor fwd / rev / stop / status (0=idle,1=fwd,2=rev)
- *           002, 003 and 010 are unused and answer with the error frame.
+ *           050 all four inputs, one digit each in the order below ("1101")
+ *           051 input port #1 tip (D2)    052 input port #1 ring (D3)
+ *           053 input port #2 tip (D5)    054 input port #2 ring (D6)
+ *               an input reads 1 = high, 0 = low; every input has a pull-up,
+ *               so it reads 1 with nothing connected and 0 when pulled to ground
+ *           061/062/063/064 output port #4 tip (D9):   high / low / state / toggle
+ *           071/072/073/074 output port #4 ring (D10): high / low / state / toggle
+ *               high, low and toggle answer OK; state answers 1 = high, 0 = low.
+ *               Both outputs start low.
+ *           Every other value answers with the error frame.
  *   Reg 12: stage RED   (0-255)
  *   Reg 13: stage GREEN (0-255)
  *   Reg 14: stage BLUE  (0-255) - and paints the strip
@@ -149,9 +197,9 @@
  *           blue also keeps it idempotent, which matters because the master
  *           retries any command it gets no reply to: a repeat simply repaints
  *           the same color instead of leaving the channels out of step.
- *   Reg 16: BRIGHTNESS level (0-255), mapped perceptually onto
- *           MIN_BRIGHTNESS..MAX_BRIGHTNESS. Level 0 is the dimmest setting,
- *           never fully off; 011009 echoes the level back linearly.
+ *   Reg 16: BRIGHTNESS level (0-255), mapped perceptually onto 1..the power
+ *           limit (11021-11023). Level 0 is the dimmest setting, never fully
+ *           off; 11004 echoes the level back linearly.
  *   Replies are the OK / hello text, a status digit, or the error text.
  *
  * Effects run in the background but only call strip.show() while the link is
@@ -168,22 +216,31 @@
  */
 
 #include <Adafruit_NeoPixel.h>
+#include <EEPROM.h>
 
 // --- WS2812 LED strip ---
 #define LED_PIN 11     // WS2812 data pin
 #define NUM_LEDS 60    // number of pixels on the strip (change to match hardware)
 Adafruit_NeoPixel strip(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
 
-// --- LED brightness and effect tuning constants ---
-#define MAX_BRIGHTNESS 160 // brightness ceiling (0-255); a level of 255 maps here
-#define MIN_BRIGHTNESS 1   // brightness floor (1-254); a level of 0 maps here, so the
-                           // strip is never driven at an actual brightness of 0
-#if MIN_BRIGHTNESS >= MAX_BRIGHTNESS
-#error "MIN_BRIGHTNESS must be less than MAX_BRIGHTNESS"
-#endif
-#if MIN_BRIGHTNESS < 1
-#error "MIN_BRIGHTNESS must be at least 1 (a value of 0 would blank the strip)"
-#endif
+// --- LED power limit (saved setting) ---
+// The most power the strip may be driven at, as a percentage of its full
+// hardware brightness. A brightness level of 255 (register 16) maps to this
+// ceiling and a level of 0 to MIN_LED_BRIGHTNESS. It is chosen over the link
+// from powerLimitPercents (11021 the first, 11023 the last) and kept in the
+// EEPROM, so it survives the board being unplugged.
+const uint8_t powerLimitPercents[] = { 50, 90, 100 };
+const uint8_t powerLimitCount = sizeof(powerLimitPercents) / sizeof(powerLimitPercents[0]);
+// The limit used until one is saved, or when the saved one cannot be read.
+const uint8_t DEFAULT_POWER_LIMIT_PERCENT = 50;
+// The brightness a level of 0 maps to: never 0, which would blank the strip.
+const uint8_t MIN_LED_BRIGHTNESS = 1;
+// Where the limit is kept in the EEPROM: a marker byte that says a limit was
+// saved, the percentage, and the percentage with every bit inverted. A limit is
+// used only when all three agree, so a blank or corrupted EEPROM gives the default.
+const int POWER_LIMIT_EEPROM_ADDRESS = 0;
+const uint8_t POWER_LIMIT_EEPROM_MARKER = 0xB7;
+
 // --- effect frame rate (one shared clock for every effect) ---
 // How often any running effect redraws. Smoothness only: each effect's speed is
 // set separately below and metered against elapsed time, so changing this does
@@ -214,6 +271,18 @@ const uint16_t CYCLE_HUE_STEP    = 65;  // 150 = ~13.1 s per full wheel at 30 ms
 //   let a pattern crawl on the shared clock instead of needing its own longer
 //   frame interval; above 100 it skips pixels and looks choppy.
 const uint16_t BAR_PIXEL_STEP    = 80; // 100 = 1.00 px/frame = 33 px/s at 30 ms
+
+// Time steps are in hundredths of a time unit per frame, for the effects drawn
+// from a place in a loop rather than from a hue or a pixel position (stars,
+// aurora, lava). One loop is TIME_LOOP_UNITS (32768) time units, and everything
+// in such an effect repeats a whole number of times in it, so the loop closes
+// with no jump:
+//   seconds per loop = 32768 * EFFECT_INTERVAL_MS / (step * 10)
+//   Valid 1..65535, useful 100..1500 (16 minutes to 65 s per loop at 30 ms).
+//   Doubling a step doubles that effect's speed.
+const uint16_t STARS_TIME_STEP   = 273; // 273 = a 6 minute loop at 30 ms
+const uint16_t AURORA_TIME_STEP  = 273; // 273 = a 6 minute loop at 30 ms
+const uint16_t LAVA_TIME_STEP    = 273; // 273 = a 6 minute loop at 30 ms
 
 // Ceiling on the elapsed time one frame may absorb, in frame intervals. A
 // small gap is caught up smoothly; a long one - the holdoff during a command
@@ -281,6 +350,69 @@ const uint8_t BAR_BACK_SCALE  = 45;
 // overflow however long an effect runs.
 #define HUE_PERIOD   (65536UL << 12)                          // one color wheel
 #define BAR_PERIOD   ((uint32_t)(2 * NUM_LEDS) << 12)         // both fill passes
+// A time step is in hundredths per frame, as a pixel step is, so it shares
+// that conversion.
+#define TIME_RATE(stepPerFrame) PIXEL_RATE_(stepPerFrame)
+#define TIME_LOOP_UNITS 32768UL                               // time units in one loop
+#define TIME_PERIOD  (TIME_LOOP_UNITS << 12)                  // one loop
+
+// --- stars effect ---
+// Each pixel twinkles on a cycle of its own: one of these many cycles per
+// loop (6, 8, 9, 10 or 12 seconds each at a 6 minute loop), started at its own
+// point. In each cycle the pixel either stays dark or fades up to STARS_COLOR
+// and back down.
+const uint8_t starsCyclesPerLoop[] = { 60, 45, 40, 36, 30 };
+const uint8_t starsCycleKinds = sizeof(starsCyclesPerLoop) / sizeof(starsCyclesPerLoop[0]);
+// A pixel is lit in a cycle when that cycle's random byte (0-255) is at or
+// above this: 184 lights about 28% of the cycles. Valid 1..255, higher = fewer stars.
+const uint8_t STARS_LIT_THRESHOLD = 184;
+#define STARS_COLOR 0xE6EBFFUL // a star at its brightest, before gamma (soft white)
+#define STARS_SKY   0x000005UL // the least each channel shows: a faint blue night sky
+
+// --- aurora effect ---
+// Two bands of smooth noise slide along the strip in opposite directions: the
+// curtain sets each pixel's brightness, leaving dark gaps where it is low, and
+// the shade picks its color from auroraPalette. Each band passes a whole number
+// of noise cells per loop and repeats after that many cells, so the loop closes.
+const uint8_t AURORA_CURTAIN_CELLS = 36; // curtain cells passing per loop
+const uint8_t AURORA_SHADE_CELLS   = 22; // shade cells passing per loop
+// Distance between neighboring pixels in 1/256ths of a noise cell: 23 gives a
+// curtain about 11 pixels across. Valid 1..255, lower = wider.
+const uint8_t AURORA_CURTAIN_SCALE = 23;
+const uint8_t AURORA_SHADE_SCALE   = 13;
+// How far round the palette the shade reaches, in 1/256ths of the whole
+// palette: 333 is 1.3 times round, so every color gets its turn.
+const uint16_t AURORA_PALETTE_REACH = 333;
+// green, teal, violet, teal - red, green, blue of each, before gamma
+const uint8_t auroraPalette[][3] = {
+  { 0, 255, 90 }, { 0, 200, 190 }, { 120, 40, 255 }, { 0, 200, 190 }
+};
+const uint8_t auroraPaletteCount = sizeof(auroraPalette) / sizeof(auroraPalette[0]);
+
+// --- lava effect ---
+// A few soft blobs drift end to end over a dark base, each swinging a whole
+// number of times per loop and so at its own pace, and each a little wider
+// than the last. Where blobs overlap the color turns from LAVA_COLOR toward
+// LAVA_OVERLAP_COLOR.
+const uint8_t lavaSwingsPerLoop[] = { 4, 5, 7, 8 }; // 90, 72, 51 and 45 s each at a 6 minute loop
+const uint8_t lavaBlobCount = sizeof(lavaSwingsPerLoop) / sizeof(lavaSwingsPerLoop[0]);
+// Where in its swing each blob starts, in 1/65536ths of a swing.
+const uint16_t lavaSwingStart[] = { 0, 19817, 39634, 59451 };
+// Each blob's width as its reciprocal: 8192 / (width in pixels), for widths of
+// 4.5, 5.5, 6.5 and 7.5 pixels. The width is the distance from the blob's
+// center at which it has dimmed to 37%.
+const uint16_t lavaInverseWidth[] = { 1820, 1489, 1260, 1092 };
+#define LAVA_COLOR         0xFF4600UL // a blob, before gamma (orange)
+#define LAVA_OVERLAP_COLOR 0xFF0078UL // where blobs overlap, before gamma (magenta)
+#define LAVA_BASE_COLOR    0x1C0004UL // between the blobs, before gamma (dark red)
+#define LAVA_FLOOR         0x060000UL // the least each channel shows: a faint red
+// The blob's bell curve, exp(-x * x) * 255 for x = 0, 1/8, 2/8 ... 20/8, read
+// by lavaBell(). In flash, as it is only read.
+const uint8_t lavaBellCurve[] PROGMEM = {
+  255, 251, 240, 222, 199, 173, 145, 119, 94, 72, 53,
+  38, 27, 18, 12, 8, 5, 3, 2, 1, 0
+};
+const uint8_t lavaBellCurveLast = (sizeof(lavaBellCurve) / sizeof(lavaBellCurve[0])) - 1;
 
 // --- link to the hub (hardware USART) ---
 // Pin 0 = RX, pin 1 = TX. No port object is declared; the core provides
@@ -290,16 +422,40 @@ const uint8_t BAR_BACK_SCALE  = 45;
 // --- link activity LED ---
 #define LINK_LED_PIN 13
 
-// --- power control I/O (from AutomateHub_1) ---
-#define PWR_TRIG_1 9  // TRIGGER TIP - pulses to switch the attached device
-#define PWR_SENS_1 10 // SENSE RING  - reads the attached device's power state
+// --- general-purpose inputs (3.5 mm ports #1 and #2) ---
+// No function of their own yet: the hub reads them over the link. Each has a
+// 10K pull-up on the board (port #2's are removable), and the internal pull-up
+// is switched on as well, so an input never floats if one is taken off.
+#define INPUT_1_TIP_PIN  2 // port #1 TIP
+#define INPUT_1_RING_PIN 3 // port #1 RING
+#define INPUT_2_TIP_PIN  5 // port #2 TIP
+#define INPUT_2_RING_PIN 6 // port #2 RING
+// the inputs in command order: 11051 reads the first, 11054 the last
+const uint8_t inputPins[] = {
+  INPUT_1_TIP_PIN, INPUT_1_RING_PIN, INPUT_2_TIP_PIN, INPUT_2_RING_PIN
+};
+const uint8_t inputCount = sizeof(inputPins) / sizeof(inputPins[0]);
 
-// --- bed motor control I/O ---
-// Two active-high inputs on the existing motor driver: 5V runs the motor in
-// that direction, 0V stops it. The state machine guarantees the two pins are
-// never high at the same time.
-#define MOTOR_FWD_PIN 8 // 5V = motor runs forward
-#define MOTOR_REV_PIN 7 // 5V = motor runs in reverse
+// --- general-purpose outputs (3.5 mm port #4) ---
+// No function of their own yet: the hub drives them over the link. Both start
+// low. The ring's pin has a 10K pull-up on the board, so it reads high for the
+// moment between a reset and setup() driving it low.
+#define OUTPUT_4_TIP_PIN  9  // port #4 TIP
+#define OUTPUT_4_RING_PIN 10 // port #4 RING
+// the outputs in command order: 1106x is the first, 1107x the second
+const uint8_t outputPins[] = { OUTPUT_4_TIP_PIN, OUTPUT_4_RING_PIN };
+const uint8_t outputCount = sizeof(outputPins) / sizeof(outputPins[0]);
+
+// --- bed motor control I/O (outputs, 3.5 mm port #3) ---
+// Port #3's two pins are outputs like port #4's, but these have a function:
+// they are the two active-high inputs of the existing bed motor driver. 5V
+// runs the motor in that direction, 0V stops it. The state machine guarantees
+// the two pins are never high at the same time, so they are driven only by the
+// motor commands (1104x), never by the general-purpose output commands.
+#define OUTPUT_3_TIP_PIN  8 // port #3 TIP
+#define OUTPUT_3_RING_PIN 7 // port #3 RING
+#define MOTOR_FWD_PIN OUTPUT_3_TIP_PIN  // 5V = motor runs forward
+#define MOTOR_REV_PIN OUTPUT_3_RING_PIN // 5V = motor runs in reverse
 
 // --- bed motor tuning constants ---
 // A command starts a pulse of MOTOR_PULSE_MS. Repeating the same direction
@@ -361,14 +517,27 @@ const uint16_t ctrlBrightnessLeds  = 4; // show current brightness level
 const uint16_t ctrlRainbow         = 5; // start the rainbow effect
 const uint16_t ctrlCycle           = 6; // start the color-cycle effect
 const uint16_t ctrlSweep           = 7; // start the loading bar effect
-const uint16_t ctrl1PowerOn        = 31; // switch device #1 on (if currently off)
-const uint16_t ctrl1PowerOff       = 32; // switch device #1 off (if currently on)
-const uint16_t ctrl1PowerStatus    = 33; // report device #1's current power state
-const uint16_t ctrl1PowerToggle    = 34; // toggle device #1's power state
+const uint16_t ctrlStars           = 8; // start the stars effect
+const uint16_t ctrlAurora          = 9; // start the aurora effect
+const uint16_t ctrlLava            = 10; // start the lava effect
+const uint16_t ctrlPowerLimitFirst = 21; // limit the strip to the first of powerLimitPercents;
+                                         // the others follow (22, 23)
+const uint16_t ctrlPowerLimitRead  = 24; // report the strip's power limit, in percent
 const uint16_t ctrlMotorFwd        = 41; // run the bed motor forward (repeat to extend)
 const uint16_t ctrlMotorRev        = 42; // run the bed motor in reverse (repeat to extend)
 const uint16_t ctrlMotorStop       = 43; // stop the bed motor immediately (always allowed)
 const uint16_t ctrlMotorStatus     = 44; // report motor state (0=idle, 1=fwd, 2=rev)
+const uint16_t ctrlInputsAll       = 50; // report every input, one digit each
+const uint16_t ctrlInputFirst      = 51; // report the first input; the others follow (52, 53, 54)
+// Each output has a block of ten values starting at its own ctrlOutputFirst
+// plus ten times its place in outputPins (61-64 the first, 71-74 the second);
+// the value's place in the block is the action.
+const uint16_t ctrlOutputFirst     = 61; // first output's first action
+const uint8_t ctrlOutputBlockSize  = 10; // values from one output's block to the next
+const uint8_t outputActionHigh     = 0;  // 061 / 071: drive the output high
+const uint8_t outputActionLow      = 1;  // 062 / 072: drive the output low
+const uint8_t outputActionState    = 2;  // 063 / 073: report the output's state
+const uint8_t outputActionToggle   = 3;  // 064 / 074: invert the output's state
 
 // --- reply strings ---
 const char aboutMessage[]          = "BHE: by Ben Provenzano III";
@@ -376,15 +545,17 @@ const char okMessage[]             = "BHE: OK";
 const char errorMessage[]          = "BHE: ERROR!"; // unrecognized register/command or out-of-range value
 const char motorWaitMessage[]      = "BHE: WAIT";    // motor must settle before reversing
 const char motorCoolMessage[]      = "BHE: COOLDOWN"; // motor commands locked out (cooldown)
-const char powerStateOff[]         = "0"; // status reply: device is off
-const char powerStateOn[]          = "1"; // status reply: device is on
+const char powerStateOff[]         = "0"; // status reply: off / idle / low
+const char powerStateOn[]          = "1"; // status reply: on / forward / high
 const char motorStateRev[]         = "2"; // motor status reply: running in reverse
 
 // --- staged LED state (loaded across commands, then applied) ---
 uint8_t stagedRed = 0;
 uint8_t stagedGreen = 0;
 uint8_t stagedBlue = 0;
-uint8_t ledBrightness = MAX_BRIGHTNESS; // scaled brightness actually sent to the strip
+uint8_t powerLimitPercent = DEFAULT_POWER_LIMIT_PERCENT; // the limit in use, loaded in setup()
+uint8_t ledBrightness = MIN_LED_BRIGHTNESS; // scaled brightness actually sent to the strip,
+                                            // set in setup() once the limit is loaded
 uint8_t ledBrightnessLevel = 255;       // last 0-255 level commanded on register 16, kept
                                         // linear so the UI slider can be read straight
                                         // back (the perceptual curve is one-way lossy)
@@ -394,10 +565,14 @@ const uint8_t effectNone    = 0; // no animation running
 const uint8_t effectRainbow = 1; // rainbow hues trailing up the strip
 const uint8_t effectCycle   = 2; // whole strip cycling through hues
 const uint8_t effectSweep   = 4; // loading bar filling the strip, alternating ends
+const uint8_t effectStars   = 5; // single pixels twinkling on a dark blue sky
+const uint8_t effectAurora  = 6; // green, teal and violet curtains drifting
+const uint8_t effectLava    = 7; // warm blobs merging and parting on dark red
 uint8_t effectMode = effectNone;
 bool effectPaused = false;
 // How far the running effect is through its animation, in 1/4096ths of one
-// phase unit - a hue unit for the hue effects, a pixel for the loading bar.
+// phase unit - a hue unit for the hue effects, a pixel for the loading bar, a
+// time unit for stars, aurora and lava.
 // Only one effect is ever active, so they share this one accumulator;
 // startEffect() zeroes it and serviceEffects() wraps it to the effect's
 // period.
@@ -411,6 +586,9 @@ const uint8_t BAR_PASS_NONE = 255;
 uint8_t barLastPass = BAR_PASS_NONE;
 uint32_t barFillColor = 0;
 uint32_t barBackColor = 0;
+// True while the strip shows the staged color (a solid fill), so a brightness
+// change can repaint it. An effect or a blank strip clears it.
+bool staticColorShown = false;
 
 // --- link recovery tuning ---
 // Effect frames stay suppressed until effectHoldoffUntil. Raw link traffic
@@ -452,18 +630,24 @@ bool serialMsgEnd = 0;
 
 ///////////////////////////////////////
 
-// Arduino entry point: opens the hub link, configures the power and motor I/O,
-// blanks the strip and clears the receive buffer. The hardware port receives on
+// Arduino entry point: opens the hub link, configures the general-purpose
+// inputs and outputs and the motor I/O, blanks the strip and clears the receive buffer. The hardware port receives on
 // interrupt from the moment it is opened, so nothing has to be told to listen.
 void setup() {
   pinMode(LINK_LED_PIN, OUTPUT);
   digitalWrite(LINK_LED_PIN, HIGH);
   // start serial
   Serial.begin(serialBaudRate);
-  // power control I/O
-  pinMode(PWR_TRIG_1, OUTPUT);
-  digitalWrite(PWR_TRIG_1, LOW);
-  pinMode(PWR_SENS_1, INPUT_PULLUP);
+  // general-purpose inputs, pulled up
+  for (uint8_t _idx = 0; _idx < inputCount; _idx++) {
+    pinMode(inputPins[_idx], INPUT_PULLUP);
+  }
+  // general-purpose outputs, low: the level is set before the pin becomes an
+  // output, so it is never driven high on the way
+  for (uint8_t _idx = 0; _idx < outputCount; _idx++) {
+    digitalWrite(outputPins[_idx], LOW);
+    pinMode(outputPins[_idx], OUTPUT);
+  }
   // both direction lines low before and after they become outputs, so the
   // motor can never twitch at boot
   digitalWrite(MOTOR_FWD_PIN, LOW);
@@ -471,6 +655,9 @@ void setup() {
   pinMode(MOTOR_FWD_PIN, OUTPUT);
   pinMode(MOTOR_REV_PIN, OUTPUT);
   strip.begin();
+  // the saved power limit decides how bright the starting level (255) is
+  powerLimitPercent = loadPowerLimit();
+  ledBrightness = brightnessForLevel(ledBrightnessLevel);
   strip.setBrightness(ledBrightness);
   strip.clear();
   strip.show();
@@ -517,6 +704,7 @@ void serviceSerial() {
         serialReading = 0;
         serialCurPos = 0;
         serialMessageIn[0] = nullTrm;
+        digitalWrite(LINK_LED_PIN, LOW); // no transaction is under way any more
       }
     }
   } else {
@@ -551,7 +739,7 @@ void serviceSerial() {
 // The draw<Effect>Frame() helpers only fill the pixel buffer. Everything common
 // to them - the second link check, the strip write, the frame clock and the
 // phase advance - lives here, so an effect is added by writing one draw
-// function plus one case below.
+// function plus one case below and one in drawEffectFrame().
 void serviceEffects() {
   // nothing to draw if no effect is running or it is paused (frozen)
   if (effectMode == effectNone || effectPaused) {
@@ -579,29 +767,39 @@ void serviceEffects() {
   const uint16_t catchupCap = (uint16_t)EFFECT_INTERVAL_MS * EFFECT_CATCHUP_FRAMES;
   uint16_t frameElapsedMs = (sinceLastFrame > catchupCap) ? catchupCap
                                                           : (uint16_t)sinceLastFrame;
-  // Build the frame into the pixel buffer, and pick up the speed and period
-  // of whichever effect was drawn so the phase can be advanced below.
+  // Pick up the speed and period of the running effect, so the phase can be
+  // advanced below, then build its frame into the pixel buffer.
   uint32_t phaseRate;
   uint32_t phasePeriod;
   switch (effectMode) {
     case effectRainbow:
-      drawRainbowFrame();
       phaseRate = HUE_RATE(RAINBOW_HUE_STEP);
       phasePeriod = HUE_PERIOD;
       break;
     case effectCycle:
-      drawColorCycleFrame();
       phaseRate = HUE_RATE(CYCLE_HUE_STEP);
       phasePeriod = HUE_PERIOD;
       break;
     case effectSweep:
-      drawLoadingBarFrame();
       phaseRate = PIXEL_RATE_(BAR_PIXEL_STEP);
       phasePeriod = BAR_PERIOD;
+      break;
+    case effectStars:
+      phaseRate = TIME_RATE(STARS_TIME_STEP);
+      phasePeriod = TIME_PERIOD;
+      break;
+    case effectAurora:
+      phaseRate = TIME_RATE(AURORA_TIME_STEP);
+      phasePeriod = TIME_PERIOD;
+      break;
+    case effectLava:
+      phaseRate = TIME_RATE(LAVA_TIME_STEP);
+      phasePeriod = TIME_PERIOD;
       break;
     default:
       return; // unknown mode: nothing drawn, nothing to show
   }
+  drawEffectFrame();
   // Building a frame takes real time, so re-check the link: a byte that arrived
   // meanwhile would be clipped by the interrupts-off strip write. Deferring
   // costs nothing - the clock and phase do not move, so the next idle pass shows
@@ -619,9 +817,39 @@ void serviceEffects() {
   }
 }
 
+// Builds the frame the selected effect's phase sits on into the pixel buffer,
+// without showing it or advancing the phase. Returns false, drawing nothing,
+// when no effect is selected. Drawing the same phase twice gives the same
+// frame, which is what lets a brightness change repaint a paused effect.
+bool drawEffectFrame() {
+  switch (effectMode) {
+    case effectRainbow:
+      drawRainbowFrame();
+      return true;
+    case effectCycle:
+      drawColorCycleFrame();
+      return true;
+    case effectSweep:
+      drawLoadingBarFrame();
+      return true;
+    case effectStars:
+      drawStarsFrame();
+      return true;
+    case effectAurora:
+      drawAuroraFrame();
+      return true;
+    case effectLava:
+      drawLavaFrame();
+      return true;
+    default:
+      return false;
+  }
+}
+
 // Selects an effect, rewinds it to the start of its animation, un-pauses it,
 // and schedules the first frame to draw on the next idle service pass.
 void startEffect(uint8_t mode) {
+  staticColorShown = false;                      // the effect owns the strip now
   effectMode = mode;
   effectPaused = false;
   effectPhase = 0;                               // begin at the effect's origin
@@ -658,6 +886,7 @@ void stopEffect() {
 // top byte would always be empty here: 180 bytes of stack instead of 240 at 60
 // pixels, held only for the length of the fade.
 void fadeStripOut() {
+  staticColorShown = false; // every path below ends on a blank strip
   if (isStripLit() == false) {
     return; // already blank: nothing to dim and nothing to rewrite
   }
@@ -705,13 +934,21 @@ void fadeStripOut() {
     // stop time by most of the fade. The link cannot be serviced from inside a
     // half-drawn fade, but bytes buffer in the USART and the check above cuts
     // the fade short on the next step.
-    unsigned long stepStarted = millis();
-    while ((millis() - stepStarted) < fadeStepMs) {
-      serviceMotor();
-    }
+    waitServicingMotor(fadeStepMs);
   }
   // the last step scaled by 0, so the strip already shows black - a
   // clearStrip() here would only rewrite it
+}
+
+// Holds the loop for the given time while still enforcing the motor's run and
+// duty deadlines, which a plain delay() would let it overrun: used where the
+// sketch waits on purpose (a fade step). The link is not serviced meanwhile;
+// its bytes buffer in the USART.
+void waitServicingMotor(uint16_t waitMs) {
+  unsigned long waitStarted = millis();
+  while ((millis() - waitStarted) < waitMs) {
+    serviceMotor();
+  }
 }
 
 // True while the link has traffic in flight: a frame being received, a decoded
@@ -762,6 +999,208 @@ uint32_t scaleColor(uint32_t color, uint8_t scale) {
   return strip.Color((uint8_t)((((color >> 16) & 0xFF) * _mul) >> 8),
                      (uint8_t)((((color >> 8) & 0xFF) * _mul) >> 8),
                      (uint8_t)(((color & 0xFF) * _mul) >> 8));
+}
+
+// The running effect's place in its loop, 0 .. TIME_LOOP_UNITS-1, for the
+// effects drawn from time (stars, aurora, lava).
+uint16_t effectLoopTime() {
+  return (uint16_t)(effectPhase >> 12);
+}
+
+// A repeatable random byte for a number: the same number always gives the same
+// byte, and neighboring numbers give unrelated ones. effectHash(7) -> 0..255
+uint8_t effectHash(uint16_t number) {
+  uint16_t mixed = number * 40503u;
+  mixed ^= (mixed >> 7);
+  mixed *= 25173u;
+  mixed ^= (mixed >> 9);
+  return (uint8_t)(mixed >> 4);
+}
+
+// Mixes two channel values: amount 0 gives the first, 255 (almost) the second.
+uint8_t mixChannel(uint8_t first, uint8_t second, uint8_t amount) {
+  int16_t difference = (int16_t)second - (int16_t)first;
+  int16_t change = (difference * (int16_t)amount) / 256;
+  return (uint8_t)((int16_t)first + change);
+}
+
+// Mixes two packed colors channel by channel, as mixChannel() does.
+uint32_t mixColor(uint32_t first, uint32_t second, uint8_t amount) {
+  uint8_t red = mixChannel((uint8_t)(first >> 16), (uint8_t)(second >> 16), amount);
+  uint8_t green = mixChannel((uint8_t)(first >> 8), (uint8_t)(second >> 8), amount);
+  uint8_t blue = mixChannel((uint8_t)first, (uint8_t)second, amount);
+  return strip.Color(red, green, blue);
+}
+
+// Gamma-corrects a packed color (unless EFFECT_USE_GAMMA is 0), then raises
+// each channel to at least the floor color's. The floor is what keeps a dark
+// background color from being rounded away to black by the gamma curve.
+uint32_t effectColorWithFloor(uint32_t color, uint32_t floorColor) {
+#if EFFECT_USE_GAMMA
+  color = strip.gamma32(color);
+#endif
+  uint8_t red = max((uint8_t)(color >> 16), (uint8_t)(floorColor >> 16));
+  uint8_t green = max((uint8_t)(color >> 8), (uint8_t)(floorColor >> 8));
+  uint8_t blue = max((uint8_t)color, (uint8_t)floorColor);
+  return strip.Color(red, green, blue);
+}
+
+// Builds one frame of the stars effect: every pixel runs its own twinkle cycle
+// (see starsCyclesPerLoop), and in about a quarter of its cycles fades up to a
+// soft white and back down on the faint blue sky.
+void drawStarsFrame() {
+  uint16_t loopTime = effectLoopTime();
+  for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
+    // this pixel's cycle length and starting point, the same on every frame
+    uint8_t cycleKind = effectHash(_idx) % starsCycleKinds;
+    uint8_t cyclesPerLoop = starsCyclesPerLoop[cycleKind];
+    uint16_t cycleStart = ((uint16_t)effectHash(_idx + 256) << 8) | effectHash(_idx + 512);
+    // 16.16 fixed point: whole cycles done so far, and how far through this one
+    uint32_t cycleStep = (65536UL / TIME_LOOP_UNITS) * cyclesPerLoop;
+    uint32_t cyclePosition = ((uint32_t)loopTime * cycleStep) + cycleStart;
+    uint16_t cycleNumber = (uint16_t)(cyclePosition >> 16);
+    if (cycleNumber >= cyclesPerLoop) {
+      cycleNumber -= cyclesPerLoop; // the starting point carried it past the loop's end
+    }
+    uint8_t cycleFraction = (uint8_t)(cyclePosition >> 8);
+    // does this pixel light in this cycle?
+    uint8_t cycleRoll = effectHash((_idx * 67) + (cycleNumber * 251) + 7);
+    uint8_t starLevel = 0;
+    if (cycleRoll >= STARS_LIT_THRESHOLD) {
+      // a smooth bump, 0 at both ends of the cycle and full in the middle,
+      // then narrowed so the star spends longer dim than bright
+      uint16_t bump = strip.sine8((uint8_t)(cycleFraction + 192));
+      starLevel = (uint8_t)((bump * (bump + 256)) >> 9);
+    }
+    uint32_t starColor = scaleColor(STARS_COLOR, starLevel);
+    strip.setPixelColor(_idx, effectColorWithFloor(starColor, STARS_SKY));
+  }
+}
+
+// Smooth noise along a line of random cells that repeats after cellCount
+// cells: position is 8.8 fixed point (cell . fraction), the reply 0-255,
+// easing from each cell's random value to the next. seed picks which line.
+// auroraNoise(0x0380, 36, 0) -> halfway between cell 3's value and cell 4's
+uint8_t auroraNoise(uint16_t position, uint8_t cellCount, uint16_t seed) {
+  uint16_t cell = (position >> 8) % cellCount;
+  uint16_t nextCell = cell + 1;
+  if (nextCell >= cellCount) {
+    nextCell = 0;
+  }
+  uint8_t fraction = (uint8_t)position;
+  // smoothstep: 3f^2 - 2f^3, so the value has no kink at a cell's edge
+  uint32_t fractionSquared = (uint32_t)fraction * fraction;
+  uint8_t eased = (uint8_t)((fractionSquared * (768 - (2 * (uint16_t)fraction))) >> 16);
+  return mixChannel(effectHash(seed + cell), effectHash(seed + nextCell), eased);
+}
+
+// The aurora palette's color at a place round it, 0-65535 being once round.
+uint32_t auroraPaletteColor(uint16_t place) {
+  uint32_t scaledPlace = (uint32_t)place * auroraPaletteCount; // 16.16: stop . fraction
+  uint8_t stopIndex = (uint8_t)(scaledPlace >> 16);
+  uint8_t nextIndex = stopIndex + 1;
+  if (nextIndex >= auroraPaletteCount) {
+    nextIndex = 0;
+  }
+  uint8_t stopFraction = (uint8_t)(scaledPlace >> 8);
+  uint32_t stopColor = strip.Color(auroraPalette[stopIndex][0], auroraPalette[stopIndex][1],
+                                   auroraPalette[stopIndex][2]);
+  uint32_t nextColor = strip.Color(auroraPalette[nextIndex][0], auroraPalette[nextIndex][1],
+                                   auroraPalette[nextIndex][2]);
+  return mixColor(stopColor, nextColor, stopFraction);
+}
+
+// Builds one frame of the aurora effect: the curtain noise, sliding one way,
+// is each pixel's brightness, and the shade noise, sliding the other way, its
+// color from the palette.
+void drawAuroraFrame() {
+  uint16_t loopTime = effectLoopTime();
+  // how far each band has slid, in 8.8 cells: its whole cell count over one loop
+  uint16_t curtainSlide = (uint16_t)(((uint32_t)loopTime * AURORA_CURTAIN_CELLS * 256UL) / TIME_LOOP_UNITS);
+  uint16_t reverseTime = (uint16_t)(TIME_LOOP_UNITS - 1 - loopTime);
+  uint16_t shadeSlide = (uint16_t)(((uint32_t)reverseTime * AURORA_SHADE_CELLS * 256UL) / TIME_LOOP_UNITS);
+  for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
+    uint16_t curtainPosition = (_idx * AURORA_CURTAIN_SCALE) + curtainSlide;
+    uint16_t shadePosition = (_idx * AURORA_SHADE_SCALE) + shadeSlide;
+    uint8_t curtain = auroraNoise(curtainPosition, AURORA_CURTAIN_CELLS, 1000);
+    uint8_t shade = auroraNoise(shadePosition, AURORA_SHADE_CELLS, 2000);
+    // squared, so the low parts of the curtain open into dark gaps
+    uint8_t curtainLevel = (uint8_t)(((uint16_t)curtain * curtain) >> 8);
+    uint16_t palettePlace = (uint16_t)((uint32_t)shade * AURORA_PALETTE_REACH);
+    uint32_t pixelColor = scaleColor(auroraPaletteColor(palettePlace), curtainLevel);
+    strip.setPixelColor(_idx, effectColorWithFloor(pixelColor, 0));
+  }
+}
+
+// A smooth sine for an angle of 0-65535 (once round): 0 at the bottom of the
+// wave, 65280 at the top, 32768 at angle 0. Finer than the library's 256-entry
+// sine8(), whose entries it eases between, so a slow drift does not step.
+uint16_t effectSine16(uint16_t angle) {
+  uint8_t tableIndex = (uint8_t)(angle >> 8);
+  uint8_t tableFraction = (uint8_t)angle;
+  int16_t lowValue = strip.sine8(tableIndex);
+  int16_t highValue = strip.sine8((uint8_t)(tableIndex + 1));
+  int16_t valueStep = highValue - lowValue;
+  return (uint16_t)((lowValue * 256) + (valueStep * (int16_t)tableFraction));
+}
+
+// The blob's bell curve, exp(-x * x), for x in 1/2048ths (8 table steps of 256
+// to each unit): 255 at 0, 94 at 2048, 0 from the table's end on.
+uint8_t lavaBell(uint32_t scaledDistance) {
+  uint16_t tableIndex = (uint16_t)(scaledDistance >> 8);
+  if (tableIndex >= lavaBellCurveLast) {
+    return 0;
+  }
+  uint8_t tableFraction = (uint8_t)scaledDistance;
+  uint8_t nearValue = pgm_read_byte(&lavaBellCurve[tableIndex]);
+  uint8_t farValue = pgm_read_byte(&lavaBellCurve[tableIndex + 1]);
+  return mixChannel(nearValue, farValue, tableFraction);
+}
+
+// Builds one frame of the lava effect: finds where each blob is on its swing,
+// adds the blobs' bell curves up at every pixel, and colors the pixel by the
+// total - the base where it is low, a blob's color where it is full, and the
+// overlap color where two blobs have run together.
+void drawLavaFrame() {
+  uint16_t loopTime = effectLoopTime();
+  // each blob's center, in 1/16ths of a pixel from the strip's first pixel
+  uint16_t blobCenter[lavaBlobCount];
+  const uint16_t travelSixteenths = (uint16_t)(NUM_LEDS - 1) * 16;
+  for (uint8_t blob = 0; blob < lavaBlobCount; blob++) {
+    uint32_t angleStep = (65536UL / TIME_LOOP_UNITS) * lavaSwingsPerLoop[blob];
+    uint16_t swingAngle = (uint16_t)(((uint32_t)loopTime * angleStep) + lavaSwingStart[blob]);
+    uint32_t swingPlace = effectSine16(swingAngle); // 0 one end, 65280 the other
+    blobCenter[blob] = (uint16_t)((swingPlace * travelSixteenths) >> 16);
+  }
+  for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
+    uint16_t pixelPlace = _idx * 16;
+    uint16_t density = 0; // 255 = one blob's center
+    for (uint8_t blob = 0; blob < lavaBlobCount; blob++) {
+      uint16_t distance;
+      if (pixelPlace >= blobCenter[blob]) {
+        distance = pixelPlace - blobCenter[blob];
+      } else {
+        distance = blobCenter[blob] - pixelPlace;
+      }
+      // (distance / 16) pixels / width, in the bell curve's 1/2048ths
+      uint32_t scaledDistance = ((uint32_t)distance * lavaInverseWidth[blob]) >> 6;
+      density += lavaBell(scaledDistance);
+    }
+    uint8_t body = 255;
+    uint8_t overlap = 0;
+    if (density < 255) {
+      body = (uint8_t)density;
+    } else if (density >= 510) {
+      overlap = 255;
+    } else {
+      overlap = (uint8_t)(density - 255);
+    }
+    // squared, so a blob has a soft edge but a clear outline
+    uint8_t bodyLevel = (uint8_t)(((uint16_t)body * body) >> 8);
+    uint32_t blobColor = mixColor(LAVA_COLOR, LAVA_OVERLAP_COLOR, overlap);
+    uint32_t pixelColor = mixColor(LAVA_BASE_COLOR, blobColor, bodyLevel);
+    strip.setPixelColor(_idx, effectColorWithFloor(pixelColor, LAVA_FLOOR));
+  }
 }
 
 // Rolls a fresh color pair for the loading bar: a random background hue and its
@@ -992,8 +1431,10 @@ void handleCommand(uint8_t messageRegister, uint16_t messageData) {
       break;
     case regBrightness:
       if (messageData <= 255) {
-        setBrightnessLevel((uint8_t)messageData);
+        // reply first, like the other LED commands: the strip write that
+        // follows turns interrupts off
         sendResponse(okMessage);
+        setBrightnessLevel((uint8_t)messageData);
       } else {
         sendResponse(errorMessage);
       }
@@ -1035,7 +1476,7 @@ void applyStagedColor(uint8_t blueValue) {
 
 // Handles the register 11 command values: hello, LEDs off, the background
 // effects, pause, the strip status and brightness read-backs, and the motor
-// commands; anything else falls through to handlePowerCommand(). The reply is
+// commands; anything else falls through to handleIoCommand(). The reply is
 // sent before any strip update, because show() disables interrupts to bit-bang
 // the strip and would stretch the gaps between the reply's bytes. Effect start
 // and pause only set state - their frames are drawn later by serviceEffects()
@@ -1062,6 +1503,18 @@ void handleControlCommand(uint16_t messageData) {
     case ctrlSweep:
       sendResponse(okMessage);
       startEffect(effectSweep);
+      break;
+    case ctrlStars:
+      sendResponse(okMessage);
+      startEffect(effectStars);
+      break;
+    case ctrlAurora:
+      sendResponse(okMessage);
+      startEffect(effectAurora);
+      break;
+    case ctrlLava:
+      sendResponse(okMessage);
+      startEffect(effectLava);
       break;
     case ctrlPauseLeds:
       effectPaused = true;
@@ -1108,95 +1561,119 @@ void handleControlCommand(uint16_t messageData) {
       }
       break;
     default:
-      handlePowerCommand(messageData);
+      handleIoCommand(messageData);
       break;
   }
 }
 
-// Handles the outlet commands (031 on, 032 off, 033 status, 034 toggle),
-// mirroring AutomateHub_1's power logic. Reads the device's state from the sense
-// line, then either reports it or pulses the trigger to switch it. The sense
-// line is inverted (INPUT_PULLUP), so LOW means on. On/off pulse only when a
-// change is needed; toggle always pulses. Status replies with the on/off digit,
-// or the error frame on an invalid (bouncing) reading. Any command value outside
-// this range is rejected here, which is what makes unused register 11 values
-// answer with the error frame.
-void handlePowerCommand(uint16_t messageData) {
-  // reject anything outside the defined power command range
-  if (messageData < ctrl1PowerOn || messageData > ctrl1PowerToggle) {
-    sendResponse(errorMessage);
-    return;
-  }
-  int senseState = powerSense(PWR_SENS_1);
-  if (messageData == ctrl1PowerStatus) {
-    // report the current power state (sense is inverted)
-    switch (senseState) {
-      case 1: // sense high -> device off
-        sendResponse(powerStateOff);
-        break;
-      case 0: // sense low -> device on
-        sendResponse(powerStateOn);
-        break;
-      default: // invalid / bouncing reading
-        sendResponse(errorMessage);
-        break;
-    }
-  } else {
-    // on / off / toggle -> decide whether to pulse the trigger
-    if (senseState == 0) { // device currently on
-      if (messageData == ctrl1PowerOff) {
-        powerPulse(PWR_TRIG_1);
-      }
-    } else { // device currently off (or invalid reading)
-      if (messageData == ctrl1PowerOn) {
-        powerPulse(PWR_TRIG_1);
-      }
-    }
-    if (messageData == ctrl1PowerToggle) {
-      powerPulse(PWR_TRIG_1);
-    }
+// Handles the strip's power limit commands (021-023 set it, 024 reads it) and
+// the general-purpose I/O commands: 050 every input, 051-054 one input,
+// 061-064 and 071-074 one output. Any other value is rejected here, which is
+// what makes unused register 11 values answer with the error frame.
+void handleIoCommand(uint16_t messageData) {
+  uint16_t powerLimitCommandEnd = ctrlPowerLimitFirst + powerLimitCount; // one past the last
+  if ((messageData >= ctrlPowerLimitFirst) && (messageData < powerLimitCommandEnd)) {
+    uint8_t limitIndex = (uint8_t)(messageData - ctrlPowerLimitFirst);
+    // reply first, like the other LED commands: the EEPROM write and the strip
+    // write that follow take a few milliseconds
     sendResponse(okMessage);
-  }
-}
-
-// Samples a pin 16 times back-to-back for a debounced consensus reading:
-// 1 = all high, 0 = all low, -1 = samples disagreed (bouncing/invalid).
-int powerSense(int powerSensePin) {
-  const int inputReadings = 16;
-  int total = 0;
-  for (int idx = 0; idx < inputReadings; idx++) {
-    // read then add the reading to the total
-    total = total + digitalRead(powerSensePin);
-  }
-  switch (total) {
-    case inputReadings:
-      // high reading
-      return 1;
-    case 0:
-      // low reading
-      return 0;
-    default:
-      // invalid reading
-      return -1;
-  }
-}
-
-// Generates a 250 ms active-high pulse, used to press the outlet's trigger.
-void powerPulse(int powerPin) {
-  digitalWrite(powerPin, HIGH);
-  delay(250);
-  digitalWrite(powerPin, LOW);
-}
-
-// Non-blocking motor service, called every loop() pass. Returns immediately
-// while idle; while running it settles the duty bucket and makes two
-// rollover-safe checks: a full bucket force-stops the motor and arms the
-// cooldown, and otherwise a passed pulse deadline stops it normally.
-void serviceMotor() {
-  if (motorDirection == motorIdle) {
+    setPowerLimit(powerLimitPercents[limitIndex]);
     return;
   }
+  if (messageData == ctrlPowerLimitRead) {
+    char limitText[4];
+    itoa(powerLimitPercent, limitText, 10);
+    sendResponse(limitText);
+    return;
+  }
+  if (messageData == ctrlInputsAll) {
+    sendAllInputStates();
+    return;
+  }
+  uint16_t inputCommandEnd = ctrlInputFirst + inputCount; // one past the last input's value
+  if ((messageData >= ctrlInputFirst) && (messageData < inputCommandEnd)) {
+    uint8_t inputIndex = (uint8_t)(messageData - ctrlInputFirst);
+    sendPinState(inputPins[inputIndex]);
+    return;
+  }
+  uint16_t outputCommandEnd = ctrlOutputFirst + ((uint16_t)outputCount * ctrlOutputBlockSize);
+  if ((messageData >= ctrlOutputFirst) && (messageData < outputCommandEnd)) {
+    // 061 -> output 0, action 0;  074 -> output 1, action 3
+    uint16_t commandOffset = messageData - ctrlOutputFirst;
+    uint8_t outputIndex = (uint8_t)(commandOffset / ctrlOutputBlockSize);
+    uint8_t outputAction = (uint8_t)(commandOffset % ctrlOutputBlockSize);
+    handleOutputCommand(outputPins[outputIndex], outputAction);
+    return;
+  }
+  sendResponse(errorMessage);
+}
+
+// Replies with the state of every input as one digit each, in inputPins order:
+// "1101" = port #1 tip high, port #1 ring high, port #2 tip low, port #2 ring high.
+void sendAllInputStates() {
+  char inputStates[inputCount + 1];
+  for (uint8_t _idx = 0; _idx < inputCount; _idx++) {
+    if (digitalRead(inputPins[_idx]) == HIGH) {
+      inputStates[_idx] = '1';
+    } else {
+      inputStates[_idx] = '0';
+    }
+  }
+  inputStates[inputCount] = nullTrm;
+  sendResponse(inputStates);
+}
+
+// Replies with one pin's level, "1" high or "0" low. For an output this is the
+// level it is driving, read back from the pin itself.
+void sendPinState(uint8_t pin) {
+  if (digitalRead(pin) == HIGH) {
+    sendResponse(powerStateOn);
+  } else {
+    sendResponse(powerStateOff);
+  }
+}
+
+// Carries out one output's action - high, low, state or toggle - and replies:
+// OK once the pin has been set, the state digit for a state read, or the error
+// frame for an action the block does not define (065-070, 075-080).
+void handleOutputCommand(uint8_t outputPin, uint8_t outputAction) {
+  switch (outputAction) {
+    case outputActionHigh:
+      digitalWrite(outputPin, HIGH);
+      sendResponse(okMessage);
+      break;
+    case outputActionLow:
+      digitalWrite(outputPin, LOW);
+      sendResponse(okMessage);
+      break;
+    case outputActionState:
+      sendPinState(outputPin);
+      break;
+    case outputActionToggle:
+      if (digitalRead(outputPin) == HIGH) {
+        digitalWrite(outputPin, LOW);
+      } else {
+        digitalWrite(outputPin, HIGH);
+      }
+      sendResponse(okMessage);
+      break;
+    default:
+      sendResponse(errorMessage);
+      break;
+  }
+}
+
+// Non-blocking motor service, called every loop() pass. While idle it only
+// keeps the resting state current (below); while running it settles the duty
+// bucket and makes two rollover-safe checks: a full bucket force-stops the
+// motor and arms the cooldown, and otherwise a passed pulse deadline stops it
+// normally.
+void serviceMotor() {
   unsigned long now = millis();
+  if (motorDirection == motorIdle) {
+    serviceMotorRest(now);
+    return;
+  }
   updateMotorDutyAccumulator(now);
   if (motorDutyUsedMs >= MOTOR_DUTY_BUDGET_MS) {
     // run budget spent (also caps a single run at 1 min) -> stop + cooldown
@@ -1206,6 +1683,26 @@ void serviceMotor() {
   } else if ((long)(now - motorStopAt) >= 0) {
     // normal end of pulse: MOTOR_PULSE_MS elapsed since the last run command
     stopMotor(now);
+  }
+}
+
+// Keeps the resting motor's timers current: ends the cooldown lockout once its
+// time has passed and drains the duty bucket as the rest goes by. Both were
+// settled only when the next run command arrived, measured as a millis()
+// difference, which reads wrongly once more than a rollover's worth of rest
+// (about 25 days for the lockout's signed test) has gone by: the lockout could
+// answer COOLDOWN again long after it ended. Settled as time passes, neither
+// difference can grow that large. Costs nothing once the bucket is empty and
+// no lockout is set.
+void serviceMotorRest(unsigned long now) {
+  if (motorLockedOut == true) {
+    bool isLockoutOver = ((long)(now - motorLockoutUntil) >= 0);
+    if (isLockoutOver == true) {
+      motorLockedOut = false;
+    }
+  }
+  if (motorDutyUsedMs > 0) {
+    updateMotorDutyAccumulator(now);
   }
 }
 
@@ -1318,11 +1815,17 @@ void handleMotorRunCommand(uint8_t requestedDirection) {
 // Brightness scaling is applied as colors are stored, so this reflects what the
 // strip ACTUALLY displays: a running or paused effect reads as lit, a cleared
 // strip or a 0,0,0 fill as blank. Brightness alone cannot blank the strip, since
-// the level maps onto MIN_BRIGHTNESS..MAX_BRIGHTNESS, though a very dark color
-// at the dimmest level can still scale to black.
+// the level never maps below MIN_LED_BRIGHTNESS, though a very dark color at
+// the dimmest level can still scale to black.
+// The stored bytes are scanned as they are: getPixelColor() divides the
+// brightness back out of every channel, a few milliseconds over a blank strip
+// that a status read would spend before its reply, and gives 0 exactly when the
+// stored bytes are 0.
 bool isStripLit() {
-  for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
-    if (strip.getPixelColor(_idx) != 0) {
+  const uint8_t* pixelBytes = strip.getPixels();
+  const uint16_t pixelByteCount = (uint16_t)NUM_LEDS * 3; // green, red, blue per pixel
+  for (uint16_t _idx = 0; _idx < pixelByteCount; _idx++) {
+    if (pixelBytes[_idx] != 0) {
       return true;
     }
   }
@@ -1340,40 +1843,115 @@ uint16_t showLedsBrightness() {
 // Turns the whole strip off. Brightness is already whatever
 // setBrightnessLevel() last applied, so it is not re-sent here.
 void clearStrip() {
+  staticColorShown = false;
   strip.clear();
   strip.show();
 }
 
-// Fills every pixel with the staged red/green/blue color. Holds no state, so
-// calling it twice with the same channels simply paints the same color again.
-void fillStripWithStagedColor() {
+// Writes the staged red/green/blue color into every pixel of the buffer, at
+// the current brightness, without showing it.
+void drawStagedColor() {
   for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
     strip.setPixelColor(_idx, stagedRed, stagedGreen, stagedBlue);
   }
+}
+
+// Fills every pixel with the staged red/green/blue color and shows it. Calling
+// it twice with the same channels simply paints the same color again.
+void fillStripWithStagedColor() {
+  drawStagedColor();
+  staticColorShown = true;
   strip.show();
 }
 
-// Sets the display brightness from a 0-255 level, mapped perceptually onto the
-// MIN_BRIGHTNESS..MAX_BRIGHTNESS window. The eye's response to light is roughly
-// logarithmic, so a linear map spends most of its visible change in the bottom
-// few slider steps. Squaring the level first (hw = MIN + span * (level/255)^2)
-// is the inverse shape, so equal level steps read as equal brightness steps.
-// Level 0 still gives MIN_BRIGHTNESS and 255 still gives MAX_BRIGHTNESS; only
-// the path between them changes. Staying above 0 also avoids
-// setBrightness(0), which rescales the pixel buffer to all-zero and discards
-// the stored colors. The raw level is kept for showLedsBrightness(), since the
-// curve rounds too coarsely to invert. Applies at once by rescaling the current
-// display; a running effect picks it up on its next frame. Called after the
-// reply is sent, so the show() here still respects reply-before-show.
-void setBrightnessLevel(uint8_t level) {
-  ledBrightnessLevel = level; // remembered linearly for the UI read-back
-  uint16_t brightnessSpan = MAX_BRIGHTNESS - MIN_BRIGHTNESS;
-  // (level^2 * span) / 255^2, rounded to nearest; peaks below 8M so it fits
+// Says whether a percentage is one of the limits the link can set.
+// isPowerLimitPercent(90) -> true, isPowerLimitPercent(75) -> false
+bool isPowerLimitPercent(uint8_t percent) {
+  for (uint8_t _idx = 0; _idx < powerLimitCount; _idx++) {
+    if (powerLimitPercents[_idx] == percent) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Reads the saved power limit from the EEPROM, in percent. Gives
+// DEFAULT_POWER_LIMIT_PERCENT when none was saved or what is there is not a
+// whole, valid setting: the marker missing, the percentage and its inverted
+// copy disagreeing, or a percentage the link cannot set.
+uint8_t loadPowerLimit() {
+  uint8_t savedMarker = EEPROM.read(POWER_LIMIT_EEPROM_ADDRESS);
+  uint8_t savedPercent = EEPROM.read(POWER_LIMIT_EEPROM_ADDRESS + 1);
+  uint8_t savedInverse = EEPROM.read(POWER_LIMIT_EEPROM_ADDRESS + 2);
+  uint8_t expectedInverse = (uint8_t)(~savedPercent);
+  bool isMarkerPresent = (savedMarker == POWER_LIMIT_EEPROM_MARKER);
+  bool isCopyMatching = (savedInverse == expectedInverse);
+  if (isMarkerPresent && isCopyMatching && isPowerLimitPercent(savedPercent)) {
+    return savedPercent;
+  }
+  return DEFAULT_POWER_LIMIT_PERCENT;
+}
+
+// Saves a power limit to the EEPROM for loadPowerLimit(). update() writes only
+// the bytes that differ, so saving the limit already there wears nothing. The
+// marker goes last: a save cut short by a power loss leaves a setting that does
+// not check out, and so the default, rather than a wrong limit.
+void savePowerLimit(uint8_t percent) {
+  uint8_t inversePercent = (uint8_t)(~percent);
+  EEPROM.update(POWER_LIMIT_EEPROM_ADDRESS + 1, percent);
+  EEPROM.update(POWER_LIMIT_EEPROM_ADDRESS + 2, inversePercent);
+  EEPROM.update(POWER_LIMIT_EEPROM_ADDRESS, POWER_LIMIT_EEPROM_MARKER);
+}
+
+// Sets the strip's power limit to one of powerLimitPercents, saves it, and
+// applies it at once: the brightness level in use is mapped again under the
+// new ceiling and the strip redrawn. Called after the reply is sent.
+void setPowerLimit(uint8_t percent) {
+  powerLimitPercent = percent;
+  savePowerLimit(percent);
+  setBrightnessLevel(ledBrightnessLevel);
+}
+
+// The hardware brightness (1-255) a 0-255 level maps to under the power limit
+// in use. The ceiling is the limit's share of full brightness (50% -> 128,
+// 90% -> 230, 100% -> 255) and the floor MIN_LED_BRIGHTNESS. The eye's
+// response to light is roughly logarithmic, so a linear map spends most of its
+// visible change in the bottom few slider steps. Squaring the level first
+// (hw = floor + span * (level/255)^2) is the inverse shape, so equal level
+// steps read as equal brightness steps. Level 0 gives the floor and 255 the
+// ceiling; only the path between them is curved.
+// brightnessForLevel(255) -> 128 at a 50% limit
+uint8_t brightnessForLevel(uint8_t level) {
+  // 255 * percent / 100, rounded to nearest
+  uint16_t maxBrightness = (uint16_t)(((uint16_t)255 * powerLimitPercent + 50) / 100);
+  uint16_t brightnessSpan = maxBrightness - MIN_LED_BRIGHTNESS;
+  // (level^2 * span) / 255^2, rounded to nearest; peaks below 17M so it fits
   // comfortably in the uint32_t intermediate
   uint32_t curvedOffset =
       ((uint32_t)level * level * brightnessSpan + (65025UL / 2)) / 65025UL;
-  ledBrightness = (uint8_t)(MIN_BRIGHTNESS + curvedOffset);
+  return (uint8_t)(MIN_LED_BRIGHTNESS + curvedOffset);
+}
+
+// Sets the display brightness from a 0-255 level, mapped by
+// brightnessForLevel(). Staying above 0 avoids setBrightness(0), which rescales
+// the pixel buffer to all-zero and discards the stored colors. The raw level is
+// kept for showLedsBrightness(), since the curve rounds too coarsely to invert.
+//
+// Applies at once. setBrightness() rescales the pixel buffer in place, which is
+// lossy: at a low level most channels round to 0 or 1, and scaling that back up
+// gives another hue or black, so a color did not survive a dip in brightness.
+// The buffer is therefore drawn again from its source at the new brightness - a
+// running or paused effect's frame, or the staged color while a solid fill is
+// shown. A blank strip has no source and stays blank. Called after the reply is
+// sent, so the show() here still respects reply-before-show.
+void setBrightnessLevel(uint8_t level) {
+  ledBrightnessLevel = level; // remembered linearly for the UI read-back
+  ledBrightness = brightnessForLevel(level);
   strip.setBrightness(ledBrightness);
+  bool isEffectDrawn = drawEffectFrame();
+  if ((isEffectDrawn == false) && (staticColorShown == true)) {
+    drawStagedColor();
+  }
   strip.show();
 }
 

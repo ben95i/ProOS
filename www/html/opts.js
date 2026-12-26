@@ -82,7 +82,7 @@ export const THEME_COLORS = [
   ['#473299', 'Gem']
 ];
 
-// The swatches of the colour picker for the LED pixels and the bed lights, one
+// The swatches of the colour picker for the LED pixels and the ambient lights, one
 // [hex, name] each.
 export const DEVICE_COLORS = [
   ['#FF9329', 'Candle'],

@@ -37,10 +37,10 @@ export default class MainMenu {
   static LIGHT_CLASS = 'theme-light';
 
   // the colour row, and the picker it opens
-  static ROW_ID = 'menu-theme-color';
-  static ROW_LABEL = 'Colors';
-  static ROW_ICON = 'fad fa-tint';
-  static PROMPT_NAME = 'Theme';
+  static COLOR_ROW_ID = 'menu-theme-color';
+  static COLOR_ROW_ICON = 'fad fa-tint';
+  static COLOR_ROW_NAME = 'Site Color';
+  static COLOR_PROMPT_NAME = 'Site';
 
   // BT.601 weights, for a colour's brightness as the eye reads it
   static LUMA_RED = 299;
@@ -134,17 +134,17 @@ export default class MainMenu {
   colorRow() {
     const color = this.current();
     const row = document.createElement('a');
-    row.id = MainMenu.ROW_ID;
+    row.id = MainMenu.COLOR_ROW_ID;
     row.className = 'mainmenu-colorbox';
     row.style.setProperty('background-color', color);
     // dark text once the colour is light
     if (MainMenu.isLightColor(color)) {
       row.classList.add('mainmenu-colorbox--invert');
     }
-    row.appendChild(document.createTextNode(MainMenu.ROW_LABEL));
+    row.appendChild(document.createTextNode(MainMenu.COLOR_ROW_NAME));
     // last, so the drop sits on the right with every other row's icon
     const icon = document.createElement('i');
-    icon.className = MainMenu.ROW_ICON;
+    icon.className = MainMenu.COLOR_ROW_ICON;
     row.appendChild(icon);
     row.addEventListener('click', () => this.openPrompt());
     return row;
@@ -163,7 +163,7 @@ export default class MainMenu {
       this.pending = `#${strippedHex}`;
       this.apply(this.pending);
     }, {
-      name: MainMenu.PROMPT_NAME,
+      name: MainMenu.COLOR_PROMPT_NAME,
       palette: THEME_COLORS,
       onClose: () => this.closePrompt()
     });

@@ -57,7 +57,7 @@ const WAITING_JOB_CHECK_MS = 100;
 // How long a brightness request waits for the display before it answers the level last
 // known, or the one it is setting: the page's menu and slider wait for this answer, and
 // the display now and then takes seconds
-const BRIGHTNESS_ANSWER_MS = 600;
+const BRIGHTNESS_ANSWER_MS = 500;
 // how often a display that does not answer is asked for its brightness
 const BRIGHTNESS_READ_TRIES = 2;
 

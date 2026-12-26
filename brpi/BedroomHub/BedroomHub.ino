@@ -3,6 +3,16 @@
  * v1 - 03/24/2026
  * v2 - 06/20/2026
  * v3 - 07/26/2026 - dual external serial ports (ExtSerial1 / ExtSerial2)
+ * v4 - 12/25/2026 - the DHT22 is read with interrupts left on and only while
+ *                   the serial link is idle, so a reading never costs a command
+ *                   or a response, and the first reading is taken at boot (once
+ *                   the sensor has settled) rather than 30 seconds in; the DHT
+ *                   driver (DHT_NonBlocking.h / .cpp) now lives in this file.
+ *                   An external response is relayed to the main port as it
+ *                   arrives; a button's command waits for a busy link instead
+ *                   of being dropped, and its response stays off the main port;
+ *                   a stalled partial command is abandoned. The serial protocol
+ *                   on all three ports is unchanged
  * Bedroom Hub #1
  * -----------------
  */
@@ -12,7 +22,6 @@
 
 // local libraries
 #include "NeoTimer.h"
-#include "DHT_NonBlocking.h"
 
 // general constants
 const uint8_t buttonDebounce = 75; // in ms
@@ -32,9 +41,51 @@ const char nullTrm = '\0';
 #define ADC_IN_2  A1 // RED RING
 
 // DHT humidity-temperature sensor
+#define DHT_TYPE_11  0
+#define DHT_TYPE_21  1
+#define DHT_TYPE_22  2
+
+// the driver's read states
+#define DHT_IDLE                  0
+#define DHT_BEGIN_MEASUREMENT     1
+#define DHT_BEGIN_MEASUREMENT_2   2
+#define DHT_DO_READING            3
+#define DHT_COOLDOWN              4
+
+// Number of milliseconds before a new sensor read may be initiated.
+#define COOLDOWN_TIME  2000
+
+// One DHT sensor on one pin, read without blocking the loop: poll
+// measure() until it returns true, e.g.
+//   DHT_nonblocking sensor(8, DHT_TYPE_22);
+//   if (sensor.measure(&celsius, &humidity, linkIsIdle)) { ... }
+class DHT_nonblocking
+{
+  public:
+    DHT_nonblocking( uint8_t pin, uint8_t type );
+    bool measure( float *temperature, float *humidity, bool allow_read = true );
+    uint8_t dht_state;
+
+  private:
+    bool read_data( );
+    bool read_nonblocking( bool allow_read );
+    float read_temperature( ) const;
+    float read_humidity( ) const;
+
+    unsigned long dht_timestamp;
+    uint8_t data[ 6 ];
+    const uint8_t _pin, _type, _bit, _port;
+    const uint32_t _maxcycles;
+
+    uint32_t expect_pulse( bool level ) const;
+};
+
 #define DHT_SENSOR_TYPE DHT_TYPE_22
 static const int PWR_IO_2 = 8; // GREEN TIP (RING 5v)
 const unsigned long DHT_SAMPLE_DELAY = 30000ul; // 30-seconds
+// the sensor gives no valid data for its first second or two after power-up,
+// so the first reading at boot starts this long (in ms) after the hub does
+const unsigned long DHT_STARTUP_DELAY = 2000ul;
 DHT_nonblocking DHT_SENSOR(PWR_IO_2, DHT_SENSOR_TYPE);
 
 // state tracking
@@ -50,6 +101,10 @@ uint32_t powerButton_3Millis;
 float dhtHumidity = 0.0;
 float dhtTemp = 0.0;
 bool dhtDataValid = false;
+// local (button) commands waiting for an idle serial link, 1 = waiting
+bool lampTogglePending = 0;
+bool macsTogglePending = 0;
+bool retropiTogglePending = 0;
 
 // serial resources
 #define serialBaudRate 9600
@@ -81,16 +136,24 @@ uint16_t serialCurPos = 0;
 bool serialFwrdMode = 0;
 bool serialReading = 0;
 bool serialMsgEnd = 0;
+// 1 = the exchange with the external port was started by a local button, so
+// its response belongs to no main-serial command and is not relayed
+bool serialFwrdFromLocal = 0;
 const uint16_t maxFwrdWait = 500; // max wait in (ms) for external serial response
 Neotimer maxFwrdRead = Neotimer();
+// a main-serial command takes ~12 ms to arrive at 9600 baud; a partial one
+// with no new character for this long (in ms) lost its end and is abandoned
+const uint16_t frameAbandonTime = 100;
+uint32_t mainRxMillis = 0; // when the last main-serial character arrived
 
 ///////////////////////////////////////
 
 // main control functions
 // Executes commands addressed to register 1 (this device):
-//   1 = power on, 2 = power off, 3 = report power status,
-//   4 = toggle power, 5 = report temperature & humidity.
-// Status responses are placed in serialMessageOut.
+//   5 = report temperature & humidity ("TT.T~HH.H", or "X" before the
+//       first reading).
+// The response is placed in serialMessageOut; any other command leaves
+// it empty, so it is answered "||".
 void internalFunctions(uint16_t command) {
   if (command == 5) {
     // rooms temperature & humidity
@@ -159,18 +222,30 @@ void readTempHumidity() {
   }
 }
 
-// Attempts a DHT measurement no more often than DHT_SAMPLE_DELAY.
+// Attempts a DHT measurement no more often than DHT_SAMPLE_DELAY. Until
+// the first reading has succeeded it does not wait that long: it starts
+// DHT_STARTUP_DELAY after boot and is taken again (the driver's cooldown
+// apart) until one succeeds, so a reading is there about 2.3 s after boot.
 // Writes the raw Celsius temperature and relative humidity through the
 // supplied pointers and returns true only when a new measurement
 // completed; also latches dhtDataValid on the first success.
+// The sensor's ~5 ms data transfer is read in one go, so it is started
+// only while the serial link is idle (the sensor is simply held in its
+// start signal until then). Interrupts stay on throughout, so a command
+// arriving meanwhile is buffered by the UART and answered ~5 ms later.
 static bool measureDHT(float *temperature, float *humidity) {
   if (temperature == nullptr || humidity == nullptr) return false;
   static unsigned long lastMeasurementTimestamp = millis();
   unsigned long currentTimestamp = millis();
   unsigned long elapsedDuration = currentTimestamp - lastMeasurementTimestamp;
   bool isTimeToMeasure = (elapsedDuration > DHT_SAMPLE_DELAY);
+  if (dhtDataValid == false) {
+    // no reading yet: take the first one as soon as the sensor has settled
+    isTimeToMeasure = (currentTimestamp > DHT_STARTUP_DELAY);
+  }
   if (isTimeToMeasure == true) {
-    bool isMeasurementComplete = DHT_SENSOR.measure(temperature, humidity);
+    bool isLinkIdle = serialLinkIdle();
+    bool isMeasurementComplete = DHT_SENSOR.measure(temperature, humidity, isLinkIdle);
     if (isMeasurementComplete == true) {
       lastMeasurementTimestamp = currentTimestamp;
       dhtDataValid = true;
@@ -239,17 +314,40 @@ void loop() {
   readDigitalInputs();
 }
 
-// Reads all local digital inputs (buttons/switches) and polls the
-// temperature/humidity sensor.
+// Reads all local digital inputs (buttons/switches), sends their
+// waiting commands and polls the temperature/humidity sensor.
 void readDigitalInputs() {
   readPowerButton_1();
   readPowerButton_2();
   readPowerButton_3();
+  sendPendingLocalCommands();
   readTempHumidity();
 }
 
-// Debounces toggle switch #1 and, on a press (rising edge), routes a
-// local "toggle lamp" command to register 10 (external port #1).
+// Sends the buttons' waiting commands to register 10 (external port #1),
+// one per exchange: the first one accepted occupies the link, so the
+// others stay waiting until its response (or timeout) has passed.
+void sendPendingLocalCommands() {
+  sendPendingLocalCommand(&lampTogglePending, 8);     // toggle lamp
+  sendPendingLocalCommand(&macsTogglePending, 9);     // toggle macs power
+  sendPendingLocalCommand(&retropiTogglePending, 10); // toggle retropi
+}
+
+// Routes one waiting button command and clears its flag once the link
+// took it: sendPendingLocalCommand(&lampTogglePending, 8) sends "10008".
+// A command refused because the link is busy stays waiting.
+void sendPendingLocalCommand(bool *isPending, uint16_t ctldata) {
+  if (*isPending == 0) {
+    return;
+  }
+  bool isAccepted = routeMessage(1, 10, ctldata);
+  if (isAccepted == true) {
+    *isPending = 0;
+  }
+}
+
+// Debounces toggle switch #1 and, on a press (rising edge), queues a
+// local "toggle lamp" command for register 10 (external port #1).
 void readPowerButton_1() {
   // read pin state
   bool reading = digitalRead(PWR_SWITCH_1);
@@ -263,7 +361,7 @@ void readPowerButton_1() {
       powerButton_1State = reading;
       // input button was pressed
       if (powerButton_1State == 1) { 
-        routeMessage(1,10,8); // toggle lamp
+        lampTogglePending = 1; // toggle lamp
       }
     }
   }
@@ -271,7 +369,7 @@ void readPowerButton_1() {
 }
 
 // Monitors toggle switch #2 for a long press (buttonHoldTime) and, when
-// held, routes a local "toggle macs power" command to register 10;
+// held, queues a local "toggle macs power" command for register 10;
 // fires once per hold until the switch is released.
 void readPowerButton_2() {
   // read pin state
@@ -289,7 +387,7 @@ void readPowerButton_2() {
     // check if it has been held longer than the required hold time
     if ((millis() - powerButton_2Millis) >= buttonHoldTime) {
       // toggle macs power
-      routeMessage(1,10,9);
+      macsTogglePending = 1;
       // update state to 1 so the action doesn't fire again until released
       powerButton_2State = 1; 
     }
@@ -298,7 +396,7 @@ void readPowerButton_2() {
 }
 
 // Debounces the button on PWR_IO_4 and, on a press (falling edge),
-// routes a local "toggle retropi" command to register 10.
+// queues a local "toggle retropi" command for register 10.
 void readPowerButton_3() {
   // read pin state
   bool reading = digitalRead(PWR_IO_4);
@@ -312,7 +410,7 @@ void readPowerButton_3() {
       powerButton_3State = reading;
       // input button was pressed
       if (powerButton_3State == 0) { 
-        routeMessage(1,10,10); // toggle retropi
+        retropiTogglePending = 1; // toggle retropi
       }
     }
   }
@@ -333,8 +431,28 @@ void flushSerialBuffers() {
 // response timeout timer.
 void disableFwrdMode() {
   serialFwrdMode = 0;
+  serialFwrdFromLocal = 0;
   maxFwrdRead.reset();
   maxFwrdRead.stop();
+}
+
+// True while the serial link has nothing in flight: no command arriving
+// or waiting in the UART, none being processed and no external response
+// awaited. Local button commands and the DHT reading wait for this.
+bool serialLinkIdle() {
+  if (serialFwrdMode == 1) {
+    return false;
+  }
+  if (serialReading == 1) {
+    return false;
+  }
+  if (serialMsgEnd == 1) {
+    return false;
+  }
+  if (Serial.available() > 0) {
+    return false;
+  }
+  return true;
 }
 
 // Serial state machine: reads commands from the main serial port,
@@ -346,34 +464,34 @@ void serialProcess() {
   if (serialFwrdMode == 0) {
     if (serialMsgEnd == 0) {
       if (Serial.available()) {
+        mainRxMillis = millis();
         readSerialData(Serial.read(), serialDataStart, serialDataEnd);
+      } else {
+        abandonStalledCommand();
       }
     } else {
       // process serial data
       decodeMessage();
       // send response to main serial
-      if (serialFwrdMode == 0) { writeSerialData(0); }
+      if (serialFwrdMode == 0) { writeSerialData(); }
       flushSerialBuffers();
     }
   }
   // forwarding mode enabled
   if (serialFwrdMode == 1) {
     // listen to the selected external serial port when in forwarding mode
-    if (serialMsgEnd == 0) {
-      if (activeExtSerial->available()) {
-        readSerialData(activeExtSerial->read(), respDelimiter, respDelimiter);
-      }
-    } else {
-      // forward external serial reponse to main serial
-      writeSerialData(1); // write serial in buffer
-      disableFwrdMode();
-      flushSerialBuffers();
+    if (activeExtSerial->available()) {
+      relayExtResponse(activeExtSerial->read());
     }
-  }  
+  }
   // external serial reponse timeout
   if (maxFwrdRead.done()) {
-    Serial.print("*EXT-232 MAX WAIT EXCEEDED!*\n");
-    Serial.flush();
+    // a local button's exchange has no main-serial command to answer
+    if (serialFwrdFromLocal == 0) {
+      Serial.print("*EXT-232 MAX WAIT EXCEEDED!*\n");
+      Serial.flush();
+    }
+    digitalWrite(LED_BUILTIN, LOW);
     // FIX: reset the character reader state as well, otherwise a timeout
     // that hits mid-response leaves serialReading/serialCurPos dirty and
     // corrupts parsing of the next main-serial message
@@ -381,13 +499,67 @@ void serialProcess() {
     serialCurPos = 0;
     disableFwrdMode();
     flushSerialBuffers();
-  }  
+  }
+}
+
+// Drops a partly received main-serial command that has had no new
+// character for frameAbandonTime: its end was lost, and left in place it
+// would swallow the start of the next command and keep the link busy.
+void abandonStalledCommand() {
+  if (serialReading == 0) {
+    return;
+  }
+  uint32_t idleDuration = millis() - mainRxMillis;
+  if (idleDuration > frameAbandonTime) {
+    serialReading = 0;
+    serialCurPos = 0;
+    serialMessageIn[0] = nullTrm;
+  }
+}
+
+// Takes one character of the external port's "|...|" response and passes
+// it straight on to the main serial port, so the response reaches the Pi
+// as it arrives instead of after it has been received whole:
+//   first '|'  -> "|" and the activity LED on
+//   content    -> the same character
+//   second '|' -> "|\n", the LED off and forwarding mode ended
+// Characters before the first '|' are ignored, as readSerialData() does.
+// The response to a local button's command is read the same way but not
+// passed on: no main-serial command is waiting for it, and it would be
+// taken for the answer to the next one.
+void relayExtResponse(char rc) {
+  bool wasReading = serialReading;
+  readSerialData(rc, respDelimiter, respDelimiter);
+  bool isRelayed = (serialFwrdFromLocal == 0);
+  bool isResponseStart = (wasReading == 0 && serialReading == 1);
+  bool isResponseEnd = (serialMsgEnd == 1);
+  if (isResponseStart == true) {
+    if (isRelayed == true) {
+      digitalWrite(LED_BUILTIN, HIGH);
+      Serial.print(respDelimiter);
+    }
+  } else if (isResponseEnd == true) {
+    if (isRelayed == true) {
+      Serial.print(respDelimiter);
+      Serial.print('\n');
+      Serial.flush();
+      digitalWrite(LED_BUILTIN, LOW);
+    }
+    disableFwrdMode();
+    flushSerialBuffers();
+  } else if (wasReading == 1) {
+    if (isRelayed == true) {
+      Serial.print(rc);
+    }
+  }
 }
 
 // Character-by-character framed reader: waits for startInd, buffers
 // characters into serialMessageIn (overflow-safe), and sets serialMsgEnd
 // when endInd is received. Used for both main-serial commands ('<'/'>')
-// and external-serial responses ('|'/'|').
+// and external-serial responses ('|'/'|'). A startInd inside a command
+// starts it over: the payload never holds '<', so it is the next command
+// following one whose '>' was lost.
 void readSerialData(char rc, char startInd ,char endInd) {
   if (serialReading == 1) {
     // end-of-reading
@@ -397,15 +569,16 @@ void readSerialData(char rc, char startInd ,char endInd) {
       serialReading = 0;
       serialCurPos = 0;
       serialMsgEnd = 1;
+    } else if (rc == startInd) {
+      // new command beginning mid-read, discard the stale partial one
+      serialCurPos = 0;
     } else {
       // store characters in buffer
-      if (rc != startInd) {
-        serialMessageIn[serialCurPos] = rc;
-        serialCurPos++;
-        // prevent overflow
-        if (serialCurPos >= maxMessage) {
-          serialCurPos = maxMessage - 1;
-        }
+      serialMessageIn[serialCurPos] = rc;
+      serialCurPos++;
+      // prevent overflow
+      if (serialCurPos >= maxMessage) {
+        serialCurPos = maxMessage - 1;
       }
     }
   } else {
@@ -418,20 +591,13 @@ void readSerialData(char rc, char startInd ,char endInd) {
   }
 }
 
-// Writes a delimiter-framed ("|...|\n") response to the main serial
-// port while blinking the activity LED. InOut selects the source:
-// 1 = relay serialMessageIn (external response), 0 = serialMessageOut
-// (local response).
-void writeSerialData(bool InOut) {
+// Writes the local response in serialMessageOut to the main serial
+// port, delimiter-framed ("|...|\n"), while blinking the activity LED.
+void writeSerialData() {
   digitalWrite(LED_BUILTIN, HIGH);
   Serial.print(respDelimiter);
   for(uint8_t _idx = 0; _idx < maxMessage; _idx++) {
-    char _fwrdChr;
-    if (InOut == 1){
-      _fwrdChr = serialMessageIn[_idx];
-    } else {
-      _fwrdChr = serialMessageOut[_idx];
-    }
+    char _fwrdChr = serialMessageOut[_idx];
     if (_fwrdChr != nullTrm) {
       Serial.print(_fwrdChr); 
     } else {
@@ -576,24 +742,21 @@ void processCmdData(uint8_t messageStart) {
 //   anything else  -> rejected with *INVALID REGISTER!* (main-serial origin)
 // origin: 0 = message from main serial (forward serialMessageIn verbatim),
 //         1 = message from a local device (build "RRDDD" payload with the
-//             "9,9," prefix first). Local-origin messages are blocked while
+//             "9,9," prefix first). Local-origin messages are refused while
 //             a serial message is being received/processed/forwarded.
 // Selects and listens on the target external port before transmitting so
 // its response is captured (SoftwareSerial receives on one port at a time),
 // then arms the response timeout and enters forwarding mode.
-void routeMessage(bool origin, uint8_t reg, uint16_t ctldata) {
+// Returns true when the message was taken, false when a local-origin
+// message was refused because the link is busy (the caller sends it again).
+bool routeMessage(bool origin, uint8_t reg, uint16_t ctldata) {
   // 0 = message from main serial
   // 1 = message from local device
   if (origin == 1) {
-    // block routing if processing serial message
-    if (serialMsgEnd == 1) {
-      return;
-    }
-    if (serialReading == 1) {
-      return;
-    }
-    if (serialFwrdMode == 1) {
-      return;
+    // refuse routing while the link is busy with a serial message
+    bool isLinkIdle = serialLinkIdle();
+    if (isLinkIdle == false) {
+      return false;
     }
   }
   /// route data by register ///
@@ -609,6 +772,12 @@ void routeMessage(bool origin, uint8_t reg, uint16_t ctldata) {
     }
     // receive on the selected port (SoftwareSerial listens to one port at a time)
     activeExtSerial->listen();
+    // discard what an earlier exchange left behind (the '\n' after each
+    // response, or a response that came after its timeout), so it cannot
+    // be taken for this command's response
+    while (activeExtSerial->available()) {
+      activeExtSerial->read();
+    }
     if (origin == 1) {
       // combine fixed-length register and command data
       serialMessageIn[0] = nullTrm;
@@ -633,6 +802,7 @@ void routeMessage(bool origin, uint8_t reg, uint16_t ctldata) {
     Serial.flush();
     // listen for external serial reponse
     serialFwrdMode = 1;
+    serialFwrdFromLocal = origin;
     maxFwrdRead.set(maxFwrdWait);
     maxFwrdRead.start();
   } else {
@@ -641,5 +811,313 @@ void routeMessage(bool origin, uint8_t reg, uint16_t ctldata) {
       Serial.print("*INVALID REGISTER!*");
       Serial.flush();
     }
+  }
+  return true;
+}
+
+//// DHT sensor driver (see the notice at the top of this file) ////
+
+/*
+ * Constructor for the sensor.  It remembers the pin number and the
+ * type of sensor, and initializes internal variables.
+ */
+DHT_nonblocking::DHT_nonblocking( uint8_t pin, uint8_t type )
+	: _pin( pin ),
+	  _type( type ),
+	  _bit( digitalPinToBitMask( pin ) ),
+	  _port( digitalPinToPort( pin ) ),
+	  _maxcycles( microsecondsToClockCycles( 1000 ) )
+{
+  dht_state = DHT_IDLE;
+
+  pinMode( _pin, INPUT );
+  digitalWrite( _pin, HIGH );
+}
+
+
+
+/*
+ * Instruct the DHT to begin sampling.  Keep polling until it returns true.
+ * The tempearture is in degrees Celsius, and the humidity is in %.
+ * The sensor's data transfer (about 5 ms, read in one go) starts only on a
+ * poll with allow_read true; until then the start signal is simply held,
+ * so the caller chooses a moment when it can afford the pause.
+ */
+bool DHT_nonblocking::measure( float *temperature, float *humidity, bool allow_read )
+{
+  if( read_nonblocking( allow_read ) == true )
+  {
+    *temperature = read_temperature( );
+    *humidity    = read_humidity( );
+    return( true );
+  }
+  else
+  {
+    return( false );
+  }
+}
+
+
+
+/* The temperature of the last read, in degrees Celsius. */
+float DHT_nonblocking::read_temperature( ) const
+{
+  int16_t value;
+  float   to_return;
+
+  switch( _type )
+  {
+  case DHT_TYPE_11:
+    value = data[ 2 ];
+    to_return = (float) value;
+    break;
+
+  case DHT_TYPE_21:
+  case DHT_TYPE_22:
+    value = ( data[ 2 ] & 0x7f ) << 8;
+    value |= data[ 3 ];
+    if( ( data[ 2 ] & 0x80 ) != 0 )
+    {
+      value = -value;
+    }
+    to_return = ( (float) value ) / 10.0;
+    break;
+
+  default:
+    to_return = NAN;
+    break;
+  }
+
+  return( to_return );
+}
+
+
+
+/* The relative humidity of the last read, in %. */
+float DHT_nonblocking::read_humidity( ) const
+{
+  uint16_t value;
+  float   to_return;
+
+  switch( _type )
+  {
+  case DHT_TYPE_11:
+    value =  data[ 0 ];
+    to_return = (float) value;
+    break;
+
+  case DHT_TYPE_21:
+  case DHT_TYPE_22:
+    value =  data[ 0 ] << 8;
+    value |= data[ 1 ];
+    to_return = (float)value / 10.0;
+    break;
+
+  default:
+    to_return = NAN;
+    break;
+  }
+
+  return( to_return );
+}
+
+
+
+/*
+ * Expect the input to be at the specified level and return the number
+ * of loop cycles spent there.  This is identical to Adafruit's blocking
+ * driver.
+ */
+uint32_t DHT_nonblocking::expect_pulse(bool level) const
+{
+  uint32_t count = 0;
+  // On AVR platforms use direct GPIO port access as it's much faster and better
+  // for catching pulses that are 10's of microseconds in length:
+  #ifdef __AVR
+    uint8_t portState = level ? _bit : 0;
+    while ((*portInputRegister(_port) & _bit) == portState) {
+      if (count++ >= _maxcycles) {
+        return 0; // Exceeded timeout, fail.
+      }
+    }
+  // Otherwise fall back to using digitalRead (this seems to be necessary on ESP8266
+  // right now, perhaps bugs in direct port access functions?).
+  #else
+    while (digitalRead(_pin) == level) {
+      if (count++ >= _maxcycles) {
+        return 0; // Exceeded timeout, fail.
+      }
+    }
+  #endif
+
+  return count;
+}
+
+
+
+/*
+ * State machine of the non-blocking read.  The data transfer is read only
+ * when allow_read is true.
+ */
+bool DHT_nonblocking::read_nonblocking( bool allow_read )
+{
+  bool status = false;
+
+  switch( dht_state )
+  {
+  /* We may begin measuring any time. */
+  case DHT_IDLE:
+    dht_state = DHT_BEGIN_MEASUREMENT;
+    break;
+
+  /* Initiate a sensor read.  The read begins by going to high impedance
+     state for 250 ms. */
+  case DHT_BEGIN_MEASUREMENT:
+    digitalWrite( _pin, HIGH );
+    /* Reset 40 bits of received data to zero. */
+    data[ 0 ] = data[ 1 ] = data[ 2 ] = data[ 3 ] = data[ 4 ] = 0;
+    dht_timestamp = millis( );
+    dht_state = DHT_BEGIN_MEASUREMENT_2;
+    break;
+
+  /* After the high impedance state, pull the pin low for 20 ms. */
+  case DHT_BEGIN_MEASUREMENT_2:
+    /* Wait for 250 ms. */
+    if( millis( ) - dht_timestamp > 250 )
+    {
+      pinMode( _pin, OUTPUT );
+      digitalWrite( _pin, LOW );
+      dht_timestamp = millis( );
+      dht_state = DHT_DO_READING;
+    }
+    break;
+
+  case DHT_DO_READING:
+    /* Wait for 20 ms, then for the caller to allow the read.  The pin
+       stays low meanwhile; the sensor answers only once it is released. */
+    if( ( millis( ) - dht_timestamp > 20 ) && ( allow_read == true ) )
+    {
+      dht_timestamp = millis( );
+      dht_state = DHT_COOLDOWN;
+      status = read_data( );
+//      if( status != true )
+//      {
+//        Serial.println( "Reading failed" );
+//      }
+    }
+    break;
+
+  /* If it has been less than two seconds since the last time we read
+     the sensor, then let the sensor cool down.. */
+  case DHT_COOLDOWN:
+    if( millis( ) - dht_timestamp > COOLDOWN_TIME )
+    {
+      dht_state = DHT_IDLE;
+    }
+    break;
+
+  default:
+    break;
+  }
+
+  return( status );
+}
+
+
+
+/*
+ * Read sensor data, based on Adafruit's blocking driver.
+ *
+ * Interrupts are left ON, unlike Adafruit's driver: with them off for the
+ * ~5 ms transfer the UART dropped the serial characters that arrived
+ * meanwhile, and millis() lost time.  A bit is told by comparing its high
+ * pulse (~26 us for a 0, ~70 us for a 1) with the ~50 us low pulse before
+ * it, so a UART or timer interrupt (a few microseconds) inside a pulse does
+ * not change the outcome.  A longer interruption loses pulses, which ends
+ * the read at once, and a wrong bit fails the checksum: either way the read
+ * fails and is taken again after the cooldown, never reported as a value.
+ */
+bool DHT_nonblocking::read_data( )
+{
+  uint32_t cycles[ 80 ];
+
+  {
+    // End the start signal by setting data line high for 40 microseconds.
+    digitalWrite( _pin, HIGH );
+    delayMicroseconds( 40 );
+
+    // Now start reading the data line to get the value from the DHT sensor.
+    pinMode( _pin, INPUT );
+    // Delay a bit to let sensor pull data line low.
+    delayMicroseconds( 10 );
+
+    // First expect a low signal for ~80 microseconds followed by a high signal
+    // for ~80 microseconds again.
+    if( expect_pulse( LOW ) == 0 )
+    {
+      return( false );
+    }
+    if( expect_pulse( HIGH ) == 0 )
+    {
+      return( false );
+    }
+
+    // Now read the 40 bits sent by the sensor.  Each bit is sent as a 50
+    // microsecond low pulse followed by a variable length high pulse.  If the
+    // high pulse is ~28 microseconds then it's a 0 and if it's ~70 microseconds
+    // then it's a 1.  We measure the cycle count of the initial 50us low pulse
+    // and use that to compare to the cycle count of the high pulse to determine
+    // if the bit is a 0 (high state cycle count < low state cycle count), or a
+    // 1 (high state cycle count > low state cycle count). Note that for speed all
+    // the pulses are read into a array and then examined in a later step.
+    // A pulse that never came (0) ends the read here rather than waiting out
+    // the timeout of every pulse still to come.
+    for( int i = 0; i < 80; i += 2 )
+    {
+      cycles[ i     ] = expect_pulse( LOW );
+      if( cycles[ i ] == 0 )
+      {
+        return( false );
+      }
+      cycles[ i + 1 ] = expect_pulse( HIGH );
+      if( cycles[ i + 1 ] == 0 )
+      {
+        return( false );
+      }
+    }
+
+    /* Timing critical code is now complete. */
+  }
+
+  // Inspect pulses and determine which ones are 0 (high state cycle count < low
+  // state cycle count), or 1 (high state cycle count > low state cycle count).
+  for( int i = 0; i < 40; ++i )
+  {
+    uint32_t low_cycles  = cycles[ 2 * i     ];
+    uint32_t high_cycles = cycles[ 2 * i + 1 ];
+    if( ( low_cycles == 0 ) || ( high_cycles == 0 ) )
+    {
+      return( false );
+    }
+    data[ i / 8 ] <<= 1;
+    // Now compare the low and high cycle times to see if the bit is a 0 or 1.
+    if( high_cycles > low_cycles )
+    {
+      // High cycles are greater than 50us low cycle count, must be a 1.
+      data[ i / 8 ] |= 1;
+    }
+    // Else high cycles are less than (or equal to, a weird case) the 50us low
+    // cycle count so this must be a zero.  Nothing needs to be changed in the
+    // stored data.
+  }
+
+  // Check we read 40 bits and that the checksum matches.
+  if( data[ 4 ] == ( ( data[ 0 ] + data[ 1 ] + data[ 2 ] + data[ 3 ]) & 0xFF ) )
+  {
+    return( true );
+  }
+  else
+  {
+    return( false );
   }
 }

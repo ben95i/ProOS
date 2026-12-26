@@ -211,7 +211,7 @@ const PC_SLEEPING = 'sleeping';
 // How long a PC's state read waits for its ping, in (sec). A PC that is on answers within
 // a few milliseconds, so this is how long one that is off takes to show as off. The on and
 // off commands wait the longer time of ping.js, as they act on the answer.
-const PC_STATE_PING_WAIT = "0.25";
+const PC_STATE_PING_WAIT = "0.35";
 
 // how the calls below word a command that never reached its device
 const FAILED_REPLY = /^(commonAPIRequest|Command failed)/;

@@ -515,7 +515,7 @@ function mainGridTemplate(f) {
       ${gridButtonTemplate({
         buttonId: 'btn-ledcolorprompt',
         icon: 'fad fa-palette',
-        label: 'Colors'
+        label: 'Picker'
       })}
       ${dropdownButtonTemplate({
         buttonId: 'btn-power-fc_leds',

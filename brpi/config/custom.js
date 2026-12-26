@@ -161,7 +161,7 @@ async function startRelax(cmd) {
     }
 }
 
-// COMMAND|relaxmenu|DISPLAY_NAME  (or relaxactive for the running command).
+// COMMAND|relaxmenu|DISPLAY_NAME (or relaxactive for the running command).
 // When one of the menu commands is active, "stop|relaxstop|Stop" is prepended.
 function relaxDisplayMenu() {
     if (RELAX_SOUNDS.length === 0) return 'no relax sounds in opts.json';
@@ -208,6 +208,57 @@ const AMP_VOLUME_CODES = {
     'mute': '03001'
 };
 
+// the bedroom hub's bed board (BedroomHubExt) commands that are one serial code
+// each: route below /api/bed -> its serial code
+const BED_ROUTE_CODES = {
+    // strip effects
+    'leds/effect/stars': '11008',
+    'leds/effect/aurora': '11009',
+    'leds/effect/lava': '11010',
+    // general-purpose inputs: all four, then ports #1 and #2
+    'inputs': '11050',
+    'inputs/1/tip': '11051',
+    'inputs/1/ring': '11052',
+    'inputs/2/tip': '11053',
+    'inputs/2/ring': '11054',
+    // general-purpose outputs, port #4: read state, high, low, toggle
+    'outputs/4/tip': '11063',
+    'outputs/4/tip/high': '11061',
+    'outputs/4/tip/low': '11062',
+    'outputs/4/tip/toggle': '11064',
+    'outputs/4/ring': '11073',
+    'outputs/4/ring/high': '11071',
+    'outputs/4/ring/low': '11072',
+    'outputs/4/ring/toggle': '11074'
+};
+
+// the ambient lights' power limit: reads the limit in use
+const BED_POWER_LIMIT_READ_CODE = '11024';
+
+// the ambient lights' power limit: percent -> the serial code that sets it
+const BED_POWER_LIMIT_SET_CODES = {
+    '50': '11021',
+    '90': '11022',
+    '100': '11023'
+};
+
+// Reads the ambient lights' power limit, or with a value sets it (saved in the board's
+// EEPROM). Any value but 50, 90 or 100 is refused and nothing is sent:
+// bedPowerLimit('') -> the board's "50", "90" or "100"; bedPowerLimit('90') -> its
+// "BHE: OK"; bedPowerLimit('75') -> 'power-limit: invalid value "75", use one of 50, 90, 100'
+async function bedPowerLimit(percent) {
+    if (percent === '') {
+        return await ztermCom(HW_SERIAL, BED_POWER_LIMIT_READ_CODE);
+    }
+    const isKnownPercent = Object.hasOwn(BED_POWER_LIMIT_SET_CODES, percent);
+    if (!isKnownPercent) {
+        const allowedPercents = Object.keys(BED_POWER_LIMIT_SET_CODES).join(', ');
+        return `power-limit: invalid value "${percent}", use one of ${allowedPercents}`;
+    }
+    const setCode = BED_POWER_LIMIT_SET_CODES[percent];
+    return await ztermCom(HW_SERIAL, setCode);
+}
+
 // Turns the amp off and stops the relax sound: "OK", or why the sound did not stop
 async function ampPowerOff() {
     await ztermCom(USB_SERIAL, "01002");
@@ -230,7 +281,7 @@ async function ampPowerToggle() {
     return "OK";
 }
 
-// Sets the bed strip's colour on the bedroom hub, one channel at a time:
+// Sets the ambient lights' colour on the bedroom hub, one channel at a time:
 // setBedColor('ff8800'); answers nothing
 async function setBedColor(hexColor) {
     const color = hexToRgb(hexColor);
@@ -284,7 +335,14 @@ function registerBedroomPiRoute(app, routePath, answerRequest) {
  *   /api/amp/input/<opt-a|opt-b|coaxial|aux>
  *   /api/amp/volume                      the volume
  *   /api/amp/volume/<up|down|mute>       the volume after
- *   /api/bed/leds/color?value=<RRGGBB>   the bed strip's colour, on the bedroom hub
+ *   /api/bed/leds/color?value=<RRGGBB>   the ambient lights' colour, on the bedroom hub
+ *   /api/bed/leds/effect/<stars|aurora|lava>   starts a strip effect
+ *   /api/bed/leds/power-limit            the strip's power limit: 50, 90 or 100
+ *   /api/bed/leds/power-limit?value=<50|90|100>   sets it (kept in the board's EEPROM)
+ *   /api/bed/inputs                      the four inputs, e.g. 1101 (1 high, 0 low)
+ *   /api/bed/inputs/<1|2>/<tip|ring>     one input: 1 high, 0 low
+ *   /api/bed/outputs/4/<tip|ring>        one output's state: 1 high, 0 low
+ *   /api/bed/outputs/4/<tip|ring>/<high|low|toggle>   sets it
  *   /api/relax/menu                      the sounds as menu rows
  *   /api/relax/play?sound=<sound>        plays one
  *   /api/relax/stop                      stops it
@@ -307,6 +365,10 @@ function registerCustomRoutes(app) {
         registerBedroomPiRoute(app, `/api/amp/volume/${step}`, () => ztermCom(USB_SERIAL, code));
     });
     registerBedroomPiRoute(app, '/api/bed/leds/color', request => setBedColor(queryText(request, 'value')));
+    Object.entries(BED_ROUTE_CODES).forEach(([bedRoute, code]) => {
+        registerBedroomPiRoute(app, `/api/bed/${bedRoute}`, () => ztermCom(HW_SERIAL, code));
+    });
+    registerBedroomPiRoute(app, '/api/bed/leds/power-limit', request => bedPowerLimit(queryText(request, 'value')));
     registerBedroomPiRoute(app, '/api/relax/menu', () => relaxDisplayMenu());
     registerBedroomPiRoute(app, '/api/relax/play', request => playRelax(queryText(request, 'sound')));
     registerBedroomPiRoute(app, '/api/relax/stop', () => stopRelaxSound());

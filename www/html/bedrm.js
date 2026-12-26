@@ -12,7 +12,7 @@ import { roomGridTemplate, registerRoomGrid } from './roomgrid.js';
 const loadColorPrompt = onDemandModule(() => import('./colorprompt.js'), 'the colour picker');
 
 // The room's API routes (nodeapi/bedrm.js), one per device below /api/bedrm/: the hub's
-// relays and temperature, the bed's motor and lights, the PC and its display, the amp (on the Bedroom Pi)
+// relays and temperature, the bed's motor and the ambient lights, the PC and its display, the amp (on the Bedroom Pi)
 // and the relax sounds
 const ROOM_API_NAME = 'bedrm';
 const HUB_ROUTE = `${ROOM_API_NAME}/hub`;
@@ -49,7 +49,7 @@ const BEDROOM_INPUTS = [
 // the amp's answer in place of an input while off
 const BEDROOM_AMP_OFF_CODE = 0;
 
-// the bed lights menu, which showPowerMenu() also fills with a slider
+// the ambient lights menu, which showPowerMenu() also fills with a slider
 const BED_LEDS_MENU = 'bed_leds';
 const BEDROOM_INPUT_MENU = 'brinpmenu';
 const BEDROOM_INPUT_SPINNER = 'ampinp';
@@ -63,8 +63,11 @@ const BEDROOM_DEVICES = [
     template: { buttonId: 'btn-menu-br-ambient', icon: 'fad fa-lightbulb-on', label: 'Ambient',
       ...spinnerIds(BED_LEDS_MENU), menuId: `${BED_LEDS_MENU}-menu`, menuClass: 'dd-button',
       menuContent: `
-      <a id="bed_leds-colorprompt"> Colors<i class="fad fa-palette"></i></a>
+      <a id="bed_leds-colorprompt"> Picker<i class="fad fa-palette"></i></a>
       <a id="bed_leds-rainbow"> Rainbow</a>
+      <a id="bed_leds-aurora"> Aurora</a>
+      <a id="bed_leds-stars"> Stars</a>
+      <a id="bed_leds-lava"> Lava</a>
       <a id="bed_leds-colorcycle"> Cycle</a>
       <a id="bed_leds-sweep"> Sweep</a>
     ` },
@@ -102,10 +105,13 @@ registerListeners({
   'bed_leds-colorprompt': () => openBedColors(),
   'bed_leds-rainbow':     () => sendCmd(BED_ROUTE, 'bed_leds_rb'),
   'bed_leds-colorcycle':  () => sendCmd(BED_ROUTE, 'bed_leds_cy'),
-  'bed_leds-sweep':       () => sendCmd(BED_ROUTE, 'bed_leds_sw')
+  'bed_leds-sweep':       () => sendCmd(BED_ROUTE, 'bed_leds_sw'),
+  'bed_leds-stars':       () => sendCmd(BED_ROUTE, 'bed_leds_st'),
+  'bed_leds-aurora':      () => sendCmd(BED_ROUTE, 'bed_leds_au'),
+  'bed_leds-lava':        () => sendCmd(BED_ROUTE, 'bed_leds_lv')
 });
 
-// the Ambient menu's Colors row: the colour prompt for the bed lights
+// the Ambient menu's Colors row: the colour prompt for the ambient lights
 async function openBedColors() {
   const colorPromptModule = await loadColorPrompt();
   if (colorPromptModule) {

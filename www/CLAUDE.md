@@ -228,7 +228,7 @@ Grids are built from `dropdownButtonTemplate()` and `gridButtonTemplate()` (`uti
 | Room | Key · API name | Volume target | Room status reads |
 | --- | --- | --- | --- |
 | Living Room | `lr` · `livingrm` | `livingrm/stereo` (the LEDwall's serial line), 0–100 | Floor Lamp, Floor Accent, Desktop PC, Stereo System |
-| Bedroom | `br` · `bedrm` | `bedrm/amp` (the Bedroom Pi), 0–192 shown as % | Desk Lamp, Bed Lights, RetroPi TV, Vintage Macs, Bedroom PC, Audio System |
+| Bedroom | `br` · `bedrm` | `bedrm/amp` (the Bedroom Pi), 0–192 shown as % | Desk Lamp, Ambient Light, RetroPi TV, Vintage Macs, Bedroom PC, Audio System |
 | Bathroom | `bthr` · `bathrm` | none | Ambient Light, Accent Lights |
 
 ### Living Room
@@ -249,7 +249,7 @@ Grids are built from `dropdownButtonTemplate()` and `gridButtonTemplate()` (`uti
 
 | Button | Route · command |
 | --- | --- |
-| Ambient | The bed's LED strip, `bedrm/bed`: `bed_leds…`, through the bedroom hub; Colors opens the colour prompt (`bed_leds_hex_set?value=<RRGGBB>`) |
+| Ambient | The ambient lights (the LED strip on the bed), `bedrm/bed`: `bed_leds…`, through the bedroom hub; Colors opens the colour prompt (`bed_leds_hex_set?value=<RRGGBB>`) |
 | Relax | `bedrm/relax/menu`, `/play?sound=`, `/stop` on the Bedroom Pi |
 | Dresser | `bedrm/hub`: `brlamp1` |
 | Volume − · mute · + | `bedrm/amp`: `vol…`, on the Bedroom Pi amp |
@@ -395,7 +395,7 @@ Each room module registers its devices' routes, `GET /api/<room>/<device>/<comma
 | --- | --- |
 | `/api/livingrm/status` · `/api/bedrm/status` · `/api/bathrm/status` | All the room's devices and the thermostat at once: `{ roomState, devices: [{ name, value, status }], HVAC: { running, sensor, reply } }`. Shared by every page asking for the room while it runs and for `ROOM_STATUS_REUSE_MS` (2 s) after (`sharedRoomStatus()`); any device command drops the shared reads |
 | `/api/<room>/scenes/on` · `off` | The room's scene, fire and forget; answers `OK` |
-| `/api/<room>/scenes/lights-on` · `lights-off` | The room's lights: the living room lamp's two channels (off also stops the LED pixels), the bedroom's dresser lamp and bed lights, the bathroom's `on` / `off` |
+| `/api/<room>/scenes/lights-on` · `lights-off` | The room's lights: the living room lamp's two channels (off also stops the LED pixels), the bedroom's dresser lamp and ambient lights, the bathroom's `on` / `off` |
 | `/api/scenes/all-on` · `all-off` | All three rooms' `on` / `off` scenes |
 | `/api/bedrm/relax/play?sound=` | Plays the sound and sleeps the bedroom PC with its display |
 | `/api/bedrm/relax/menu` · `/stop` | Sound list as menu rows, or stop |
@@ -429,7 +429,7 @@ Each room module registers its devices' routes, `GET /api/<room>/<device>/<comma
 | `lr-thermo1_log` · `_log_set?value=<n>` | 9, 0 · 9, n | Rolling log |
 | `lr-thermo1_status` | 10, 0 | Full status with current errors |
 
-**Bedroom (`bedrm.js`).** `/api/bedrm/hub/<command>` (`HUB_CODES`) sends codes to the bedroom hub through the Bedroom Pi's `/api/serial/hub?code=`. A status code answers three digits, one per device, where 9 means on (`brlamp1` digit 0, `brmacs` 1, `retropi` 2); the room status sends it once and decodes all three (`bedroomHubStatus()`). The hub also has `roomth` (`temperature~humidity`). `/api/bedrm/bed/<command>` (`BED_CODES`): `bed_adj_up` / `dwn` / `stop`, `bed_leds`, `bed_leds_rb` / `cy` / `sw` / `off` / `pause`, `bed_leds_set?value=<n>`, and `bed_leds_hex_set?value=<RRGGBB>` (the Bedroom Pi's `/api/bed/leds/color`). `/api/bedrm/pc/<command>`: `brpc` answers its state (see *PC power*), `brpcon` sends wake-on-LAN, `brpcoff` asks the PC to sleep (brpc's `/api/pc/sleep`, which puts its display in standby first). `brpc_dual` is the PC with its display, `state~level`: `1~153` awake with the display on, `1~0` awake with the display off, `1~` awake with the brightness not known (brpc gives the level it last knew when the display is slow, and the API waits 800 ms at most, `DISPLAY_ANSWER_LIMIT`; the menu then leaves the slider out rather than show a wrong level), `0~` asleep, `waking` / `sleeping` while it changes; `brpc_dualon` wakes a sleeping PC (whose `display-wake.service` turns the display on) or turns on the display of one awake, `brpc_dualoff` is `brpcoff`, and `brpc_dual_set?value=<0-255>` sets the display's brightness, sent to brpc as 0–100: only 0 goes as 0, which turns the display off, and any other level, 1 at least, turns it on. `/api/bedrm/amp/<command>` passes the page's amp commands to the Bedroom Pi's own routes (`AMP_ROUTES`): `ampstate`, `ampstateon` / `off` → `/api/amp/power…`, `inputstate`, `opt-a`, `opt-b`, `coaxial`, `aux` → `/api/amp/input…`, `volstate`, `volup`, `voldwn`, `volmute` → `/api/amp/volume…`. An unknown command answers `brXmit: invalid command`.
+**Bedroom (`bedrm.js`).** `/api/bedrm/hub/<command>` (`HUB_CODES`) sends codes to the bedroom hub through the Bedroom Pi's `/api/serial/hub?code=`. A status code answers three digits, one per device, where 9 means on (`brlamp1` digit 0, `brmacs` 1, `retropi` 2); the room status sends it once and decodes all three (`bedroomHubStatus()`). The hub also has `roomth` (`temperature~humidity`). `/api/bedrm/bed/<command>` (`BED_CODES`): `bed_adj_up` / `dwn` / `stop`, `bed_leds`, `bed_leds_rb` / `cy` / `sw` / `st` / `au` / `lv` (rainbow, cycle, sweep, stars, aurora, lava) / `off` / `pause`, `bed_leds_set?value=<n>`, and `bed_leds_hex_set?value=<RRGGBB>` (the Bedroom Pi's `/api/bed/leds/color`). `/api/bedrm/pc/<command>`: `brpc` answers its state (see *PC power*), `brpcon` sends wake-on-LAN, `brpcoff` asks the PC to sleep (brpc's `/api/pc/sleep`, which puts its display in standby first). `brpc_dual` is the PC with its display, `state~level`: `1~153` awake with the display on, `1~0` awake with the display off, `1~` awake with the brightness not known (brpc gives the level it last knew when the display is slow, and the API waits 800 ms at most, `DISPLAY_ANSWER_LIMIT`; the menu then leaves the slider out rather than show a wrong level), `0~` asleep, `waking` / `sleeping` while it changes; `brpc_dualon` wakes a sleeping PC (whose `display-wake.service` turns the display on) or turns on the display of one awake, `brpc_dualoff` is `brpcoff`, and `brpc_dual_set?value=<0-255>` sets the display's brightness, sent to brpc as 0–100: only 0 goes as 0, which turns the display off, and any other level, 1 at least, turns it on. `/api/bedrm/amp/<command>` passes the page's amp commands to the Bedroom Pi's own routes (`AMP_ROUTES`): `ampstate`, `ampstateon` / `off` → `/api/amp/power…`, `inputstate`, `opt-a`, `opt-b`, `coaxial`, `aux` → `/api/amp/input…`, `volstate`, `volup`, `voldwn`, `volmute` → `/api/amp/volume…`. An unknown command answers `brXmit: invalid command`.
 
 **Bathroom (`bathrm.js`).** See *Bathroom light*.
 

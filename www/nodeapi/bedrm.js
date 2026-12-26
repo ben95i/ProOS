@@ -4,7 +4,7 @@
 //   GET /api/bedrm/hub/<command>          the bedroom hub's relays (desk lamp, Macs, RetroPi)
 //                                         and its temperature, over the Bedroom Pi's
 //                                         serial line
-//   GET /api/bedrm/bed/<command>[?value=] the bed's motor and LED strip
+//   GET /api/bedrm/bed/<command>[?value=] the bed's motor and the ambient lights
 //   GET /api/bedrm/pc/<command>[?value=]  the bedroom PC (ping, wake-on-LAN, sleep) and
 //                                         its display (power, brightness)
 //   GET /api/bedrm/amp/<command>          the amp, through the Bedroom Pi's own routes
@@ -63,14 +63,17 @@ const BED_CODES = {
     bed_leds_rb:     ["11005"],
     bed_leds_cy:     ["11006"],
     bed_leds_sw:     ["11007"],
+    bed_leds_st:     ["11008"],
+    bed_leds_au:     ["11009"],
+    bed_leds_lv:     ["11010"],
     bed_leds_off:    ["11001"],
     bed_leds_pause:  ["11002"]
 };
 
-// the bed strip's level: this prefix then the level as three digits, "16120"
+// the ambient lights' level: this prefix then the level as three digits, "16120"
 const BED_LEVEL_SET = 'bed_leds_set';
 const BED_LEVEL_CODE_PREFIX = '16';
-// the bed strip's colour, set by the Bedroom Pi itself
+// the ambient lights' colour, set by the Bedroom Pi itself
 const BED_COLOR_SET = 'bed_leds_hex_set';
 
 // A three character answer holds one digit per device, and "9" means on; digit
@@ -339,19 +342,22 @@ async function stopRelax() {
 
 // Reads every bedroom device at once and answers { roomState, devices }.
 async function bedroomStatus() {
-    const [hubStates, bedLeds, pc, amp] = await Promise.all([
+    const [bedhub, 
+           amblight, 
+           bedtv, 
+           amp] = await Promise.all([
         bedroomHubStatus(),
         sendBedCommand("bed_leds_sts"),
         sendPcCommand("brpc"),
         sendAmpCommand("ampstate")
     ]);
     const room = new RoomManager();
-    room.addDevice('Desk Lamp', hubStates.brlamp1);
-    room.addDevice('Bed Lights', bedLeds);
-    room.addDevice('RetroPi TV', hubStates.retropi);
-    room.addDevice('Vintage Macs', hubStates.brmacs);
-    room.addDevice('Bedroom PC', pc);
+    room.addDevice('Ambient Light', amblight);
     room.addDevice('Audio System', amp);
+    room.addDevice('Desk Lamp', bedhub.brlamp1);
+    room.addDevice('RetroPi TV', bedhub.retropi);
+    room.addDevice('Bedroom TV', bedtv);
+    room.addDevice('Vintage Macs', bedhub.brmacs);
     room.updateRoomState();
     return room.getData();
 }
