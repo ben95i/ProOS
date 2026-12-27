@@ -160,6 +160,13 @@ const PICO_OFFLINE_PREFIX = 'commonAPIRequest exception';
 const PICO_REFUSED_PREFIX = 'commonAPIRequest: invalid response';
 const PICO_ERROR_PREFIXES = ['commonAPIRequest'];
 
+// True for the API's reply when a device did not answer it (a Pico or a Pi offline):
+// isOfflineReply('commonAPIRequest exception: fetch failed') -> true
+export function isOfflineReply(reply) {
+  const text = String(reply);
+  return text.startsWith(PICO_OFFLINE_PREFIX);
+}
+
 // '' for a good reply, or a short line saying what went wrong.
 // picoReplyError('commonAPIRequest exception: …', 'bthrXmit:', 'Light offline') -> 'Light offline'
 export function picoReplyError(reply, xmitPrefix, offlineText) {
@@ -167,7 +174,7 @@ export function picoReplyError(reply, xmitPrefix, offlineText) {
     return PICO_NO_REPLY;
   }
   const text = String(reply);
-  if (text.startsWith(PICO_OFFLINE_PREFIX)) {
+  if (isOfflineReply(text)) {
     return offlineText;
   }
   if (text.startsWith(PICO_REFUSED_PREFIX)) {
@@ -547,15 +554,6 @@ export function makeElement(tag, className = '', innerHTML = '') {
   return elem;
 }
 
-// new SVG element: svgElement('circle', { cx: '25' })
-export function svgElement(tag, attributes = {}) {
-  const elem = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  Object.keys(attributes).forEach(name => {
-    elem.setAttribute(name, attributes[name]);
-  });
-  return elem;
-}
-
 // sets the display style of every element carrying a class
 export function classDisplay(className, state) {
   const elements = document.getElementsByClassName(className);
@@ -570,12 +568,6 @@ export function setDisplayById(id, state) {
   if (elem) {
     elem.style.display = state;
   }
-}
-
-// is this element on the page and shown as a block
-export function isBlockDisplayed(id) {
-  const elem = document.getElementById(id);
-  return !!elem && elem.style.display === 'block';
 }
 
 // removes an element by id
@@ -759,6 +751,124 @@ export function showSpinner(text, spinner, on, spinnerClass = 'btn-spinner') {
   }
 }
 
+//// status icons ////
+
+// A status icon is a small dot in a button's upper right corner that shows a device's
+// state (roomstate.css). A button template given statusIds draws one per id, and
+// whoever reads the devices paints them: showStatusIcon() with each reading, and
+// idleStatusIcon() once the readings are no longer kept current.
+const STATUS_ICON_CLASS = 'status-icon';
+const STATUS_ICONS_CLASS = 'status-icons';
+// a button with this many devices shows them as one circle split down the middle
+const STATUS_ICONS_SPLIT_COUNT = 2;
+const STATUS_ICONS_SPLIT_CLASS = 'status-icons--split';
+// what a status icon shows, each state its class: on green, off black, error red
+const STATUS_ICON_STATES = {
+  on: 'status-on',
+  off: 'status-off',
+  error: 'status-error'
+};
+// over a state: the hatch of a reading that is no longer current
+const STATUS_ICON_IDLE_CLASS = 'status-idle';
+
+// A status icon's element id: statusIconId('floor-lamp') -> 'status-icon-floor-lamp'
+export function statusIconId(statusId) {
+  return `status-icon-${statusId}`;
+}
+
+// A button's status icons in its upper right corner, one per id; '' with no ids. One id
+// is a dot. Two are one dot split down the middle, the first device its left half and
+// the second its right, each half an icon of its own to paint. More stand side by
+// side. Each starts with no state, drawn only once it is given one.
+// statusIconsTemplate(['desk-lamp']); statusIconsTemplate(['floor-lamp', 'floor-accent'])
+export function statusIconsTemplate(statusIds) {
+  if (!statusIds || statusIds.length === 0) {
+    return '';
+  }
+  let iconsMarkup = '';
+  statusIds.forEach(statusId => {
+    iconsMarkup += `<span class="${STATUS_ICON_CLASS}" id="${statusIconId(statusId)}"></span>`;
+  });
+  let iconsClass = STATUS_ICONS_CLASS;
+  if (statusIds.length === STATUS_ICONS_SPLIT_COUNT) {
+    iconsClass = `${iconsClass} ${STATUS_ICONS_SPLIT_CLASS}`;
+  }
+  return `<span class="${iconsClass}">${iconsMarkup}</span>`;
+}
+
+// The status icon drawn for an id, or null with none on the page: statusIcon('floor-lamp')
+export function statusIcon(statusId) {
+  return document.getElementById(statusIconId(statusId));
+}
+
+// every status icon on the page, as an array
+export function allStatusIcons() {
+  const icons = document.querySelectorAll(`.${STATUS_ICON_CLASS}`);
+  return Array.from(icons);
+}
+
+// Shows a reading on a status icon as current, in place of what it showed: 'on', 'off'
+// or 'error'. showStatusIcon(statusIcon('floor-lamp'), 'on')
+export function showStatusIcon(icon, state) {
+  const stateClasses = Object.values(STATUS_ICON_STATES);
+  icon.classList.remove(STATUS_ICON_IDLE_CLASS, ...stateClasses);
+  icon.classList.add(STATUS_ICON_STATES[state]);
+}
+
+// Marks a status icon's reading as no longer current: its last state with the idle
+// hatch over it, so it is not mistaken for live. An error keeps its plain red.
+export function idleStatusIcon(icon) {
+  if (icon.classList.contains(STATUS_ICON_STATES.error)) {
+    return;
+  }
+  icon.classList.add(STATUS_ICON_IDLE_CLASS);
+}
+
+//// status refresh ////
+
+// A pick that changes a device has the room's status read again soon after, so the status
+// icons show what it did (reportStatusPick() in dropdowns.js, refreshSoon() in
+// roomstate.js). Every item in the menu of a button that shows status icons is such a
+// pick. A button with no status icon joins in when its template is given
+// statusRefresh: true: a dropdown button for the items in its menu (the scenes), a plain
+// button for its own press. An item that changes no device's on or off is left out with
+// STATUS_NO_REFRESH_CLASS on its row:
+// <a id="bed_leds-colorprompt" class="${STATUS_NO_REFRESH_CLASS}">
+const STATUS_REFRESH_CLASS = 'status-refresh';
+export const STATUS_NO_REFRESH_CLASS = 'no-status-refresh';
+
+// the box dropdownButtonTemplate() draws a button and its menu in
+const DROPDOWN_CLASS = 'dropdown';
+
+// Do the items of the menu this element is in have the room's status read again: is its
+// dropdown's button one that shows status icons, or one drawn with statusRefresh? The
+// element is the menu or anything in it (a row); false outside a dropdown.
+// dropdownRefreshesStatus(document.getElementById('menu-0'))
+export function dropdownRefreshesStatus(element) {
+  const dropdown = element.closest(`.${DROPDOWN_CLASS}`);
+  if (dropdown === null) {
+    return false;
+  }
+  if (dropdown.classList.contains(STATUS_REFRESH_CLASS)) {
+    return true;
+  }
+  const statusIcons = dropdown.querySelector(`.${STATUS_ICONS_CLASS}`);
+  return statusIcons !== null;
+}
+
+// Is this element, or what it is in, a plain button drawn with statusRefresh, whose
+// press has the room's status read again?
+// buttonRefreshesStatus(event.target)
+export function buttonRefreshesStatus(element) {
+  const button = element.closest(`.button.${STATUS_REFRESH_CLASS}`);
+  return button !== null;
+}
+
+// Is this row left out of the status refresh (STATUS_NO_REFRESH_CLASS)?
+export function rowSkipsStatusRefresh(rowElement) {
+  return rowElement.classList.contains(STATUS_NO_REFRESH_CLASS);
+}
+
 //// button templates ////
 
 // A button's inside: its icon, then its label. buttonLabelMarkup('fad fa-lamp-floor', 'Lamp')
@@ -784,13 +894,15 @@ function buttonLabelMarkup(iconClass, labelText, iconId) {
 const ICON_SPINNER_CLASS = 'icon-spinner';
 
 // A button's inside: its label, or with config.spinnerId its label (config.textId) and the
-// empty spinner setSpinner() turns, which with config.iconSpinner is the icon's size.
+// empty spinner setSpinner() turns, which with config.iconSpinner is the icon's size; then
+// with config.statusIds its status icons (statusIconsTemplate()).
 // buttonContentMarkup({ textId: 'x-text', spinnerId: 'x-spinner', iconSpinner: true }, label)
 function buttonContentMarkup(config, labelMarkup) {
+  const statusIconsMarkup = statusIconsTemplate(config.statusIds);
   // a button with no spinner has a label with no id
   if (!config.spinnerId) {
     return `
-    <span class="button__text">${labelMarkup}</span>`;
+    <span class="button__text">${labelMarkup}</span>${statusIconsMarkup}`;
   }
   let spinnerClass = 'button__text';
   if (config.iconSpinner === true) {
@@ -798,7 +910,7 @@ function buttonContentMarkup(config, labelMarkup) {
   }
   return `
     <span class="button__text" id="${config.textId}">${labelMarkup}</span>
-    <span class="${spinnerClass}" id="${config.spinnerId}"></span>`;
+    <span class="${spinnerClass}" id="${config.spinnerId}"></span>${statusIconsMarkup}`;
 }
 
 // buttonClassNames('svropt_button') -> "button svropt_button"
@@ -811,10 +923,15 @@ function buttonClassNames(extraClass) {
 
 // A plain button: a grid button or one of a window's own.
 // config: buttonId, optional icon, iconId, label, buttonClass,
-// textId + spinnerId (the label and its spinner), iconSpinner (the spinner the icon's size)
+// textId + spinnerId (the label and its spinner), iconSpinner (the spinner the icon's size),
+// statusIds (the devices whose status icons it shows, statusIconsTemplate()),
+// statusRefresh (true: its press has the room's status read again soon)
 export function gridButtonTemplate(config) {
   const labelMarkup = buttonLabelMarkup(config.icon, config.label, config.iconId);
-  const buttonClass = buttonClassNames(config.buttonClass);
+  let buttonClass = buttonClassNames(config.buttonClass);
+  if (config.statusRefresh === true) {
+    buttonClass = `${buttonClass} ${STATUS_REFRESH_CLASS}`;
+  }
   const buttonContent = buttonContentMarkup(config, labelMarkup);
   return `
   <button type="button" class="${buttonClass}" id="${config.buttonId}">${buttonContent}
@@ -897,8 +1014,10 @@ export function textBoxTemplate(config) {
 // A grid button with the dropdown under it.
 // config: buttonId, menuId, optional icon, iconId, label, buttonClass,
 // textId + spinnerId (the label and its spinner), iconSpinner (the spinner the icon's
-// size), menuClass ("ind-button" by default or "dd-button"), menuContent (rows held from
-// the start)
+// size), statusIds (the devices whose status icons it shows, statusIconsTemplate()),
+// statusRefresh (true: a pick in its menu has the room's status read again soon, as one
+// in the menu of a button with status icons always does), menuClass ("ind-button" by
+// default or "dd-button"), menuContent (rows held from the start)
 export function dropdownButtonTemplate(config) {
   const labelMarkup = buttonLabelMarkup(config.icon, config.label, config.iconId);
   const buttonClass = buttonClassNames(config.buttonClass);
@@ -911,8 +1030,12 @@ export function dropdownButtonTemplate(config) {
     menuContent = config.menuContent;
   }
   const buttonContent = buttonContentMarkup(config, labelMarkup);
+  let dropdownClass = DROPDOWN_CLASS;
+  if (config.statusRefresh === true) {
+    dropdownClass = `${dropdownClass} ${STATUS_REFRESH_CLASS}`;
+  }
   return `
-  <div class="dropdown">
+  <div class="${dropdownClass}">
     <button type="button" class="${buttonClass}" id="${config.buttonId}">${buttonContent}
     </button>
     <div class="dd-content ${menuClass}" id="${config.menuId}">${menuContent}</div>

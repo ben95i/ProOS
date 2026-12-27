@@ -48,7 +48,7 @@ Pis answer their own Automate API routes on port 80 (`callPiRoute()`), Pico cont
 1. **Load.** On `DOMContentLoaded`, `holdTransitions()` disables transitions until the first frame, `installViewportScale()` sets the page scale, `loadPage()` injects `buildPageHTML()`, `loadMainMenu()` applies the saved theme colour, and `installWindowStack()` starts layering windows. The theme must come before the window stack, the first code to read computed styles.
 2. **Features.** `loadFeatures()` starts the server-only parts (last room from `localStorage` `ctls-mode`, `RoomSwipe`, `RoomStateManager`, `WeatherWidget`, and on idle the preload of `SERVER_PRELOADS`), then the stars and the activity timer.
 3. **Buttons.** Each template is followed by `registerListeners({ id: handler })`. One delegated click listener on `document` (`dispatchRegisteredListener()` in `utils.js`) walks up from the target to the first registered id, so markup drawn later needs no binding.
-4. **Every click.** `handleClicks()` restarts the 50 s activity timer and closes open menus unless the click was on a `.button`, a bookmark or a `.nohide` element. When the timer runs out, `activityStop()` pauses the stars, the room status refresh and the open thermostat and VMs windows' polling; the next click calls `activityBegin()`, and each paused window reads at once.
+4. **Every click.** `handleClicks()` reports a pick that changes a device (`reportStatusPick()`, see *Device status icons*), restarts the 50 s activity timer and closes open menus unless the click was on a `.button`, a bookmark or a `.nohide` element. When the timer runs out, `activityStop()` pauses the room status refresh (the buttons' status icons take their idle hatch) and the open thermostat and VMs windows' polling (the stars run on, their animations the compositor's alone); the next click calls `activityBegin()`, and each paused window reads at once.
 5. **Teardown.** `removeDropdowns()` closes menus and destroys their toggle switches. `App.destroyAll()` runs on `pagehide` (iOS never fires `beforeunload`), and a page restored from the back/forward cache reloads.
 
 Shared state lives on `window.App`: service instances, drawn menu rows, open toggle switches and the current room.
@@ -85,11 +85,10 @@ On phones and tablets `viewport.js` rewrites the viewport tag before the page is
 ### Top bar
 
 - **Room selector** (`roomswipe.js`): a tap opens a menu of the other rooms, and a swipe turns to the next or previous room in `ROOM_CONFIGS` order. The room status is read only once the selector rests on a room for 0.6 s, so a run of swipes reads only the last room.
-- **Room status light** (`roomstate.js`, `RoomStateManager`): polls `/api/<room>/status` every 10 s (`REFRESH_INTERVAL`). Readings go stale after the 50 s activity timeout, and a failure turns the light red with no popup. Tapping it lists each device's state. Each read's `HVAC` field is handed to the HVAC button.
 - **Weather** (`weather.js`, `WeatherWidget`): reads `/api/weather` every 5 minutes.
 - **Network icon** (Pi models only, see *Network icon and Wi-Fi selector*).
 
-Every top bar icon takes the `.nav-icon` class, which sets its size and spacing from `--nav-status-size` / `--nav-icon-gap` on `.topnav`; a new icon needs nothing else.
+Every top bar icon takes the `.nav-icon` class, which sets its size and spacing from `--nav-icon-size` / `--nav-icon-gap` on `.topnav`; a new icon needs nothing else.
 
 ### About window
 
@@ -207,7 +206,7 @@ Everything is read through `/api/svrcmd`, each command into its own `ram/store/<
 
 ### HVAC button and thermostat window
 
-**HVAC button.** Each room status read passes its `HVAC` field to `onRoomStatusHvac()` in `main.js`. `hvacButtonState()` decodes it to `off`, `heat`, `cool`, `fan` or `error`, and `showHvacState()` draws it (`.hvac__icon` rules in `thermo.css`). A sensor fault or a failed status read shows `error`.
+**HVAC button.** Each room status read (`roomstate.js`, see *Device status icons*) passes its `HVAC` field to `onRoomStatusHvac()` in `main.js`. `hvacButtonState()` decodes it to `off`, `heat`, `cool`, `fan` or `error`, and `showHvacState()` draws it (`.hvac__icon` rules in `thermo.css`). A sensor fault or a failed status read shows `error`.
 
 **Thermostat window** (`thermo.js`, `openThermoWindow`, `styles/thermo.css`):
 
@@ -223,13 +222,26 @@ Each room module (`livingrm.js`, `bedrm.js`, `bathrm.js`) exports its config (`L
 
 The key names the room on the page (`localStorage`, the volume buttons); `apiName`, the room's module name (`livingrm`, `bedrm`, `bathrm`), names its routes: `/api/<apiName>/status`, `/api/<apiName>/scenes/<scene>`, and one route per device, `/api/<apiName>/<device>/<command>`, the device's route being each command's target in the room's module (`livingrm/lamp`). Switching rooms closes open menus, swaps the grid, saves the choice and restarts the room status.
 
-Grids are built from `dropdownButtonTemplate()` and `gridButtonTemplate()` (`utils.js`) and `powerButtonTemplate()` (`dropdowns.js`, with `powerListeners()` and `spinnerIds()`). The two amp rooms share the volume buttons, subwoofer mode and volume popup from `volctrl.js` (`volumeButtonsTemplate`, `volumeButtonListeners`, `sendVolume`).
+Each room lists its grid as one table of rows, in grid order (`LIVING_ROOM_DEVICES`, `BEDROOM_DEVICES`, `BATHROOM_DEVICES`), which `roomgrid.js` draws (`roomGridTemplate()`) and binds (`registerRoomGrid()`): a row is a power menu button (`power`), a plain button (`button`), a dropdown button (`dropdown`), the volume cluster (`volume`) or a separator (`sep`), so a new button is one row. The buttons come from `dropdownButtonTemplate()` and `gridButtonTemplate()` (`utils.js`) and `powerButtonTemplate()` (`dropdowns.js`, with `powerListeners()` and `spinnerIds()`). The two amp rooms share the volume buttons, subwoofer mode and volume popup from `volctrl.js` (`volumeButtonsTemplate`, `volumeButtonListeners`, `sendVolume`).
 
-| Room | Key · API name | Volume target | Room status reads |
+| Room | Key · API name | Volume target | Room status reads (device id → its button) |
 | --- | --- | --- | --- |
-| Living Room | `lr` · `livingrm` | `livingrm/stereo` (the LEDwall's serial line), 0–100 | Floor Lamp, Floor Accent, Desktop PC, Stereo System |
-| Bedroom | `br` · `bedrm` | `bedrm/amp` (the Bedroom Pi), 0–192 shown as % | Desk Lamp, Ambient Light, RetroPi TV, Vintage Macs, Bedroom PC, Audio System |
-| Bathroom | `bthr` · `bathrm` | none | Ambient Light, Accent Lights |
+| Living Room | `lr` · `livingrm` | `livingrm/stereo` (the LEDwall's serial line), 0–100 | Floor Lamp `floor-lamp` and Floor Accent `floor-accent` → Floor, Desktop PC `desktop` → Desktop, Stereo System `stereo` → Stereo |
+| Bedroom | `br` · `bedrm` | `bedrm/amp` (the Bedroom Pi), 0–192 shown as % | Ambient Light `ambient` → Ambient, Audio System `amp` → Audio, Desk Lamp `desk-lamp` → Dresser, RetroPi TV `retropi` → RetroPi, Bedroom TV `tv` → TV, Vintage Macs `macs` → Macs |
+| Bathroom | `bthr` · `bathrm` | none | Ambient Light `ambient` → Ambient, Accent Lights `accent` → Accent |
+
+### Device status icons
+
+A button shows the state of its device as a status icon, a small dot in its upper right corner (13 px, half a menu indicator's size): green on, black off, red an error. A button with two devices (Floor: the lamp and its accent LED) shows them as one dot split down the middle, the first device its left half and the second its right. There is no status light in the top bar and no device list behind one.
+
+- **One request.** `RoomStateManager` (`roomstate.js`) reads the room on screen with one request, `/api/<room>/status`, every 10 s (`REFRESH_INTERVAL`), and once the room selector rests on a room. The API collects every device and answers them as an array, `devices: [{ id, name, value, status }]`; the page asks no device itself. Each read's `HVAC` field is handed to the HVAC button.
+- **The link.** A device's `id` in that array is what links it to a button: the grid row of the button names it as `status` (`status: 'desk-lamp'`, or an array of two, `status: ['floor-lamp', 'floor-accent']`, for one icon split down the middle, left half then right). The button templates draw the icons from their `statusIds` (`statusIconsTemplate()`), each icon or half with the element id `statusIconId()` gives, and `roomstate.js` paints the icon of each device it reads. So a new device status is one `room.addDevice('<id>', '<name>', <reading>)` in the room's status reader (`nodeapi/<room>.js`) and that id on its button's row (`html/<room>.js`).
+- **After a pick.** A pick that changes a device reads the room again 1 s later, then 2 s after that read lands and 5 s after the next (`QUICK_REFRESH_DELAYS` in `roomstate.js`), and from then every 10 s as before, so the icons show what the pick did as soon as the device has done it. Another pick meanwhile starts over from the 1 s, and a read on its way at the pick is dropped. A room switch, the refresh stopping or a failed read ends the run. `reportStatusPick()` (`dropdowns.js`) spots the pick, from every click's target and from the switch and slider rows, and tells the page through the `onStatusPick` hook, which calls `RoomStateManager.refreshSoon()`.
+- **Which picks.** Every item in the menu of a button that shows a status icon (a row pressed, a switch flipped, a slider let go). A button with no status icon joins in with `statusRefresh: true` on its template, or `refresh: true` on its grid row: a dropdown or power button for the items in its menu, as the scene buttons (Lights, Room, All Rooms) are, and a plain button for its own press. An item that turns nothing on or off is left out: a row written in a template takes the class `STATUS_NO_REFRESH_CLASS` (the bedroom Ambient's Picker, which only opens the colour picker), and a drawn row whose type is in `NO_REFRESH_ROW_TYPES` (`dropdowns.js`) gets it itself (`slidercust`, the bedroom Ambient's brightness, which never reaches off). The other menus (Inputs, More…) report nothing.
+- **No animation.** An icon changes at once as its reading lands; nothing spins, counts down or fades. A room just drawn shows no icons until its status lands.
+- **Idle.** When the activity timer stops the refresh, every icon keeps its last state under a hatch (`idleStatusIcon()`), so it is not taken for live; the next click reads again.
+- **Errors.** A device whose reading is neither on nor off turns its icon red, as does an icon whose id the status does not have. A read that fails as a whole turns every icon red, shows the HVAC button's alert and stops the refresh until the next click. Either is reported in the site's one popup (`error.js`): Not connected when the devices or the API did not answer, an exception otherwise. A run of failed reads shows the popup once, for the first; a read with no failure ends the run.
+- **Races.** A reply overtaken by a newer read, by the refresh stopping or by a room switch is dropped (`requestGen`, and the room the read was for), so it never paints another room's icons or restarts a stopped refresh.
 
 ### Living Room
 
@@ -330,7 +342,7 @@ Every query value, and every path part of a command route, must match `[A-Za-z0-
 | Route | What it does | Answers |
 | --- | --- | --- |
 | `GET /api/<room>/<device>/<command>?value=` | A device command (see *Commands*); `room` is `livingrm`, `bedrm` or `bathrm` | JSON string |
-| `GET /api/<room>/status` | The room's devices and the thermostat (see *Commands*) | `{ roomState, devices, HVAC }` |
+| `GET /api/<room>/status` | The room's devices and the thermostat (see *Commands*) | `{ devices: [{ id, name, value, status }], HVAC }` |
 | `GET /api/<room>/scenes/<scene>` · `GET /api/scenes/all-on` · `all-off` | A room's scene (`on`, `off`, `lights-on`, `lights-off`), or every room's on or off, fire and forget | `"OK"`; 404 for an unknown scene |
 | `GET /api/bedrm/relax/menu` · `/play?sound=` · `/stop` | The Bedroom Pi's relax sounds: menu rows, play (also sleeps the bedroom PC with its display), stop | Menu rows as a JSON string; `"OK"` for play |
 | `GET /api/leds/…` | The LED pixels (`ledparser.js`, below) | JSON string or object |
@@ -359,7 +371,7 @@ Every query value, and every path part of a command route, must match `[A-Za-z0-
 | `server.js` | (entry) | The app, core routes, query validation, `safePath()` |
 | `apiroutes.js` | `registerCommandRoute`, `queryText`, `UnknownCommandError`, `API_TEXT_PATTERN` | Adds a validated `GET` command route that answers JSON (see above); `queryText(request, name)` reads a query value as text, `''` when missing |
 | `controller.js` | `registerCommandRoutes`, `runServerCommand` | The rooms' status and scene routes, `/api/scenes/…`, every room's device routes, weather and site lookup; `runServerCommand()` drops a host trigger for `/api/svrcmd`. Server only: Pis install `rpi/controller.js` over it |
-| `rooms.js` | `DEVICE_ADDRESSES`, `callPico`, `callPicoText`, `sendPicoCode`, `callPiRoute`, `RoomManager`, `sharedRoomStatus`, `forgetRoomStatus`, `startScene`, `pingSwitchedDevice`, `registerDeviceRoute` and helpers | What the room modules share: the device addresses, the Pico calls (every device call gives up after `PROCESS_TIMEOUT`, 3 s), calls to a Pi's own routes on port 80, the shared room status, the PCs' power (`pingSwitchedDevice()`, see *PC power*), and `registerDeviceRoute()`, which adds `/api/<room>/<device>/:command` (any other command first drops the shared room status) |
+| `rooms.js` | `DEVICE_ADDRESSES`, `callPico`, `callPicoText`, `sendPicoCode`, `callPiRoute`, `RoomManager`, `sharedRoomStatus`, `forgetRoomStatus`, `startScene`, `pingSwitchedDevice`, `registerDeviceRoute` and helpers | What the room modules share: the device addresses, the Pico calls (every device call gives up after `PROCESS_TIMEOUT`, 3 s), calls to a Pi's own routes on port 80, the room status's devices (`RoomManager`, `addDevice(id, name, value)`) and its sharing, the PCs' power (`pingSwitchedDevice()`, see *PC power*), and `registerDeviceRoute()`, which adds `/api/<room>/<device>/:command` (any other command first drops the shared room status) |
 | `livingrm.js` · `bedrm.js` · `bathrm.js` | `LIVINGRM_ROOM` · `BEDRM_ROOM` · `BATHRM_ROOM` (route, status reader, scenes) and `register…Routes` | One room each: its device routes, code tables, status and scenes (see *Commands*); `livingrm.js` also exports `thermostatState` |
 | `ledparser.js` | `registerLedRoutes`, `sendLedCommand` | The `/api/leds/` routes. Fans an LED command out to every `ledHosts` host as the same route, one queue per host with one request in flight; a newer brightness, speed or scene command replaces the waiting one of its kind. `brightness`, `speed` and `color` answer `OK` at once; others wait up to 1.5 s, then answer `OK` or `No answer from <names>`. `levels` answers the first host's `<brightness>~<speed>`. `hosts` → `[{ url, name }]`; `hosts/<name>/status`, `/brightness?value=`, `/speed?value=` pass on one host's status (`{ effect, state, color, brightness, speed }`, speed null from a Pi deployed before it) or set its brightness or speed. Server only: Pis install `rpi/ledparser.js` over it |
 | `weather.js` | `runWeatherWidget` | Open-Meteo for the place in `weather.json`, cached 5 min |
@@ -393,7 +405,7 @@ Each room module registers its devices' routes, `GET /api/<room>/<device>/<comma
 
 | Route | Does |
 | --- | --- |
-| `/api/livingrm/status` · `/api/bedrm/status` · `/api/bathrm/status` | All the room's devices and the thermostat at once: `{ roomState, devices: [{ name, value, status }], HVAC: { running, sensor, reply } }`. Shared by every page asking for the room while it runs and for `ROOM_STATUS_REUSE_MS` (2 s) after (`sharedRoomStatus()`); any device command drops the shared reads |
+| `/api/livingrm/status` · `/api/bedrm/status` · `/api/bathrm/status` | All the room's devices and the thermostat at once, on one request: `{ devices: [{ id, name, value, status }], HVAC: { running, sensor, reply } }`. `id` is the one a button on the page names to show the device's status icon (see *Device status icons*), `value` the device's reading, and `status` true on, false off, or null for a reading that is neither (an error). Shared by every page asking for the room while it runs and for `ROOM_STATUS_REUSE_MS` (2 s) after (`sharedRoomStatus()`); any device command drops the shared reads |
 | `/api/<room>/scenes/on` · `off` | The room's scene, fire and forget; answers `OK` |
 | `/api/<room>/scenes/lights-on` · `lights-off` | The room's lights: the living room lamp's two channels (off also stops the LED pixels), the bedroom's dresser lamp and ambient lights, the bathroom's `on` / `off` |
 | `/api/scenes/all-on` · `all-off` | All three rooms' `on` / `off` scenes |
@@ -439,17 +451,18 @@ Each feature bigger than a room button is its own module; anything two modules n
 
 | Module | Main export | Role |
 | --- | --- | --- |
-| `dropdowns.js` | functions | Dropdowns, `drawMenu` / `createListItem`, menu request tokens, power / input / file / API menus, `sendLeds` |
+| `dropdowns.js` | functions | Dropdowns, `drawMenu` / `createListItem`, menu request tokens, power / input / file / API menus, `sendLeds`, `reportStatusPick` |
 | `volctrl.js` | functions | The amp rooms' volume buttons, subwoofer mode, volume popup |
 | `server.js` · `lanscan.js` · `upload.js` | functions · `Uploader` | Server options window and its panels |
 | `backup.js` · `vms.js` · `disks.js` · `ups.js` · `pvestatus.js` | `open…` / `close…` | Server windows |
 | `pixels.js` · `thermo.js` · `about.js` | functions | Feature windows |
 | `wifistatus.js` · `wifisel.js` | `WiFiNavIcon` · functions | Pi network icon and Wi-Fi selector; share `readWiFiStatus`, `parseWifiLine` |
 | `mainmenu.js` | `MainMenu` | Main menus, theme colour, light theme (`MainMenu.LIGHT_LUMA`) |
-| `roomswipe.js` · `roomstate.js` | `RoomSwipe` · `RoomStateManager` | Room selector; room status light |
+| `roomswipe.js` · `roomstate.js` | `RoomSwipe` · `RoomStateManager` | Room selector; the room's status read and its buttons' status icons |
+| `roomgrid.js` | `roomGridTemplate`, `registerRoomGrid` | A room's grid drawn and bound from its table of rows, with each row's status icons |
 | `colorprompt.js` | `ColorPrompt` | Colour picker; `openColorPrompt()` for a device, `showColorPrompt()` for other callers (palette `DEVICE_COLORS` or the caller's) |
 | `switch.js` | `ToggleSwitch` | Draggable on / off switch |
-| `stars.js` | `AnimatedBackground` | Star field drawn once into repeating PNG tiles, with a few stars twinkling as compositor opacity animations, so no per-frame work and no canvas left on the page; the main menu's stars slider (`chkslider`, `localStorage` `stars-twinkle`, default 128) runs two zones: to its middle the twinkle rate builds on a log scale (0 none), with the stars growing and varying more in size; past the middle the twinkling and the still field fade away and give way to stars streaming outward from the centre, screensaver-style, as compositor transform flights, faster up to 255. Everything pauses when idle, the still field back on screen |
+| `stars.js` | `AnimatedBackground` | Star field drawn once into repeating PNG tiles, with a few stars twinkling as compositor opacity animations, so no per-frame work and no canvas left on the page; the main menu's stars slider (`chkslider`, `localStorage` `stars-twinkle`, default 128) runs two zones: to its middle the twinkle rate builds on a log scale (0 none), with the stars growing and varying more in size; past the middle the twinkling and the still field fade away and give way to stars streaming outward from the centre, screensaver-style, as compositor transform flights, faster up to 255. Each star keeps one animation for life, played again for every run, and a flying star its size and tint; the twinkling and the flying stars have a layer each, rendered only while one of its stars is mid-run. Every run is timed to end on a shared 250 ms beat (`LAUNCH_BEAT_MS`), a flight resting unseen at its start point for part of a beat first and a twinkle's wait moving by part of one, so the page wakes for the stars four times a second instead of on every frame. The stars run on through the activity timeout |
 | `weather.js` · `bookmarks.js` · `camera.js` | `WeatherWidget` · `Bookmarks` · `CameraView` | Top bar weather; bookmarks with an edit lock; doorway stream played 1 s behind live |
 | `lists.js` · `encrypt.js` | `Lists`, `ListStore` · `FileCrypt` | Lists window with per-list encryption. PBKDF2 (310,000 rounds) yields an AES-256-GCM key kept only in the tab, plus a verifier stored as `V1\|SALT\|ITERATIONS\|CHECK`; the key is never stored or sent |
 | `loadgauge.js` | `LoadGauge`, `loadGaugeTemplate` | The Server windows' shared loading gauge (see *Styling*) |
@@ -464,11 +477,12 @@ Each feature bigger than a room button is its own module; anything two modules n
 | Timing | `REFRESH_INTERVAL` (10 s), `TIMEOUT_INTERVAL` (50 s), `sleep`, `requestThrottle` (with `cancel()`), `newestLevelSender` (a slider's levels sent in order, one at a time per command, a newer one replacing the one waiting; `drop()` forgets it), `trackPromise`, `singleFlight`, `awaitQuiet` |
 | Modules | `onDemandModule(importModule, what)` with `.loaded()` and `.preload()` |
 | API | `apiURL(route, params)` (the only way to build an API address), `commandURL(route, command, value)` (`/api/<route>/<command>`, the value as `?value=`, or an object of query values), `sendCmd(route, command, value, options)` (parsed JSON, or null with the failure reported; `{ quiet: true }` logs only), `loadMenu(url, menuName)`, `fetchAnswer(url)` (text, or throws `HttpError`), `readEventStream(url, signal, onEvent)` |
-| Pico | `picoRequestQueue(route)` (its send function takes a command and a value), `picoReplyError(reply, xmitPrefix, offlineText)` with `PICO_REFUSED`, `PICO_NO_REPLY`, `PICO_CMD_ERROR`, `parsePicoNumber`, `readPicoLog` |
+| Pico | `picoRequestQueue(route)` (its send function takes a command and a value), `isOfflineReply(reply)`, `picoReplyError(reply, xmitPrefix, offlineText)` with `PICO_REFUSED`, `PICO_NO_REPLY`, `PICO_CMD_ERROR`, `parsePicoNumber`, `readPicoLog` |
 | Files | `fileURL`, `readFile`, `writeFile` (retried after 250 and 750 ms on a dropped connection or 502–504), `savePOST`, `sendFileBeacon`, `reportFileFailure(what)`; each file in `STORE_FOLDER` (`ram/store/`) unless given `LOCKS_FOLDER` (`ram/locks/`, the edit locks) |
 | Text | `splitMenuData`, `fileRows`, `cleanString`, `boundedText`, `splitByDelimiter`, `isNumeric`, `uptimeText`, `sizeText`, `fahrenheit`, `fahrenheitText`, `cpuShortName`, `menuRow`, `indicator` |
-| DOM | `html` tag, `makeElement`, `svgElement`, `promptWindow` (with `SNAPPED_WINDOW_CLASS`, `SETTINGS_WINDOW_CLASS` or `EVEN_WINDOW_CLASS`), `TRIMMED_TEXT_CLASS`, `swatchesTemplate`, `markSwatches`, `makeIconSlider` and `addThumbIcon` (a wide slider whose thumb carries an icon, low or high by its level, and an off icon at 0 when given one), `onButtons`, `setSpinner`, `showSpinner`, `classDisplay`, `setDisplayById`, `GoToExtPage` |
-| Buttons | `registerListeners`, `dispatchRegisteredListener`, `gridButtonTemplate`, `dropdownButtonTemplate`, `closeButtonTemplate` (keeps the newest `onClose` when redrawn), `textBoxTemplate`, `windowTitleTemplate`, `setWindowTitle` |
+| DOM | `html` tag, `makeElement`, `promptWindow` (with `SNAPPED_WINDOW_CLASS`, `SETTINGS_WINDOW_CLASS` or `EVEN_WINDOW_CLASS`), `TRIMMED_TEXT_CLASS`, `swatchesTemplate`, `markSwatches`, `makeIconSlider` and `addThumbIcon` (a wide slider whose thumb carries an icon, low or high by its level, and an off icon at 0 when given one), `onButtons`, `setSpinner`, `showSpinner`, `classDisplay`, `setDisplayById`, `GoToExtPage` |
+| Buttons | `registerListeners`, `dispatchRegisteredListener`, `gridButtonTemplate`, `dropdownButtonTemplate` (both draw status icons from `statusIds`), `closeButtonTemplate` (keeps the newest `onClose` when redrawn), `textBoxTemplate`, `windowTitleTemplate`, `setWindowTitle` |
+| Status icons | `statusIconsTemplate(statusIds)` (two ids make one split icon), `statusIconId`, `statusIcon`, `allStatusIcons`, `showStatusIcon(icon, 'on' \| 'off' \| 'error')`, `idleStatusIcon`, and the status refresh after a pick: `statusRefresh` on a button template, `STATUS_NO_REFRESH_CLASS` on a row left out, `dropdownRefreshesStatus`, `buttonRefreshesStatus`, `rowSkipsStatusRefresh` |
 | Colour | `hexToRgb`, `rgbToHex`, `hsvToRgb`, `rgbToHsv`, `mapNumber` |
 | Search and drag | `searchRowElement`, `searchTerm`, `searchMatches`, `DragSort` |
 | Edit lock | `FileLock`: a lock file named as the data, in the RAM disk's `locks/` (`locks/lists.txt`), holding `OWNER_TOKEN\|TIMESTAMP`, kept alive by a heartbeat; `onLost()` fires when another window takes it |
@@ -486,7 +500,7 @@ Each feature bigger than a room button is its own module; anything two modules n
 | `logError(what, error)` | Console only |
 | `installErrorHandlers()` | Reports uncaught errors and rejections; called once from `main.js` |
 
-**Not connected** means no answer (fetch failure, offline device, 502–504 while the API is down, silent LED hosts). **Exception has occurred** covers everything else (error status, non-JSON answer, a thrown error). Both show for 7 s with what the page was doing (`what`, a gerund phrase such as "sending livingrm/lamp wl1_dual"), the error, the server's answer and where it was thrown, and log under `[Automate]`. The newest error replaces the one on screen. The room status refresh reports quietly, turning its light red instead of showing a popup. `drawMenu()` given no data only logs, as the request already reported why.
+**Not connected** means no answer (fetch failure, offline device, 502–504 while the API is down, silent LED hosts). **Exception has occurred** covers everything else (error status, non-JSON answer, a thrown error). Both show for 7 s with what the page was doing (`what`, a gerund phrase such as "sending livingrm/lamp wl1_dual"), the error, the server's answer and where it was thrown, and log under `[Automate]`. The newest error replaces the one on screen. The room status refresh turns its status icons red and shows one popup for a run of failed reads. `drawMenu()` given no data only logs, as the request already reported why.
 
 **Saved files** are pipe-delimited text, one row per line. Lists rows are `LIST_ID|LIST_NAME|ITEM_ID|ITEM_NAME|CHECK_STATE` in display order; names are printable ASCII without `|`, and line breaks in items are stored as `~`.
 
@@ -541,7 +555,7 @@ On the host, `installer.sh` copies the staged site into `/var/www/html` (leaving
 
 Where new work goes (code style, including buttons, listeners and helpers, is in `../CODESTYLE.md`):
 
-- A room's template, listeners, menus and windows live in its own module and sheet. Code two rooms share goes in `utils.js` (volume in `volctrl.js`), and anything that draws or opens a menu in `dropdowns.js`. A new room exports its config and is added to `ROOM_CONFIGS`.
+- A room's template, listeners, menus and windows live in its own module and sheet. A new room button is a row in the room's device table (`roomgrid.js`); its status icon is the row's `status`, naming a device id of the room's status in `nodeapi/<room>.js` (see *Device status icons*), and a row with no status that changes a device takes `refresh: true`, so the status is read again soon after its pick. Code two rooms share goes in `utils.js` (volume in `volctrl.js`), and anything that draws or opens a menu in `dropdowns.js`. A new room exports its config and is added to `ROOM_CONFIGS`.
 - A self-contained feature is its own module with its own sheet, loaded on demand if it only opens on a press.
 - Every mock-up of the site (a window's design options, a reference board) goes in `mockups/` as one self-contained HTML file, never in `html/` (which is deployed) or elsewhere in the repo.
 - State files are read and written through the site's file API, never a separate store.

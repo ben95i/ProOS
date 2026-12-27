@@ -104,11 +104,12 @@ async function sendLightCommand(command, value = '') {
     return await sendLightCode(command, value);
 }
 
-// The bathroom is on while either light is on, whether motion or the website
-// switched it on. Both are read in one request as their on / off states
-// ("accent~main"), not the accent's brightness, which stays above 0 while it is off
-// (it holds the level it will come on at). A reply that is not two states (the
-// light offline) goes on both rows as it came.
+// Reads both lights and answers { devices }, each light under the id its button on the
+// page names (html/bathrm.js). A light is on whether motion or the website switched it
+// on. Both are read in one request as their on / off states ("accent~main"), not the
+// accent's brightness, which stays above 0 while it is off (it holds the level it will
+// come on at). A reply that is not two states (the light offline) goes on both devices
+// as it came.
 async function bathroomStatus() {
     const room = new RoomManager();
     const reply = await sendLightCommand("bthr-light1_states");
@@ -118,9 +119,8 @@ async function bathroomStatus() {
         accent = reply;
         main = reply;
     }
-    room.addDevice('Ambient Light', main);
-    room.addDevice('Accent Lights', accent);
-    room.updateRoomState();
+    room.addDevice('ambient', 'Ambient Light', main);
+    room.addDevice('accent', 'Accent Lights', accent);
     return room.getData();
 }
 

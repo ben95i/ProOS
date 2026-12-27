@@ -340,25 +340,22 @@ async function stopRelax() {
 
 //// status and scenes ////
 
-// Reads every bedroom device at once and answers { roomState, devices }.
+// Reads every bedroom device at once and answers { devices }, each device under the
+// id its button on the page names (html/bedrm.js).
 async function bedroomStatus() {
-    const [bedhub, 
-           amblight, 
-           bedtv, 
-           amp] = await Promise.all([
+    const [bedhub, amblight, bedtv, amp] = await Promise.all([
         bedroomHubStatus(),
         sendBedCommand("bed_leds_sts"),
         sendPcCommand("brpc"),
         sendAmpCommand("ampstate")
     ]);
     const room = new RoomManager();
-    room.addDevice('Ambient Light', amblight);
-    room.addDevice('Audio System', amp);
-    room.addDevice('Desk Lamp', bedhub.brlamp1);
-    room.addDevice('RetroPi TV', bedhub.retropi);
-    room.addDevice('Bedroom TV', bedtv);
-    room.addDevice('Vintage Macs', bedhub.brmacs);
-    room.updateRoomState();
+    room.addDevice('ambient', 'Ambient Light', amblight);
+    room.addDevice('amp', 'Audio System', amp);
+    room.addDevice('desk-lamp', 'Desk Lamp', bedhub.brlamp1);
+    room.addDevice('retropi', 'RetroPi TV', bedhub.retropi);
+    room.addDevice('tv', 'Bedroom TV', bedtv);
+    room.addDevice('macs', 'Vintage Macs', bedhub.brmacs);
     return room.getData();
 }
 

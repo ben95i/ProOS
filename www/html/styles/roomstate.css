@@ -1,112 +1,97 @@
-/* Automate: title-bar status light: SVG, countdown ring, refresh spinner, idle
-   hatch. */
+/* Automate: device status icons, the small dots in a button's upper right corner
+   (statusIconsTemplate() in utils.js, painted by roomstate.js). Nothing here moves or
+   fades: an icon changes at once as its reading lands. */
 
-/*
- *  Titlebar Room Status
- */
-
-.roomstatus-svgs {
-  width: var(--nav-status-size);
-  height: var(--nav-status-size);
-  display: block;
-  overflow: visible;
+/* A button's icons, in its upper right corner; a .button is the box they are placed
+   in. A press goes through them to the button. */
+.status-icons {
+  /* a dot's size, half that of a menu's indicator dot */
+  --status-icon-size: 13px;
+  /* a light rim and a dark one round it, so a dot reads on any theme colour: the black
+     one on a dark button, the green one on a green button */
+  --status-icon-rim:
+    0 0 0 1px rgba(255, 255, 255, 0.35),
+    0 0 0 2px rgba(0, 0, 0, 0.4);
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: flex;
+  gap: 4px;
+  pointer-events: none;
 }
 
-.spinner-path {
-  transform-origin: center;
-  transform: rotate(-90deg);
-  stroke: var(--main-40-white);
-  stroke-width: 5px;
-  stroke-dasharray: 100;
-  stroke-dashoffset: 100;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.5s ease, visibility 0.5s ease, stroke-dashoffset 0s;
+/* One device's dot. With no state (nothing read yet) it is not drawn. */
+.status-icon {
+  width: var(--status-icon-size);
+  height: var(--status-icon-size);
+  border-radius: 50%;
+  background-color: transparent;
 }
 
-/* The dot fills a .nav-icon slot, as every bar icon's size is the dot's; the svg's
-   countdown ring overhangs it evenly. */
-#status_anchor {
-  position: relative;
-  height: 60px;
-  display: inline-flex !important;
-  align-items: center;
-  justify-content: center;
-  margin: 0;
+/* a dot with a state has the rim */
+.status-icon.status-on,
+.status-icon.status-off,
+.status-icon.status-error,
+.status-icon.status-idle {
+  box-shadow: var(--status-icon-rim);
 }
 
-#status_anchor.status-loading .spinner-path {
-  opacity: 1;
-  visibility: visible;
-  stroke-dashoffset: 0;
-  /* a step is about a pixel of ring, so it looks smooth and repaints ten times a second */
-  transition: stroke-dashoffset var(--spin-duration, 2s) steps(100), opacity 0.5s ease, visibility 0.5s ease;
+/* Two devices on one button (statusIconsTemplate() with two ids): one dot split down
+   the middle, the first device its left half and the second its right, with nothing
+   between them, so two halves in one state read as one dot. The dot's circle clips its
+   halves and has the rim, once either half has a state. */
+.status-icons--split {
+  gap: 0;
+  width: var(--status-icon-size);
+  height: var(--status-icon-size);
+  border-radius: 50%;
+  overflow: hidden;
 }
 
-#trafficLightIcon {
-  transition: fill-opacity 0.5s ease;
-  fill-opacity: 1.0;
-  fill: transparent;
+.status-icons--split:has(.status-on),
+.status-icons--split:has(.status-off),
+.status-icons--split:has(.status-error),
+.status-icons--split:has(.status-idle) {
+  box-shadow: var(--status-icon-rim);
 }
 
-/* Refresh spinner on the countdown ring's circle: 46-unit centre-line plus a 5-unit
-   stroke, 1.02 of the svg. Centred by margins, as the rotation keyframes animate
-   transform. */
-.roomstatus-spinner {
-  --status-ring-size: calc(var(--nav-status-size) * 1.02);
-  width: var(--status-ring-size);
-  height: var(--status-ring-size);
-  top: 50%;
-  left: 50%;
-  margin-left: calc(var(--status-ring-size) / -2);
-  margin-top: calc(var(--status-ring-size) / -2);
-  z-index: 1;
-  /* Equal to the shared spinner rule's 3px; raise both for a thicker ring. */
-  border-top-width: 3px;
-  border-right-width: 3px;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.3s ease, visibility 0.3s ease;
+/* a half: its share of the circle, square and with no rim of its own */
+.status-icons--split .status-icon {
+  flex: 1 1 0;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  box-shadow: none;
 }
 
-#status_anchor.status-refreshing .roomstatus-spinner {
-  opacity: 0.55;
-  visibility: visible;
+.status-icon.status-on {
+  background-color: var(--green-ind);
 }
 
-/* only one ring: the countdown drops out as a refresh starts */
-#status_anchor.status-refreshing .spinner-path {
-  opacity: 0;
-  visibility: hidden;
-  transition: none;
+.status-icon.status-off {
+  background-color: #000;
+}
+
+.status-icon.status-error {
+  background-color: var(--red-ind);
 }
 
 /* Refresh stopped: the last state with a hatch over it, so it is not mistaken for
-   live. */
-#statusHatch {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.5s ease;
+   live. The hatch has a dark and a light line per cell, so it reads on any state's
+   colour. */
+.status-icon.status-idle {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(0, 0, 0, 0.7) 0px,
+    rgba(0, 0, 0, 0.7) 1.5px,
+    rgba(255, 255, 255, 0.7) 1.5px,
+    rgba(255, 255, 255, 0.7) 2.5px,
+    transparent 2.5px,
+    transparent 4px
+  );
 }
 
-#trafficLightIcon.status-idle ~ #statusHatch {
-  opacity: 0.7;
-}
-
-/* nothing read yet: the global yellow, dimmed */
-#trafficLightIcon.status-idle:not(.status-on):not(.status-off) {
-  fill: var(--orange-ind);
-  fill-opacity: 0.4;
-}
-
-#trafficLightIcon.status-error {
-  fill: var(--red-ind);
-}
-
-#trafficLightIcon.status-on {
-  fill: var(--green-ind);
-}
-
-#trafficLightIcon.status-off {
-  fill: #000;
+/* nothing read yet: the global orange, dimmed */
+.status-icon.status-idle:not(.status-on):not(.status-off) {
+  background-color: color-mix(in srgb, var(--orange-ind) 40%, transparent);
 }

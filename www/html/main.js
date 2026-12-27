@@ -13,7 +13,7 @@ import { installWindowStack } from './winstack.js';
 import { LED_PI, SITE_NAME, PAGE_NAME, HOME_PAGE_URL, EXT_PAGES } from './opts.js';
 import { configureMenus, removeDropdowns, openDropdown, drawMenu,
   destroyActiveSwitches, beginMenuRequest, menuRequestCurrent,
-  showLedEffectMenu, showPowerMenu, sendLeds, SLIDER_ICONS } from './dropdowns.js';
+  showLedEffectMenu, showPowerMenu, sendLeds, SLIDER_ICONS, reportStatusPick } from './dropdowns.js';
 import { LIVING_ROOM_CONFIG } from './livingrm.js';
 import { BEDROOM_CONFIG } from './bedrm.js';
 import { BATHROOM_CONFIG, closeBathroomSettings } from './bathrm.js';
@@ -165,11 +165,12 @@ function serverFeatures() {
     onRest: restOnRoom
   });
   App.roomSwipe.activate();
-  App.roomStateManager = new RoomStateManager('status_anchor', onRoomStatusHvac, currentRoomRoute);
+  App.roomStateManager = new RoomStateManager(onRoomStatusHvac, currentRoomRoute);
   App.weatherWidget = new WeatherWidget();
   App.weatherWidget.activate();
-  // the Pixels window reaches every LED host through the server's API
-  configureMenus({ openPixels: openPixelsWindow });
+  // the Pixels window reaches every LED host through the server's API, and a pick that
+  // changes a device reads the room again soon
+  configureMenus({ openPixels: openPixelsWindow, onStatusPick: onStatusPick });
   preloadFeatureWindows();
 }
 
@@ -234,10 +235,25 @@ function buildPageHTML(model) {
   ].filter(Boolean).join('\n');
 }
 
-// Every click: restarts the activity timer, closes menus unless it landed on a button,
-// a bookmark or a .nohide element, then runs the button's handler. While a bookmark is
-// being edited, only its window takes clicks.
+// Something was picked that changes a device (reportStatusPick() in dropdowns.js: an
+// item in the menu of a button that shows status icons, or of a button drawn with
+// statusRefresh, as the scenes' are): the room status is read again soon, so the icons
+// show what the pick did, and the pick counts as activity, as a menu's switch keeps its
+// click from the page. The reads are booked first, so that the activity beginning after
+// idleness does not read at once as well.
+function onStatusPick() {
+  if (App.roomStateManager) {
+    App.roomStateManager.refreshSoon();
+  }
+  resetActivityTimer();
+}
+
+// Every click: reports a pick that changes a device, restarts the activity timer, closes menus unless
+// it landed on a button, a bookmark or a .nohide element, then runs the button's handler.
+// While a bookmark is being edited, only its window takes clicks.
 function handleClicks(event) {
+  // before the menus close, which takes a drawn row out of its menu
+  reportStatusPick(event.target);
   resetActivityTimer();
   if (App.bookmarks && App.bookmarks.isEditMode()) {
     if (!event.target.closest(".editFav__win")) {
@@ -292,12 +308,10 @@ function resetActivityTimer() {
   App.activityTimeout = setTimeout(activityStop, TIMEOUT_INTERVAL * 1000);
 }
 
-// resumes the services on activity: the stars, the room status and the open thermostat
-// and VMs windows' reads (a window not loaded is not open)
+// Resumes the services on activity: the room status and the open thermostat and VMs
+// windows' reads (a window not loaded is not open). The stars run on through idleness:
+// their animations are the compositor's alone, so they cost nothing to leave running.
 function activityBegin() {
-  if (App.starBackground) {
-    App.starBackground.resume();
-  }
   if (App.roomStateManager) {
     App.roomStateManager.showRoomState();
   }
@@ -313,9 +327,6 @@ function activityBegin() {
 
 // pauses the services when idle
 function activityStop() {
-  if (App.starBackground) {
-    App.starBackground.pause();
-  }
   if (App.roomStateManager) {
     App.roomStateManager.hideRoomState();
   }
@@ -468,8 +479,6 @@ function topNavTemplate(f) {
     </a>
   </div>
   <div id="topnav-right">
-    <a id="status_anchor" class="nav-icon">
-    </a>
     <a id="weather_anchor" class="nav-icon">
     </a>
   </div>` : ''}
@@ -493,7 +502,6 @@ function navDropdownsTemplate() {
   <div class="dd-content dd-menu" id="main-room-dropdown"></div>
 </div>
 <div class="nav_dd_right">
-  <div class="dd-content dd-menu" id="roomstatus"></div>
   <div class="dd-content dd-menu" id="wifi-menu"></div>
 </div>`;
 }
@@ -520,7 +528,7 @@ function mainGridTemplate(f) {
       ${dropdownButtonTemplate({
         buttonId: 'btn-power-fc_leds',
         icon: 'fad fa-stars',
-        label: 'Control',
+        label: 'Controls',
         textId: 'fc_leds-text',
         spinnerId: 'fc_leds-spinner',
         menuId: 'fc_leds-menu',
@@ -531,7 +539,7 @@ function mainGridTemplate(f) {
       ${dropdownButtonTemplate({
         buttonId: 'btn-ledeffectmenu',
         icon: 'fad fa-film',
-        label: 'Animated',
+        label: 'Effects',
         menuId: 'ledeffectmenu',
         menuClass: 'dd-button'
       })}
@@ -576,6 +584,9 @@ function climateRoomConfigs() {
 
 // The server-only APT group. The Room button shows the room on screen's icon, which
 // selectRoom() sets; it is drawn with the first room's until then.
+// The scene buttons (Lights, Room, All Rooms) show no status icon, yet a scene changes
+// the room's devices, so each is drawn with statusRefresh: a pick in its menu has the
+// room's status read again soon.
 function roomControlsTemplate() {
   const firstRoomConfig = Object.values(ROOM_CONFIGS)[0];
   return `
@@ -589,6 +600,7 @@ function roomControlsTemplate() {
     label: 'Lights',
     menuId: 'lightmenu',
     menuClass: 'dd-button',
+    statusRefresh: true,
     menuContent: onOffRowsTemplate('btn-cmd-lightson', 'btn-cmd-lightsoff')
   })}
   ${dropdownButtonTemplate({
@@ -598,6 +610,7 @@ function roomControlsTemplate() {
     label: 'Room',
     menuId: 'allmenu',
     menuClass: 'dd-button',
+    statusRefresh: true,
     menuContent: onOffRowsTemplate('btn-room-on', 'btn-room-off')
   })}
   ${dropdownButtonTemplate({
@@ -606,6 +619,7 @@ function roomControlsTemplate() {
     label: 'All Rooms',
     menuId: 'pwrmenu',
     menuClass: 'dd-button',
+    statusRefresh: true,
     menuContent: onOffRowsTemplate('btn-power-on', 'btn-power-off')
   })}
   <p class="grid-sep"></p>

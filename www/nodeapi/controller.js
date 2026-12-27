@@ -4,8 +4,9 @@
 /////////////////////////////////////////////////
 //
 // The server's command routes, every one a GET answered as JSON (apiroutes.js):
-//   /api/<room>/status                 a room's devices and the thermostat:
-//                                      { roomState, devices, HVAC }
+//   /api/<room>/status                 a room's devices, each under the id its button
+//                                      on the page names, and the thermostat:
+//                                      { devices: [{ id, name, value, status }], HVAC }
 //   /api/<room>/scenes/<scene>         on, off, lights-on, lights-off; answers "OK"
 //   /api/scenes/all-on · all-off       every room's on or off scene; answers "OK"
 //   /api/<room>/<device>/<command>     a device command (livingrm.js, bedrm.js, bathrm.js)

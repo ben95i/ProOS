@@ -27,8 +27,10 @@
   transition: opacity 2s ease;
 }
 
-/* clipped to the window by the field it sits in */
-#twinkle-star-layer {
+/* The twinkling stars' layer and the flying stars' layer, each clipped to the window by
+   the field it sits in. stars.js renders a layer only while one of its stars is mid-run. */
+#twinkle-star-layer,
+#warp-star-layer {
   position: absolute;
   top: 0;
   left: 0;

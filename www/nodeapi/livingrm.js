@@ -181,7 +181,8 @@ async function thermostatState() {
 
 //// status and scenes ////
 
-// Reads every living room device at once and answers { roomState, devices }.
+// Reads every living room device at once and answers { devices }, each device under
+// the id its button on the page names (html/livingrm.js).
 async function livingRoomStatus() {
     const [lamp, desktop, stereo] = await Promise.all([
         sendLampCommand("wl1_dual"),
@@ -191,11 +192,10 @@ async function livingRoomStatus() {
     const room = new RoomManager();
     // the lamp answers both of its channels as "lamp~accent"
     const [floorLamp, floorAccent] = splitByDelimiter(lamp, '~');
-    room.addDevice('Floor Lamp', floorLamp);
-    room.addDevice('Floor Accent', floorAccent);
-    room.addDevice('Desktop PC', desktop);
-    room.addDevice('Stereo System', stereo);
-    room.updateRoomState();
+    room.addDevice('floor-lamp', 'Floor Lamp', floorLamp);
+    room.addDevice('floor-accent', 'Floor Accent', floorAccent);
+    room.addDevice('desktop', 'Desktop PC', desktop);
+    room.addDevice('stereo', 'Stereo System', stereo);
     return room.getData();
 }
 

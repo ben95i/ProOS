@@ -310,10 +310,8 @@ input[type="checkbox"] {
  */
 
 .topnav {
-  /* Every bar icon is the status light's dot: r=17 in a 50-unit viewBox
-     (roomstate.js). Change the size here alone. */
-  --nav-status-size: 38px;
-  --nav-icon-size: calc(var(--nav-status-size) * 34 / 50);
+  /* every bar icon's size; change it here alone */
+  --nav-icon-size: 25.84px;
   /* The space between two icons' slots (.nav-icon); half of it each side of a slot,
      so the end icons sit half a gap from the bar's ends. Change the spacing here alone. */
   --nav-icon-gap: 22px;
@@ -362,8 +360,8 @@ input[type="checkbox"] {
   }
 }
 
-/* Every icon in the bar (main menu, bookmarks and its add button, status light,
-   weather) has the one slot: one icon wide, centred, with half a gap each side, so
+/* Every icon in the bar (main menu, bookmarks and its add button, weather, a Pi's
+   network icon) has the one slot: one icon wide, centred, with half a gap each side, so
    icons are always --nav-icon-gap apart and the bar never moves as an icon changes.
    A glyph wider than the slot (the star, some weather icons) overhangs it evenly. */
 .nav-icon {
@@ -806,7 +804,7 @@ html.theme-light .button:not(.red_btn_menu) {
   margin-top: calc(var(--nav-icon-size) / -2);
 }
 
-.btn-spinner, .right-nav-spinner, .roomstatus-spinner, .bookmark-spinner {
+.btn-spinner, .right-nav-spinner, .bookmark-spinner {
   pointer-events: none;
   position: absolute;
   border-radius: 50%;

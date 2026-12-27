@@ -2,7 +2,8 @@
 // from one table of device rows, so adding a device to a room is adding one row.
 //
 // A room module lists its grid as rows, in grid order:
-//   { kind: 'power', route: 'bedrm/hub', cmd: 'brlamp1', icon: 'fad fa-lamp-desk', label: 'Dresser' }
+//   { kind: 'power', route: 'bedrm/hub', cmd: 'brlamp1', icon: 'fad fa-lamp-desk', label: 'Dresser',
+//     status: 'desk-lamp' }
 //     a power menu button (powerButtonTemplate / showPowerMenu); route is the device's
 //     API route, cmd the command its menu reads
 //   { kind: 'volume' }  the room's volume cluster (volctrl.js), from the config's key
@@ -12,6 +13,18 @@
 //   { kind: 'dropdown', template: { buttonId, icon, label, menuId, ... }, press }
 //     a dropdown button; template is dropdownButtonTemplate()'s options, press its handler
 //
+// A power, button or dropdown row may name a status: the id of a device in the room's
+// status (the id the API's addDevice() gives it, nodeapi/<room>.js), or an array of
+// ids. Its button then shows that device's status icon in its upper right corner, which
+// roomstate.js paints with every read of the room: status: 'desk-lamp', or
+// status: ['floor-lamp', 'floor-accent'] for two devices on one icon, split down the
+// middle: the first its left half, the second its right.
+//
+// A pick in the menu of a button with a status has the room's status read again soon
+// after (reportStatusPick() in dropdowns.js). A row with no status joins in with
+// refresh: true: a power or dropdown row for the items in its menu, a button row for
+// its own press: { kind: 'button', template: { ... }, press, refresh: true }
+//
 // The room's config.template calls roomGridTemplate(config, rows), and the module calls
 // registerRoomGrid(config, rows) once at load, beside the rows.
 
@@ -19,19 +32,50 @@ import { registerListeners, gridButtonTemplate, dropdownButtonTemplate } from '.
 import { volumeButtonsTemplate, volumeButtonListeners } from './volctrl.js';
 import { powerButtonTemplate, powerListeners } from './dropdowns.js';
 
+// A row's status as an array of device ids, empty for a row with none:
+// rowStatusIds({ status: 'desk-lamp' }) -> ['desk-lamp']
+function rowStatusIds(row) {
+  if (row.status === undefined) {
+    return [];
+  }
+  if (Array.isArray(row.status)) {
+    return row.status;
+  }
+  return [row.status];
+}
+
+// Does the row ask for the status refresh itself (refresh: true)?
+function rowStatusRefresh(row) {
+  return row.refresh === true;
+}
+
+// A button or dropdown row's template options with the row's status icons added, and
+// its status refresh when it asks for one:
+// rowTemplateOptions({ template: { buttonId: 'btn-br-bed' }, status: 'bed' })
+//   -> { buttonId: 'btn-br-bed', statusIds: ['bed'] }
+function rowTemplateOptions(row) {
+  const statusIds = rowStatusIds(row);
+  const templateOptions = { ...row.template, statusIds: statusIds };
+  if (rowStatusRefresh(row)) {
+    templateOptions.statusRefresh = true;
+  }
+  return templateOptions;
+}
+
 // one row's markup: rowTemplate(config, { kind: 'sep' }) -> '<p class="grid-sep"></p>'
 function rowTemplate(config, row) {
   switch (row.kind) {
     case 'power':
-      return powerButtonTemplate(row.cmd, row.icon, row.label);
+      return powerButtonTemplate(row.cmd, row.icon, row.label, rowStatusIds(row),
+        rowStatusRefresh(row));
     case 'volume':
       return volumeButtonsTemplate(config.key);
     case 'sep':
       return '<p class="grid-sep"></p>';
     case 'button':
-      return gridButtonTemplate(row.template);
+      return gridButtonTemplate(rowTemplateOptions(row));
     case 'dropdown':
-      return dropdownButtonTemplate(row.template);
+      return dropdownButtonTemplate(rowTemplateOptions(row));
     default:
       throw new Error(`roomgrid: unknown row kind ${row.kind}`);
   }

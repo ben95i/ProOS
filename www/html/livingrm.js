@@ -54,10 +54,15 @@ const HIFI_MORE_MENU = 'hfmoremenu';
 const VOLUME_STEP_DOWN_BUTTON = 'btn-vol-dwnc';
 const VOLUME_STEP_UP_BUTTON = 'btn-vol-upc';
 
-// The room's grid, one row per device (roomgrid.js), in grid order.
+// The room's grid, one row per device (roomgrid.js), in grid order. A row's status names
+// the devices of the room's status (nodeapi/livingrm.js, livingRoomStatus()) whose
+// status icons its button shows: the Floor button has the lamp's and the accent LED's,
+// as the left and right halves of one icon.
 const LIVING_ROOM_DEVICES = [
-  { kind: 'power', route: LAMP_ROUTE, cmd: 'wl1_dual', icon: 'fad fa-lamp-floor', label: 'Floor' },
-  { kind: 'power', route: DESKTOP_ROUTE, cmd: 'wkststate', icon: 'fad fa-desktop-alt', label: 'Desktop' },
+  { kind: 'power', route: LAMP_ROUTE, cmd: 'wl1_dual', icon: 'fad fa-lamp-floor', label: 'Floor',
+    status: ['floor-lamp', 'floor-accent'] },
+  { kind: 'power', route: DESKTOP_ROUTE, cmd: 'wkststate', icon: 'fad fa-desktop-alt', label: 'Desktop',
+    status: 'desktop' },
   { kind: 'power', route: CEILING_ROUTE, cmd: 'clr1', icon: 'fad fa-light-ceiling', label: 'Ceiling' },
   { kind: 'sep' },
   { kind: 'volume' },
@@ -65,7 +70,8 @@ const LIVING_ROOM_DEVICES = [
   { kind: 'button',
     template: { buttonId: VOLUME_STEP_DOWN_BUTTON, icon: 'fad fa-volume-down', label: '-5%' },
     press: () => sendVolume(LIVING_ROOM_CONFIG, 'dwnc') },
-  { kind: 'power', route: STEREO_ROUTE, cmd: 'hifistate', icon: 'fad fa-speakers', label: 'Stereo' },
+  { kind: 'power', route: STEREO_ROUTE, cmd: 'hifistate', icon: 'fad fa-speakers', label: 'Stereo',
+    status: 'stereo' },
   { kind: 'button',
     template: { buttonId: VOLUME_STEP_UP_BUTTON, icon: 'fad fa-volume-up', label: '+5%' },
     press: () => sendVolume(LIVING_ROOM_CONFIG, 'upc') },

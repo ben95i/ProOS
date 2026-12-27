@@ -3,7 +3,7 @@
 
 import { registerListeners, sendCmd, requestThrottle, promptWindow,
   onButtons, gridButtonTemplate, closeButtonTemplate, windowTitleTemplate,
-  onDemandModule } from './utils.js';
+  onDemandModule, STATUS_NO_REFRESH_CLASS } from './utils.js';
 import { showPowerMenu, spinnerIds, showDynAPIMenu,
   showInputMenu, removeDropdowns, INPUT_ICONS } from './dropdowns.js';
 import { roomGridTemplate, registerRoomGrid } from './roomgrid.js';
@@ -57,13 +57,18 @@ const BEDROOM_INPUT_SPINNER = 'ampinp';
 // the Bed button's icon, which its window's title repeats
 const BED_ICON = 'fad fa-bed-alt';
 
-// The room's grid, one row per device (roomgrid.js), in grid order.
+// The room's grid, one row per device (roomgrid.js), in grid order. A row's status names
+// the device of the room's status (nodeapi/bedrm.js, bedroomStatus()) whose status icon
+// its button shows. A pick in such a button's menu has the status read again soon, but
+// for the Ambient menu's Picker, which only opens the colour picker
+// (STATUS_NO_REFRESH_CLASS), and its brightness slider (a 'slidercust' row, dropdowns.js).
 const BEDROOM_DEVICES = [
   { kind: 'dropdown',
+    status: 'ambient',
     template: { buttonId: 'btn-menu-br-ambient', icon: 'fad fa-lightbulb-on', label: 'Ambient',
       ...spinnerIds(BED_LEDS_MENU), menuId: `${BED_LEDS_MENU}-menu`, menuClass: 'dd-button',
       menuContent: `
-      <a id="bed_leds-colorprompt"> Picker<i class="fad fa-palette"></i></a>
+      <a id="bed_leds-colorprompt" class="${STATUS_NO_REFRESH_CLASS}"> Picker<i class="fad fa-palette"></i></a>
       <a id="bed_leds-rainbow"> Rainbow</a>
       <a id="bed_leds-aurora"> Aurora</a>
       <a id="bed_leds-stars"> Stars</a>
@@ -76,23 +81,28 @@ const BEDROOM_DEVICES = [
     template: { buttonId: 'btn-dyn-relaxmenu', icon: 'fad fa-snooze', label: 'Relax',
       menuId: 'relaxmenu', menuClass: 'dd-button' },
     press: () => showDynAPIMenu('relaxmenu', RELAX_ROUTE, 'menu') },
-  { kind: 'power', route: HUB_ROUTE, cmd: 'brlamp1', icon: 'fad fa-lamp-desk', label: 'Dresser' },
+  { kind: 'power', route: HUB_ROUTE, cmd: 'brlamp1', icon: 'fad fa-lamp-desk', label: 'Dresser',
+    status: 'desk-lamp' },
   { kind: 'sep' },
   { kind: 'volume' },
   { kind: 'sep' },
   // the bedroom PC with its display
-  { kind: 'power', route: PC_ROUTE, cmd: 'brpc_dual', icon: 'fad fa-tv-retro', label: 'TV' },
-  { kind: 'power', route: AMP_ROUTE, cmd: 'ampstate', icon: 'fad fa-waveform', label: 'Audio' },
+  { kind: 'power', route: PC_ROUTE, cmd: 'brpc_dual', icon: 'fad fa-tv-retro', label: 'TV',
+    status: 'tv' },
+  { kind: 'power', route: AMP_ROUTE, cmd: 'ampstate', icon: 'fad fa-waveform', label: 'Audio',
+    status: 'amp' },
   { kind: 'button',
     template: { buttonId: 'btn-br-bed', icon: BED_ICON, label: 'Bed' },
     press: () => bedPrompt() },
   { kind: 'sep' },
-  { kind: 'power', route: HUB_ROUTE, cmd: 'brmacs', icon: 'fad fa-computer-classic', label: 'Macs' },
+  { kind: 'power', route: HUB_ROUTE, cmd: 'brmacs', icon: 'fad fa-computer-classic', label: 'Macs',
+    status: 'macs' },
   { kind: 'dropdown',
     template: { buttonId: 'btn-show-br-amp', buttonClass: 'btm-padding', icon: 'fad fa-sliders-v',
       label: 'Inputs', ...spinnerIds(BEDROOM_INPUT_SPINNER), menuId: BEDROOM_INPUT_MENU },
     press: () => showBedroomAmpInput() },
-  { kind: 'power', route: HUB_ROUTE, cmd: 'retropi', icon: 'fad fa-gamepad', label: 'RetroPi' }
+  { kind: 'power', route: HUB_ROUTE, cmd: 'retropi', icon: 'fad fa-gamepad', label: 'RetroPi',
+    status: 'retropi' }
 ];
 
 // the room's button grid

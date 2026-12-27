@@ -6,7 +6,9 @@
 
 import { classDisplay, cleanString, splitMenuData, isNumeric, splitByDelimiter,
   sendCmd, loadMenu, commandURL, makeElement, setSpinner, menuRow,
-  indicator, requestThrottle, newestLevelSender, dropdownButtonTemplate, addThumbIcon } from './utils.js';
+  indicator, requestThrottle, newestLevelSender, dropdownButtonTemplate, addThumbIcon,
+  dropdownRefreshesStatus, buttonRefreshesStatus, rowSkipsStatusRefresh,
+  STATUS_NO_REFRESH_CLASS } from './utils.js';
 import { reportException, reportNotConnected, logError } from './error.js';
 import { LED_EFFECTS } from './opts.js';
 import { subwooferVolumeEnabled, subwooferVolumeMode,
@@ -29,7 +31,9 @@ const MENU_HOOKS = {
   // only, and without it the row is left off
   openPixels: null,
   // (settingName) => { get(), set(on) } for a 'chk' row, or undefined
-  browserSetting: null
+  browserSetting: null,
+  // () => void: something was picked that has the room's status read again soon
+  onStatusPick: null
 };
 
 // Sets the page hooks named in `hooks`.
@@ -48,6 +52,45 @@ function callMenuHook(hookName, ...hookArguments) {
     return undefined;
   }
   return hook(...hookArguments);
+}
+
+//// status picks ////
+
+// a menu's row: the rows drawMenu() draws, and the ones a button's template writes out
+const MENU_ROW_SELECTOR = '.dd-content a';
+
+// The row types whose pick never turns a device on or off, so the room's status is not
+// read again for them: a 'slidercust' slider (the bedroom Ambient's brightness) runs
+// 1-255, never down to off. Their rows are drawn with STATUS_NO_REFRESH_CLASS.
+const NO_REFRESH_ROW_TYPES = ['slidercust'];
+
+// Does picking this element have the room's status read again soon (see status refresh
+// in utils.js)? A menu's row does when its menu hangs from a button that shows status
+// icons, or one drawn with statusRefresh, unless the row is left out
+// (STATUS_NO_REFRESH_CLASS); outside a menu's rows, a plain button drawn with
+// statusRefresh does.
+function pickRefreshesStatus(element) {
+  const rowElement = element.closest(MENU_ROW_SELECTOR);
+  if (rowElement === null) {
+    return buttonRefreshesStatus(element);
+  }
+  if (rowSkipsStatusRefresh(rowElement)) {
+    return false;
+  }
+  return dropdownRefreshesStatus(rowElement);
+}
+
+// Tells the page (the onStatusPick hook) of a pick that has the room's status read again
+// soon: pickRefreshesStatus() says which. element is what was picked or anything in it.
+// The page calls it with every click's target, before the click closes the menus, and
+// the rows that act on something other than a click call it themselves (a switch
+// flipped, a slider let go).
+// reportStatusPick(event.target)
+export function reportStatusPick(element) {
+  if (!pickRefreshesStatus(element)) {
+    return;
+  }
+  callMenuHook('onStatusPick');
 }
 
 //// menu request token ////
@@ -323,6 +366,9 @@ function createListItem(hostColumn, rowType, rowLabel, rowIndex, rowIcon = '') {
   const rowElement = document.createElement('a');
   const [value, host, command, commandValue = ''] = hostColumn.split("~");
   rowElement.id = "menu-" + rowIndex;
+  if (NO_REFRESH_ROW_TYPES.includes(rowType)) {
+    rowElement.classList.add(STATUS_NO_REFRESH_CLASS);
+  }
   if (rowIcon === '') {
     rowElement.innerText = rowLabel;
   } else {
@@ -541,7 +587,7 @@ function sliderCommand(row) {
 
 // A slider row's sends: its level as the value of sliderCommand() on its host's route
 // while dragged, throttled, and once more on release so the last one lands, always after
-// the ones before it.
+// the ones before it. The release counts as a pick of the menu's item (reportStatusPick()).
 function sendSliderLevel(slider, row) {
   const command = sliderCommand(row);
   slider.addEventListener('input', (event) => {
@@ -550,6 +596,7 @@ function sendSliderLevel(slider, row) {
   slider.addEventListener('change', (event) => {
     throttledSliderSend.cancel();
     sendNewestLevel(row.host, command, event.target.value);
+    reportStatusPick(row.element);
   });
 }
 
@@ -577,7 +624,8 @@ function removeSlidersWhileOn(row) {
   });
 }
 
-// switch row for a device that is on (1) or off (0)
+// Switch row for a device that is on (1) or off (0). A flip counts as a pick of the
+// menu's item (reportStatusPick()): the switch keeps its click from the page.
 function buildToggleRow(row) {
   row.element.classList.add('no-hover');
   const toggleSwitch = new ToggleSwitch(row.element, {
@@ -590,6 +638,7 @@ function buildToggleRow(row) {
         removeSlidersWhileOn(row);
       }
       toggleSwitchCallback(payload);
+      reportStatusPick(row.element);
     }
   });
   toggleSwitch.activate();
@@ -791,13 +840,18 @@ const FADECANDY_MENU = 'fc_leds';
 const FADECANDY_LEVELS_CMD = 'levels';
 const PIXELS_MORE_LABEL = 'More...';
 
-// A power menu's button and dropdown: powerButtonTemplate('brlamp1', 'fad fa-lamp-desk', 'Dresser')
-export function powerButtonTemplate(name, icon, label) {
+// A power menu's button and dropdown, with the status icons of the devices named in
+// statusIds (none by default). statusRefresh true has a pick in the menu of a button
+// with no status icon read the room's status again all the same:
+// powerButtonTemplate('brlamp1', 'fad fa-lamp-desk', 'Dresser', ['desk-lamp'])
+export function powerButtonTemplate(name, icon, label, statusIds = [], statusRefresh = false) {
   return dropdownButtonTemplate({
     buttonId: `btn-power-${name}`,
     icon: icon,
     label: label,
     ...spinnerIds(name),
+    statusIds: statusIds,
+    statusRefresh: statusRefresh,
     menuId: `${name}-menu`
   });
 }

@@ -347,17 +347,18 @@ async function callPiRoute(target, route, queryValues = null, delimiter = '|') {
 
 //// room status ////
 
-// Collects the devices of one room and works out whether the room counts as on:
-// it does when any device in it is. A device whose reading is 0 is off, a whole
+// Collects the devices of one room for its status, as the array the page reads on one
+// request. Each device has an id, which a button on the page names to show the device's
+// status icon (a grid row's status, html/roomgrid.js): a new device is one addDevice()
+// here and its id on its button's row. A device whose reading is 0 is off, a whole
 // number on, and anything else (an error) unknown.
 class RoomManager {
     constructor() {
-        this.roomState = null;
         this.devices = [];
     }
 
-    // addDevice('Floor Lamp', '1')
-    addDevice(name, value) {
+    // addDevice('floor-lamp', 'Floor Lamp', '1')
+    addDevice(id, name, value) {
         let deviceStatus = null;
         // a waking PC is still off, and one going to sleep still on
         if (value === 0 || value === '0' || value === PC_WAKING) {
@@ -366,20 +367,16 @@ class RoomManager {
             deviceStatus = true;
         }
         this.devices.push({
+            id: id,
             name: name,
             value: value,
             status: deviceStatus
         });
     }
 
-    updateRoomState() {
-        this.roomState = this.devices.some(device => device.status === true);
-    }
-
-    // -> { roomState: true, devices: [{ name, value, status }] }
+    // -> { devices: [{ id: 'floor-lamp', name: 'Floor Lamp', value: '1', status: true }] }
     getData() {
         return {
-            roomState: this.roomState,
             devices: this.devices
         };
     }
@@ -392,8 +389,8 @@ const ROOM_STATUS_REUSE_MS = 2000;
 const sharedRoomReads = new Map();
 
 // Reads a room's devices and the thermostat at once and answers the room's status
-// with the thermostat's added as HVAC: { roomState, devices, HVAC }. The thermostat
-// does not count towards roomState.
+// with the thermostat's added as HVAC: { devices, HVAC }. The thermostat is never one
+// of the room's devices.
 async function roomStatusWithThermostat(readRoomStatus, readThermostat) {
     const [roomStatus, thermostat] = await Promise.all([
         readRoomStatus(),

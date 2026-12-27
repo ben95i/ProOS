@@ -27,12 +27,16 @@ const BTHR_MAIN_MENU = 'bthrmainmenu';
 
 // The room's grid, one row per device (roomgrid.js), in grid order: the BathroomLight
 // Pico's two lights (Accent, and Ambient for the main light) and its Settings window.
+// A row's status names the device of the room's status (nodeapi/bathrm.js,
+// bathroomStatus()) whose status icon its button shows.
 const BATHROOM_DEVICES = [
   { kind: 'dropdown',
+    status: 'accent',
     template: { buttonId: 'btn-bthr-accent', icon: 'fad fa-lightbulb-on', label: 'Accent',
       ...spinnerIds(BTHR_ACCENT_MENU), menuId: BTHR_ACCENT_MENU },
     press: () => showAccentMenu() },
   { kind: 'dropdown',
+    status: 'ambient',
     template: { buttonId: 'btn-bthr-main', icon: 'fad fa-light-ceiling', label: 'Ambient',
       ...spinnerIds(BTHR_MAIN_MENU), menuId: BTHR_MAIN_MENU },
     press: () => showMainMenu() },
