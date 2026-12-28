@@ -564,7 +564,7 @@ registerListeners({
 async function openPixelColors() {
   const colorPromptModule = await loadColorPrompt();
   if (colorPromptModule) {
-    colorPromptModule.openColorPrompt('leds', 'color', 'Pixels');
+    colorPromptModule.openColorPrompt('leds', 'color', 'set pixels color');
   }
 }
 

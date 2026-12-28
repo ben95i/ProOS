@@ -126,8 +126,6 @@
   --fa-secondary-opacity: 1;   /* drop this line to keep the lighter underlay */
 }
 
-/* Status Menu */
-
 /* A row's icon and label (iconLabel() in dropdowns.js): the icon in a fixed-width column,
    so the labels of a menu line up whatever each icon's own width */
 .menu-icon-label {

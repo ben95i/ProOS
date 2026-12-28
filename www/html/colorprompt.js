@@ -1,12 +1,14 @@
-// Automate - colour picker prompt: saturation / value map, hue slider, palette swatches
-// and hex box, drawn into the page's color-popup element. Colours reach onColorChange as
-// hex without the "#", throttled while dragging.
+// Automate - colour picker prompt: saturation / value map, hue slider and palette
+// swatches, drawn into the page's color-popup element. A colour picked is named in the
+// title for a few seconds. Colours reach onColorChange as hex without the "#", throttled
+// while dragging.
 
 import { hexToRgb, rgbToHex, rgbToHexFromStyle, hsvToRgb, rgbToHsv,
-    sendCmd, closeButtonTemplate, windowTitleTemplate, requestThrottle } from './utils.js';
+    sendCmd, closeButtonTemplate, windowTitleTemplate, setWindowTitle, requestThrottle } from './utils.js';
 import { DEVICE_COLORS } from './opts.js';
 
 const PROMPT_ANCHOR_ID = 'color-popup';
+const TITLE_ID = 'color-popup-title';
 const HEX_COLOR = /^#[0-9A-F]{6}$/i;
 
 // Destroys an open prompt, as one left mid-drag holds listeners on window.
@@ -43,27 +45,32 @@ export function openColorPrompt(route, command, title) {
 class ColorPrompt {
 
   static THROTTLE_DELAY_MS = 50;
-  static HEX_LABEL = 'Hex:';
-  static NAME_LABEL = 'Color:';
-  static NAME_SHOWN_CLASS = 'color-name-shown';
+  // the title's message for a colour picked, and how long it stands in the title's place
+  static PICKED_NAME_TEXT = 'color set to ';
+  static PICKED_HEX_TEXT = 'color set to hex: ';
+  static PICKED_MESSAGE_MS = 4500;
+  // the hex digits in that message
+  static HEX_CLASS = 'color-popup-hex';
 
   // options: see showColorPrompt()
   constructor(onColorChangeCallback, options) {
     this.anchorElement = document.getElementById(PROMPT_ANCHOR_ID);
     this.onColorChangeCallback = onColorChangeCallback;
     this.presetColors = [];
-    // uppercase hex -> its palette name, for the box under the grid
+    // uppercase hex -> its palette name, for the title's message
     this.presetNames = new Map();
     this.palette = DEVICE_COLORS;
     if (options.palette) {
       this.palette = options.palette;
     }
-    this.promptTitle = `${options.name} Color`;
+    this.promptTitle = options.name;
     this.onCloseCallback = options.onClose;
     this.currentHue = 0;
     this.currentSaturation = 1;
     this.currentValue = 1;
     this.isDraggingMap = false;
+    // the wait that puts the title back after a picked colour's message, null with none
+    this.titleRestoreTimer = null;
     // sends a colour at most once per THROTTLE_DELAY_MS, the newest always following
     // (utils.js requestThrottle); a release flushes the one it is holding back
     this.sendColor = requestThrottle(
@@ -79,8 +86,8 @@ class ColorPrompt {
   show() {
     this.anchorElement.innerHTML = `
       <div class="color-popup-content">
-        ${windowTitleTemplate({ icon: 'fad fa-palette', text: this.promptTitle })}
-        
+        ${windowTitleTemplate({ icon: 'fad fa-palette', text: this.promptTitle, titleId: TITLE_ID })}
+
         <div id="color-map">
           <div id="color-map-bg" class="color-map-layer"></div>
           <div class="color-map-layer map-layer-white"></div>
@@ -93,11 +100,6 @@ class ColorPrompt {
         </div>
 
         <div class="color-grid scroll-bar-style" id="preset-color-grid"></div>
-
-        <div class="custom-color-input">
-          <label for="hex-color" id="hex-color-label">Hex:</label>
-          <input type="text" id="hex-color" maxlength="7" spellcheck="false" />
-        </div>
 
         <div class="color-popup-actions">
           ${closeButtonTemplate({
@@ -113,8 +115,7 @@ class ColorPrompt {
     this.colorPointerElement       = this.anchorElement.querySelector('#color-pointer');
     this.hueSliderElement          = this.anchorElement.querySelector('#slider-hue');
     this.presetGridElement         = this.anchorElement.querySelector('#preset-color-grid');
-    this.hexInputElement           = this.anchorElement.querySelector('#hex-color');
-    this.hexLabelElement           = this.anchorElement.querySelector('#hex-color-label');
+    this.titleElement              = this.anchorElement.querySelector(`#${TITLE_ID}`);
     this.setPresets(this.palette);
     this.buildPresetGrid();
     this.bindEvents();
@@ -124,6 +125,7 @@ class ColorPrompt {
   // Clears the markup and its listeners; onClose is told once, after the markup has gone.
   destroy() {
     this.sendColor.cancel();
+    this.cancelTitleRestore();
     this.releaseDragListeners();
     this.anchorElement.innerHTML = '';
     this.anchorElement.style.display = 'none';
@@ -174,7 +176,6 @@ class ColorPrompt {
 
   // binds the prompt's own controls; they go with the markup
   bindEvents() {
-    this.hexInputElement.addEventListener('input', (event) => this.handleHexInput(event));
     this.hueSliderElement.addEventListener('input', (event) => this.handleHueInput(event));
     this.hueSliderElement.addEventListener('change', (event) => this.handleHueRelease(event));
     this.colorMapElement.addEventListener('pointerdown', (event) => this.startMapDrag(event));
@@ -185,17 +186,6 @@ class ColorPrompt {
     window.removeEventListener('pointermove', this.boundUpdateMapPointer);
     window.removeEventListener('pointerup', this.boundStopMapDrag);
     window.removeEventListener('pointercancel', this.boundStopMapDrag);
-  }
-
-  // typing in the hex box; anything that is not a full colour is ignored
-  handleHexInput(event) {
-    let inputValue = event.target.value;
-    if (!inputValue.startsWith('#')) {
-      inputValue = '#' + inputValue;
-    }
-    if (HEX_COLOR.test(inputValue)) {
-      this.updateStateFromHex(inputValue, true);
-    }
   }
 
   // paints the map background for the hue held
@@ -272,38 +262,66 @@ class ColorPrompt {
     this.updateUIFromState(triggerCallback);
   }
 
-  // repaints the box and the swatch highlight, and sends the colour on
+  // Repaints the swatch highlight; a colour picked (triggerCallback) is also named in
+  // the title and sent on.
   updateUIFromState(triggerCallback) {
     const rgbObject = hsvToRgb(this.currentHue, this.currentSaturation, this.currentValue);
     const hexString = rgbToHex(rgbObject.red, rgbObject.green, rgbObject.blue);
-    this.showColorField(hexString);
     const allSwatches = this.anchorElement.querySelectorAll('.color-swatch');
     allSwatches.forEach(swatchElement => {
       const swatchColor = rgbToHexFromStyle(swatchElement.style.backgroundColor);
       swatchElement.classList.toggle('active-swatch', swatchColor === hexString);
     });
     if (triggerCallback) {
+      this.showPickedColor(hexString);
       this.dispatchColorCommand(hexString);
     }
   }
 
-  // The box under the palette: the colour's palette name when it has one, or its hex.
-  showColorField(hexString) {
+  // A colour's palette name, or '' when it has none: '#0000FF' -> 'Blue'
+  presetNameOf(hexString) {
     const presetName = this.presetNames.get(hexString.toUpperCase());
     const hasName = typeof presetName === 'string' && presetName !== '';
-    let fieldText = hexString;
     if (hasName) {
-      fieldText = presetName;
+      return presetName;
     }
-    this.hexInputElement.value = fieldText;
-    // sized to its text, with one spare character off the border
-    this.hexInputElement.size = fieldText.length + 1;
-    this.hexInputElement.classList.toggle(ColorPrompt.NAME_SHOWN_CLASS, hasName);
-    let labelText = ColorPrompt.HEX_LABEL;
-    if (hasName) {
-      labelText = ColorPrompt.NAME_LABEL;
+    return '';
+  }
+
+  // Writes the title's message for a colour: its palette name when it has one, or its
+  // hex, the digits in a span of their own in the hex font (HEX_CLASS).
+  // '#0000FF' -> 'color set to Blue', '#12AB34' -> 'color set to hex: 12AB34'
+  writePickedColor(hexString) {
+    const presetName = this.presetNameOf(hexString);
+    if (presetName !== '') {
+      setWindowTitle(this.titleElement, ColorPrompt.PICKED_NAME_TEXT + presetName);
+      return;
     }
-    this.hexLabelElement.innerText = labelText;
+    setWindowTitle(this.titleElement, ColorPrompt.PICKED_HEX_TEXT);
+    const hexElement = document.createElement('span');
+    hexElement.className = ColorPrompt.HEX_CLASS;
+    hexElement.textContent = hexString.toUpperCase().replace('#', '');
+    this.titleElement.querySelector('span').appendChild(hexElement);
+  }
+
+  // Names a picked colour in the title for PICKED_MESSAGE_MS, then puts the title back;
+  // a colour picked meanwhile replaces the message and starts the wait over.
+  showPickedColor(hexString) {
+    this.cancelTitleRestore();
+    this.writePickedColor(hexString);
+    this.titleRestoreTimer = setTimeout(() => {
+      this.titleRestoreTimer = null;
+      setWindowTitle(this.titleElement, this.promptTitle);
+    }, ColorPrompt.PICKED_MESSAGE_MS);
+  }
+
+  // drops the wait that would put the title back
+  cancelTitleRestore() {
+    if (this.titleRestoreTimer === null) {
+      return;
+    }
+    clearTimeout(this.titleRestoreTimer);
+    this.titleRestoreTimer = null;
   }
 
   // hands a colour to the throttled sender, without its "#"

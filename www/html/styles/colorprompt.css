@@ -1,4 +1,4 @@
-/* Automate: colour prompt: map, hue slider, swatches and hex box. */
+/* Automate: colour prompt: map, hue slider and swatches. */
 
 /*
  *  Color Selector Style
@@ -170,47 +170,10 @@
   }
 }
 
-.custom-color-input {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background-color: var(--nav-menus-color);
-  padding: 10px 15px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  margin-bottom: 20px;
-}
-
-.custom-color-input label {
-  color: #fff;
-  margin-right: 10px;
-}
-
-#hex-color {
-  background: #000;
-  color: #fff;
-  border: 1px solid var(--border-color);
-  padding: 8px;
-  border-radius: 4px;
-  /* Sized by showColorField()'s size attribute, so a long colour name fits; the
-     floor is the hex's width. */
-  width: auto;
-  min-width: 110px;
-  max-width: 100%;
+/* a picked colour's hex digits in the title's message, at the title's own size */
+.color-popup-hex {
   font-family: 'Monaco', monospace;
-  font-size: 18px;
-  text-transform: uppercase;
-  text-align: center;
-}
-
-/* showing a colour's name: only the forced caps come off; monospace makes size exact */
-#hex-color.color-name-shown {
-  text-transform: none;
-}
-
-#hex-color:focus {
-  outline: none;
-  border-color: #fff;
+  font-size: inherit;
 }
 
 .color-popup-actions {

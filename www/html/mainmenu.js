@@ -39,8 +39,8 @@ export default class MainMenu {
   // the colour row, and the picker it opens
   static COLOR_ROW_ID = 'menu-theme-color';
   static COLOR_ROW_ICON = 'fad fa-tint';
-  static COLOR_ROW_NAME = 'Site Color';
-  static COLOR_PROMPT_NAME = 'Site';
+  static COLOR_ROW_NAME = 'Appearance';
+  static COLOR_PROMPT_NAME = 'Set Site ' + MainMenu.COLOR_ROW_NAME;
 
   // BT.601 weights, for a colour's brightness as the eye reads it
   static LUMA_RED = 299;

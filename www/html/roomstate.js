@@ -7,6 +7,9 @@
 // every REFRESH_INTERVAL seconds, hideRoomState() stops, destroy() ends the instance. Each
 // read hands onHvac the reply's HVAC field ({ running, sensor, reply }), or null when the
 // read failed. refreshSoon() reads again shortly after something was picked in a menu.
+// A read, or a device in it, that did not answer is read again READ_ATTEMPTS times in
+// all before it is shown: until then its icons keep what they showed and nothing is
+// reported.
 
 import { sendCmd, REFRESH_INTERVAL, statusIcon, allStatusIcons, showStatusIcon,
   idleStatusIcon, isOfflineReply } from './utils.js';
@@ -31,6 +34,13 @@ function deviceIconState(device) {
 // last, the reads are REFRESH_INTERVAL seconds apart again.
 const QUICK_REFRESH_DELAYS = [1, 2, 5];
 
+// How many reads in a row must go unanswered (a device timed out or not reachable, or
+// the whole request) before the failure is shown: the first ones are quiet, the icons
+// keeping their last state, and the last turns them red and shows the popup.
+const READ_ATTEMPTS = 3;
+// the seconds from a read that went unanswered to the one that tries again
+const RETRY_DELAY = 2;
+
 export default class RoomStateManager {
 
   constructor(onHvac, roomRoute) {
@@ -49,6 +59,26 @@ export default class RoomStateManager {
     // how many of the quick reads after a menu pick have begun; all of them while no
     // quick run is under way
     this.quickReadsBegun = QUICK_REFRESH_DELAYS.length;
+    // how many reads in a row the whole request has gone unanswered
+    this.unansweredRequests = 0;
+    // device id -> how many reads in a row the device has gone unanswered
+    this.unansweredDevices = new Map();
+    // true while a read that went unanswered is still to be tried again, so the next
+    // read is booked RETRY_DELAY seconds ahead
+    this.retryPending = false;
+  }
+
+  // forgets every unanswered read counted so far (a room switch, the refresh stopping)
+  forgetUnanswered() {
+    this.unansweredRequests = 0;
+    this.unansweredDevices.clear();
+    this.retryPending = false;
+  }
+
+  // is the read being counted now the last try, the one whose failure is shown:
+  // isLastAttempt(3) -> true with READ_ATTEMPTS 3
+  isLastAttempt(unansweredCount) {
+    return unansweredCount >= READ_ATTEMPTS;
   }
 
   // is this answer overtaken: torn down, or a newer request (a room switch)
@@ -64,19 +94,32 @@ export default class RoomStateManager {
     this.isRunning = true;
     const gen = ++this.requestGen;
     const roomRoute = this.roomRoute();
-    // a failed request shows its popup, unless this run of failures has shown one
-    const resp = await sendCmd(roomRoute, 'status', '', { quiet: this.failureShown });
+    // a failed request shows its popup on its last try, unless this run of failures
+    // has shown one
+    const attemptNumber = this.unansweredRequests - -1;
+    const lastAttempt = this.isLastAttempt(attemptNumber);
+    const quietRequest = this.failureShown || !lastAttempt;
+    const resp = await sendCmd(roomRoute, 'status', '', { quiet: quietRequest });
     // isRunning belongs to whoever replaced this request
     if (this.stale(gen)) {
       return;
     }
     if (resp === null) {
+      this.unansweredRequests = attemptNumber;
+      if (!lastAttempt) {
+        // tried again soon, the icons and the HVAC button left as they are
+        this.retryPending = true;
+        this.armRefresh();
+        return;
+      }
       this.failureShown = true;
       this.showHvac(null);
       this.showReadFailure();
       this.hideRoomState();
       return;
     }
+    this.unansweredRequests = 0;
+    this.retryPending = false;
     this.showHvac(resp.HVAC);
     // a room turned away from while it was read has no icons on the page
     if (roomRoute === this.roomRoute()) {
@@ -97,21 +140,29 @@ export default class RoomStateManager {
   // Paints the status icons on the page from the room's devices, the reply's array:
   // [{ id: 'floor-lamp', name: 'Floor Lamp', value: '1', status: true }]. A device with
   // no icon on the page paints nothing, and an icon no device answered for turns red,
-  // as its button names a device the room's status does not have. Every failure of the
-  // read is then reported together (reportFailures()).
+  // as its button names a device the room's status does not have. A device that did
+  // not answer (timed out, not reachable) keeps its icon as it was until it has gone
+  // unanswered READ_ATTEMPTS reads in a row (deviceAwaitsRetry()). Every failure of
+  // the read is then reported together (reportFailures()).
   showDevices(roomRoute, devices) {
     const unansweredIcons = new Set(allStatusIcons());
     const failedDevices = [];
+    let retryPending = false;
     let deviceList = [];
     if (Array.isArray(devices)) {
       deviceList = devices;
     }
     deviceList.forEach(device => {
       const iconState = deviceIconState(device);
+      const icon = statusIcon(device.id);
+      if (this.deviceAwaitsRetry(device, iconState)) {
+        retryPending = true;
+        unansweredIcons.delete(icon);
+        return;
+      }
       if (iconState === 'error') {
         failedDevices.push({ name: device.name, reason: String(device.value) });
       }
-      const icon = statusIcon(device.id);
       if (icon) {
         showStatusIcon(icon, iconState);
         unansweredIcons.delete(icon);
@@ -121,17 +172,40 @@ export default class RoomStateManager {
       showStatusIcon(icon, 'error');
       failedDevices.push({ name: icon.id, reason: 'no such device in the room\'s status' });
     });
-    this.reportFailures(roomRoute, failedDevices);
+    this.retryPending = retryPending;
+    this.reportFailures(roomRoute, failedDevices, retryPending);
+  }
+
+  // Counts a device's read and answers true while one that did not answer is still to
+  // be tried again, so its icon is left alone and nothing is reported for it; a device
+  // that answered, or failed some other way, starts its count over.
+  // deviceAwaitsRetry({ id: 'floor-lamp', value: 'commonAPIRequest exception: …' }, 'error')
+  // -> true on its 1st and 2nd read in a row, false on its 3rd
+  deviceAwaitsRetry(device, iconState) {
+    const unanswered = iconState === 'error' && isOfflineReply(device.value);
+    if (!unanswered) {
+      this.unansweredDevices.delete(device.id);
+      return false;
+    }
+    let unansweredCount = 1;
+    if (this.unansweredDevices.has(device.id)) {
+      unansweredCount = this.unansweredDevices.get(device.id) - -1;
+    }
+    this.unansweredDevices.set(device.id, unansweredCount);
+    return !this.isLastAttempt(unansweredCount);
   }
 
   // Reports a read's failed devices, [{ name: 'Floor Lamp', reason: 'commonAPIRequest
   // exception: …' }], in one popup: Not connected when none of them answered the API,
   // otherwise an exception with each device's reason. A run of reads with failures
   // shows the popup once, for the first, and the rest only keep their icons red; a
-  // read with no failure ends the run.
-  reportFailures(roomRoute, failedDevices) {
+  // read with no failure, and no device still to be tried again (retryPending), ends
+  // the run.
+  reportFailures(roomRoute, failedDevices, retryPending) {
     if (failedDevices.length === 0) {
-      this.failureShown = false;
+      if (!retryPending) {
+        this.failureShown = false;
+      }
       return;
     }
     if (this.failureShown) {
@@ -165,10 +239,14 @@ export default class RoomStateManager {
   }
 
   // the seconds until the next read: the quick run's next delay while one is under
-  // way, otherwise REFRESH_INTERVAL
+  // way, RETRY_DELAY while an unanswered read is to be tried again, otherwise
+  // REFRESH_INTERVAL
   nextRefreshDelay() {
     if (this.quickRunUnderWay()) {
       return QUICK_REFRESH_DELAYS[this.quickReadsBegun];
+    }
+    if (this.retryPending) {
+      return RETRY_DELAY;
     }
     return REFRESH_INTERVAL;
   }
@@ -207,16 +285,19 @@ export default class RoomStateManager {
   async restartRoomState() {
     this.stopRoomStateTimer();
     this.endQuickRun();
+    this.forgetUnanswered();
     await this.showRoomState();
   }
 
   // Stops refreshing, marking every reading as no longer current: each icon holds its
-  // last state with the idle hatch over it, and an error keeps its red. A read still on
+  // last state, turned mostly transparent, and an error keeps its red. A read still on
   // its way is dropped, or its answer would paint the icons as live and start the
-  // refresh again. A quick run under way ends with it.
+  // refresh again. A quick run under way ends with it, as do the tries of a read that
+  // went unanswered.
   hideRoomState() {
     this.stopRoomStateTimer();
     this.endQuickRun();
+    this.forgetUnanswered();
     this.requestGen++;
     allStatusIcons().forEach(icon => idleStatusIcon(icon));
   }

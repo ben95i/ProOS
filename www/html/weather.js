@@ -214,7 +214,7 @@ export default class WeatherWidget {
   }
 
   // Places the drop-down under the icon, which ends the bar, so the menu ends level
-  // with the bar's right edge, as the room status menu does; then shows it.
+  // with the bar's right edge; then shows it.
   _placeDropdown() {
     const rect = this.container.getBoundingClientRect();
     const barRect = this.container.closest('.topnav').getBoundingClientRect();

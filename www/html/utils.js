@@ -768,7 +768,7 @@ const STATUS_ICON_STATES = {
   off: 'status-off',
   error: 'status-error'
 };
-// over a state: the hatch of a reading that is no longer current
+// with a state: a reading that is no longer current, its dot mostly transparent
 const STATUS_ICON_IDLE_CLASS = 'status-idle';
 
 // A status icon's element id: statusIconId('floor-lamp') -> 'status-icon-floor-lamp'
@@ -815,8 +815,8 @@ export function showStatusIcon(icon, state) {
   icon.classList.add(STATUS_ICON_STATES[state]);
 }
 
-// Marks a status icon's reading as no longer current: its last state with the idle
-// hatch over it, so it is not mistaken for live. An error keeps its plain red.
+// Marks a status icon's reading as no longer current: its last state turned mostly
+// transparent, so it is not mistaken for live. An error keeps its plain red.
 export function idleStatusIcon(icon) {
   if (icon.classList.contains(STATUS_ICON_STATES.error)) {
     return;

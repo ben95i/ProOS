@@ -1,6 +1,6 @@
 /* Automate: device status icons, the small dots in a button's upper right corner
-   (statusIconsTemplate() in utils.js, painted by roomstate.js). Nothing here moves or
-   fades: an icon changes at once as its reading lands. */
+   (statusIconsTemplate() in utils.js, painted by roomstate.js). Nothing here is
+   animated: an icon changes at once as its reading lands. */
 
 /* A button's icons, in its upper right corner; a .button is the box they are placed
    in. A press goes through them to the button. */
@@ -12,6 +12,8 @@
   --status-icon-rim:
     0 0 0 1px rgba(255, 255, 255, 0.35),
     0 0 0 2px rgba(0, 0, 0, 0.4);
+  /* how much of a dot is left once its reading is no longer current */
+  --status-idle-opacity: 0.3;
   position: absolute;
   top: 7px;
   right: 7px;
@@ -31,8 +33,7 @@
 /* a dot with a state has the rim */
 .status-icon.status-on,
 .status-icon.status-off,
-.status-icon.status-error,
-.status-icon.status-idle {
+.status-icon.status-error {
   box-shadow: var(--status-icon-rim);
 }
 
@@ -50,8 +51,7 @@
 
 .status-icons--split:has(.status-on),
 .status-icons--split:has(.status-off),
-.status-icons--split:has(.status-error),
-.status-icons--split:has(.status-idle) {
+.status-icons--split:has(.status-error) {
   box-shadow: var(--status-icon-rim);
 }
 
@@ -76,22 +76,20 @@
   background-color: var(--red-ind);
 }
 
-/* Refresh stopped: the last state with a hatch over it, so it is not mistaken for
-   live. The hatch has a dark and a light line per cell, so it reads on any state's
-   colour. */
+/* Refresh stopped: the dot, rim included, turns mostly transparent, so the button shows
+   through it and its last state is not mistaken for live. An error is never idle
+   (idleStatusIcon()), so it keeps its full red, and a dot with nothing read yet stays
+   undrawn. */
 .status-icon.status-idle {
-  background-image: repeating-linear-gradient(
-    45deg,
-    rgba(0, 0, 0, 0.7) 0px,
-    rgba(0, 0, 0, 0.7) 1.5px,
-    rgba(255, 255, 255, 0.7) 1.5px,
-    rgba(255, 255, 255, 0.7) 2.5px,
-    transparent 2.5px,
-    transparent 4px
-  );
+  opacity: var(--status-idle-opacity);
 }
 
-/* nothing read yet: the global orange, dimmed */
-.status-icon.status-idle:not(.status-on):not(.status-off) {
-  background-color: color-mix(in srgb, var(--orange-ind) 40%, transparent);
+/* A split dot whose halves are both idle fades as one, rim included; with one half
+   still shown in full (an error), only the idle half fades. */
+.status-icons--split:not(:has(.status-icon:not(.status-idle))) {
+  opacity: var(--status-idle-opacity);
+}
+
+.status-icons--split:not(:has(.status-icon:not(.status-idle))) .status-icon.status-idle {
+  opacity: 1;
 }

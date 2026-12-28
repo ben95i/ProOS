@@ -171,9 +171,9 @@ export function destroyActiveSwitches() {
 //// drawing a menu ////
 
 // Draws a menu from HOST|TYPE|NAME rows, or HOST|TYPE|NAME|ICON for a row with an icon
-// before its label. MenuScroll false is for redrawing a menu already on screen (its
-// scroll step measures a fixed menu against the page offset, walking the page down).
-export function drawMenu(data, menuId, { MenuScroll = true } = {}) {
+// before its label, then brings the menu into view (scrollMenuIntoView()).
+// drawMenu('lr-inputs-usb|grnind|USB', 'lr-inputs')
+export function drawMenu(data, menuId) {
   removeDynMenus();
   if (data === null || data === undefined) {
     // the request that came back empty has already reported why
@@ -212,9 +212,6 @@ export function drawMenu(data, menuId, { MenuScroll = true } = {}) {
     fragment.appendChild(rowElement);
   }
   menuElement.appendChild(fragment);
-  if (MenuScroll === false) {
-    return;
-  }
   scrollMenuIntoView(menuElement);
 }
 
@@ -723,7 +720,7 @@ export function inputMenuRows(target, selectedCode, choices, selectedIndicator =
 //// device menus ////
 
 // Opens a dropdown and fills it from fetchRows(), unless another menu took over meanwhile.
-function fillDropdown(menuId, fetchRows, drawConfig) {
+function fillDropdown(menuId, fetchRows) {
   if (!openDropdown(menuId)) {
     return;
   }
@@ -732,7 +729,7 @@ function fillDropdown(menuId, fetchRows, drawConfig) {
     if (!menuRequestCurrent(token)) {
       return;
     }
-    drawMenu(data, menuId, drawConfig);
+    drawMenu(data, menuId);
   });
 }
 
