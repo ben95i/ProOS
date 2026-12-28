@@ -1,12 +1,11 @@
 //// Automate REST API ////
 // by Ben Provenzano III //
 //
-// The app, its file routes and the routes of every module, all under /api:
-//   GET  /api/read?file=&folder=  a saved file or a command's output (ram/store/), or one of
-//                                 the page's edit locks (folder=locks), as JSON text
-//   POST /api/write?file=&folder= writes a saved file or an edit lock (text/plain body)
-//   GET  /api/<room>/…, /api/scenes/…, /api/weather, /api/sitelookup
-//                                 the command routes (controller.js; on a Pi, rpi/controller.js)
+// The app and the routes of every module, all under /api:
+//   GET  /api/<room>/…, /api/scenes/…, /api/weather, /api/sitelookup, and the page's files,
+//   GET  /api/read and POST /api/write
+//                                 the command routes (controller.js; on a Pi, rpi/controller.js,
+//                                 which has the module's own routes and no file routes)
 //   GET  /api/leds/…              the LED pixels (ledparser.js; on a Pi, rpi/ledparser.js)
 //   GET  /api/camera/<name>       live camera stream (camstream.js)
 //   GET  /api/svrcmd?cmd=&out=    a server command, its output streamed (svrcmd.js)
@@ -14,10 +13,7 @@
 //   GET  /api/sysinfo             this device's OS, CPU, memory and uptime (sysinfo.js)
 
 const os = require('os');
-const path = require('path');
 const express = require('express');
-const { readFileSync, writeFile } = require('fs');
-const { query } = require('express-validator');
 const { registerCommandRoutes } = require('./controller');
 const { registerLedRoutes } = require('./ledparser');
 const { registerUploadRoutes } = require('./upload');
@@ -30,88 +26,15 @@ const { registerUpsRoutes } = require('./ups');
 const { registerPveStatusRoutes } = require('./pvestatus');
 const { registerSvrCmdRoutes } = require('./svrcmd');
 const { registerSysinfoRoutes } = require('./sysinfo');
-const { STORE_DIR, LOCKS_DIR } = require('./ramdisk');
-const { API_TEXT_PATTERN, badRequest } = require('./apiroutes');
 
 const app = express();
 
+// a JSON body, up to what /api/write takes (controller.js)
 app.use(express.json({ limit: '5mb' }));
 
 const hostname = os.hostname();
 const httpPort = 3000;
-const maxReadSize = 256 * 256;
-// files the page writes but /api/read never answers: the passphrases the host's jobs
-// read (the backup drives' key, the Archive's gocryptfs passfile)
-const UNREADABLE_FILES = ['bkppwd', 'fusearch'];
 
-// The page reads and writes only the RAM disk's store/ (saved state and command output,
-// the default) and, in locks/, its own edit locks, never a host script's lock.
-const STORE_FOLDER = 'store';
-const LOCKS_FOLDER = 'locks';
-const PAGE_LOCK_FILES = ['bookmarks', 'lists'];
-
-// A file the page may reach, or null when it may not:
-// pagePath('lists') -> /var/www/html/ram/store/lists.txt
-// pagePath('lists', 'locks') -> /var/www/html/ram/locks/lists.txt
-// pagePath('bkpjob', 'locks') -> null
-const pagePath = (filename, folder = STORE_FOLDER) => {
-    if (filename.includes('..')) throw new Error('directory traversal attempt blocked');
-    let folderPath = null;
-    if (folder === STORE_FOLDER) {
-        folderPath = STORE_DIR;
-    } else if (folder === LOCKS_FOLDER && PAGE_LOCK_FILES.includes(filename)) {
-        folderPath = LOCKS_DIR;
-    }
-    if (folderPath === null) {
-        return null;
-    }
-    return path.join(folderPath, `${filename}.txt`);
-};
-
-app.get('/api/read', [
-    query('file').notEmpty().matches(API_TEXT_PATTERN),
-    query('folder').optional().matches(API_TEXT_PATTERN)
-], (req, res) => {
-    try {
-        if (badRequest(req, res)) return;
-        const fileArg = req.query.file;
-        const filePath = pagePath(fileArg, req.query.folder);
-        // anything the page may reach but a passphrase
-        const isPassphrase = UNREADABLE_FILES.includes(fileArg);
-        if (filePath === null || isPassphrase) {
-            return res.status(404).json(`no readable file ${fileArg}`);
-        }
-        const file = readFileSync(filePath, 'utf8');
-        res.status(200).json(file.slice(-maxReadSize));
-    } catch (err) {
-        res.status(500).json(`internal server error: ${err.message}`);
-    }
-});
-
-app.post('/api/write', express.text({ type: '*/*', limit: '5mb' }), [
-    query('file').notEmpty().matches(API_TEXT_PATTERN),
-    query('folder').optional().matches(API_TEXT_PATTERN)
-], (req, res) => {
-    try {
-        if (badRequest(req, res)) return;
-        const filePath = pagePath(req.query.file, req.query.folder);
-        if (filePath === null) {
-            return res.status(404).json(`no writable file ${req.query.file}`);
-        }
-        let body = req.body;
-        if (typeof body !== 'string') {
-            body = JSON.stringify(req.body);
-        }
-        writeFile(filePath, body || '', (err) => {
-            if (err) return res.status(500).json(`write failed: ${err.message}`);
-            res.status(200).end();
-        });
-    } catch (err) {
-        res.status(500).json(`internal server error: ${err.message}`);
-    }
-});
-
-app.use(express.json({ limit: '1mb' }));
 registerCommandRoutes(app);
 registerLedRoutes(app);
 registerUploadRoutes(app);

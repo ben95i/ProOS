@@ -1,6 +1,6 @@
 /* Automate: device status icons, the small dots in a button's upper right corner
-   (statusIconsTemplate() in utils.js, painted by roomstate.js). Nothing here is
-   animated: an icon changes at once as its reading lands. */
+   (statusIconsTemplate() in utils.js, painted by roomstate.js). An icon changes at once
+   as its reading lands, and only a player's pulses, while it is starting. */
 
 /* A button's icons, in its upper right corner; a .button is the box they are placed
    in. A press goes through them to the button. */
@@ -74,6 +74,58 @@
 
 .status-icon.status-error {
   background-color: var(--red-ind);
+}
+
+/* A player's icon (statusKind 'playback', STATUS_ICON_KINDS in utils.js): in the dot's
+   place and at its size, a solid green play while on (playing), the play pulsing while
+   starting, and nothing while off (stopped). The play is a glyph the icon holds. An
+   error is the red dot, as any icon's, and with nothing read yet no glyph is drawn. */
+.status-icon--playback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* a glyph as tall as the dot is wide (main.css sizes every element's text, so the size
+   is set on the glyph itself) */
+.status-icon--playback > i {
+  display: none;
+  font-size: var(--status-icon-size);
+  line-height: 1;
+  /* the dot's rim, round a glyph: a dark edge so it reads on any theme colour */
+  text-shadow:
+    0 0 1px rgba(0, 0, 0, 0.7),
+    0 0 2px rgba(0, 0, 0, 0.4);
+}
+
+/* but for an error, the glyph is the icon: no dot behind it and no rim */
+.status-icon--playback.status-on,
+.status-icon--playback.status-off,
+.status-icon--playback.status-starting {
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.status-icon--playback.status-on > .status-icon__play,
+.status-icon--playback.status-starting > .status-icon__play {
+  display: block;
+  color: var(--green-ind);
+}
+
+/* Starting, the glyph pulses until the player plays. The glyph fades, not the icon,
+   so an idle icon's own fade still shows through it. */
+.status-icon--playback.status-starting > .status-icon__play {
+  animation: status-icon-pulse 1s ease-in-out infinite;
+}
+
+@keyframes status-icon-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.2;
+  }
 }
 
 /* Refresh stopped: the dot, rim included, turns mostly transparent, so the button shows

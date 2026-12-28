@@ -141,7 +141,7 @@
   margin-top: 5px;
 }
 
-/* While a window is open (body.window-active, set by winstack.js) the grid fades to
+/* While a window is open (body.window-active, set by windows.js) the grid fades to
    --main-dim, the theme colour darkened, so the window reads as the one in use. The
    palette the buttons and outlines draw from is mixed again here from that colour, so
    every face, wall and edge follows; the buttons' own transitions carry the change,

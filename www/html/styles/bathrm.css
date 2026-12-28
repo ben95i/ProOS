@@ -6,7 +6,7 @@
 /* #bthr__prompt is a settings window (.settings_win, main.css): centred on whole pixels,
    as wide as its three buttons. */
 
-/* the log or sensor read-out: the HVAC Setup window's width (thermo.css: its 416px of
+/* the log or sensor read-out: the HVAC Setup window's width (hvac.css: its 416px of
    panels, 10px padding and 1px border each side), never wider than the screen, with that
    window's 10px from its edge to the box. bthrShowPanel() holds it at the height the
    settings had, and the read-out fills what the title leaves. */

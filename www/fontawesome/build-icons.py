@@ -39,6 +39,8 @@ DEFAULT_SITE_DIR = os.path.join(os.path.dirname(KIT_DIR), 'html')
 KIT_CSS = os.path.join(KIT_DIR, 'css', 'all.min.css')
 OUT_CSS_NAME = os.path.join('styles', 'icons.min.css')
 OUT_FONT_DIR_NAME = 'fonts'
+# the site's folders of modules, read for icon names along with main.js in its root
+MODULE_DIR_NAMES = ('core', 'apps', 'rooms')
 
 # the kit's font styles: class name -> family, weight and the font built for it
 ICON_STYLES = {
@@ -68,6 +70,8 @@ EXIT_FAILED = 2
 def used_classes(site_dir):
     """Every fa-* class the site's sources name, with the style classes it uses."""
     sources = glob.glob(os.path.join(site_dir, '*.js'))
+    for module_dir_name in MODULE_DIR_NAMES:
+        sources += glob.glob(os.path.join(site_dir, module_dir_name, '*.js'))
     sources += glob.glob(os.path.join(site_dir, 'styles', '*.css'))
     sources.append(os.path.join(site_dir, 'index.html'))
     names = set()

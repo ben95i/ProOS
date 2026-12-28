@@ -12,18 +12,27 @@
 //   /api/<room>/<device>/<command>     a device command (livingrm.js, bedrm.js, bathrm.js)
 //   /api/weather                       the weather widget's reading (weather.js)
 //   /api/sitelookup?url=<base64>       a page's title and favicon (sitelookup.js)
+// and the page's files, the two routes that are not command routes:
+//   GET  /api/read?file=&folder=       a file in the RAM disk's store/, or an edit lock
+//   POST /api/write?file=&folder=      writes one
 // <room> is livingrm, bedrm or bathrm, as the room's module is named. The LED routes
 // are ledparser.js's. runServerCommand() starts a host command for /api/svrcmd.
-// A Pi installs rpi/controller.js over this file, with the same two exports.
+// A Pi installs rpi/controller.js over this file, with the same two exports; it has no
+// file routes, as a Pi's page reads and writes no files.
 
-const { registerCommandRoute, queryText, UnknownCommandError } = require('./apiroutes');
+const path = require('path');
+const express = require('express');
+const { readFileSync, writeFile } = require('fs');
+const { query } = require('express-validator');
+const { registerCommandRoute, queryText, UnknownCommandError,
+    API_TEXT_PATTERN, badRequest } = require('./apiroutes');
 const { sharedRoomStatus, forgetRoomStatus, hasCommand } = require('./rooms');
 const { LIVINGRM_ROOM, registerLivingrmRoutes, thermostatState } = require('./livingrm');
 const { BEDRM_ROOM, registerBedrmRoutes } = require('./bedrm');
 const { BATHRM_ROOM, registerBathrmRoutes } = require('./bathrm');
 const { runSiteLookup } = require('./sitelookup');
 const { runWeatherWidget } = require('./weather');
-const { triggerCommand } = require('./ramdisk');
+const { triggerCommand, STORE_DIR, LOCKS_DIR } = require('./ramdisk');
 
 // the command only a Pi runs (rpi/controller.js), refused here
 const WIFI_JOIN_COMMAND = 'wifijoin';
@@ -72,6 +81,88 @@ async function readWeather() {
     }
 }
 
+// the most of a file /api/read answers, its end
+const maxReadSize = 256 * 256;
+// files the page writes but /api/read never answers: the passphrases the host's jobs
+// read (the backup drives' key, the Archive's gocryptfs passfile)
+const UNREADABLE_FILES = ['bkppwd', 'fusearch'];
+
+// The page reads and writes only the RAM disk's store/ (saved state and command output,
+// the default) and, in locks/, its own edit locks, never a host script's lock.
+const STORE_FOLDER = 'store';
+const LOCKS_FOLDER = 'locks';
+const PAGE_LOCK_FILES = ['bookmarks', 'lists'];
+
+// A file the page may reach, or null when it may not:
+// pagePath('lists') -> /var/www/html/ram/store/lists.txt
+// pagePath('lists', 'locks') -> /var/www/html/ram/locks/lists.txt
+// pagePath('bkpjob', 'locks') -> null
+const pagePath = (filename, folder = STORE_FOLDER) => {
+    if (filename.includes('..')) throw new Error('directory traversal attempt blocked');
+    let folderPath = null;
+    if (folder === STORE_FOLDER) {
+        folderPath = STORE_DIR;
+    } else if (folder === LOCKS_FOLDER && PAGE_LOCK_FILES.includes(filename)) {
+        folderPath = LOCKS_DIR;
+    }
+    if (folderPath === null) {
+        return null;
+    }
+    return path.join(folderPath, `${filename}.txt`);
+};
+
+/**
+ * Adds the page's file routes to the app:
+ *   GET  /api/read?file=&folder=   a saved file or a command's output (ram/store/), or one
+ *                                  of the page's edit locks (folder=locks), as JSON text
+ *   POST /api/write?file=&folder=  writes a saved file or an edit lock (text/plain body)
+ * @param {object} app - the express app
+ */
+function registerFileRoutes(app) {
+    app.get('/api/read', [
+        query('file').notEmpty().matches(API_TEXT_PATTERN),
+        query('folder').optional().matches(API_TEXT_PATTERN)
+    ], (req, res) => {
+        try {
+            if (badRequest(req, res)) return;
+            const fileArg = req.query.file;
+            const filePath = pagePath(fileArg, req.query.folder);
+            // anything the page may reach but a passphrase
+            const isPassphrase = UNREADABLE_FILES.includes(fileArg);
+            if (filePath === null || isPassphrase) {
+                return res.status(404).json(`no readable file ${fileArg}`);
+            }
+            const file = readFileSync(filePath, 'utf8');
+            res.status(200).json(file.slice(-maxReadSize));
+        } catch (err) {
+            res.status(500).json(`internal server error: ${err.message}`);
+        }
+    });
+
+    app.post('/api/write', express.text({ type: '*/*', limit: '5mb' }), [
+        query('file').notEmpty().matches(API_TEXT_PATTERN),
+        query('folder').optional().matches(API_TEXT_PATTERN)
+    ], (req, res) => {
+        try {
+            if (badRequest(req, res)) return;
+            const filePath = pagePath(req.query.file, req.query.folder);
+            if (filePath === null) {
+                return res.status(404).json(`no writable file ${req.query.file}`);
+            }
+            let body = req.body;
+            if (typeof body !== 'string') {
+                body = JSON.stringify(req.body);
+            }
+            writeFile(filePath, body || '', (err) => {
+                if (err) return res.status(500).json(`write failed: ${err.message}`);
+                res.status(200).end();
+            });
+        } catch (err) {
+            res.status(500).json(`internal server error: ${err.message}`);
+        }
+    });
+}
+
 /**
  * Adds every server command route to the app (listed at the top of the file).
  * Every route but a room's status drops the shared room statuses first, as the
@@ -79,6 +170,7 @@ async function readWeather() {
  * @param {object} app - the express app
  */
 function registerCommandRoutes(app) {
+    registerFileRoutes(app);
     ROOMS.forEach(room => registerRoomRoutes(app, room));
     registerLivingrmRoutes(app);
     registerBedrmRoutes(app);

@@ -8,10 +8,12 @@
 //   GET /api/bedrm/pc/<command>[?value=]  the bedroom PC (ping, wake-on-LAN, sleep) and
 //                                         its display (power, brightness)
 //   GET /api/bedrm/amp/<command>          the amp, through the Bedroom Pi's own routes
-// and the relax sounds on the Bedroom Pi:
-//   GET /api/bedrm/relax/menu             the sounds as menu rows
-//   GET /api/bedrm/relax/play?sound=      plays one and sleeps the PC with its display
+// and the relax sounds on the Bedroom Pi, which the page lists itself (RELAX_SOUNDS in
+// html/core/opts.js):
+//   GET /api/bedrm/relax/play?sound=      plays one in a loop and, once it plays, sleeps
+//                                         the PC with its display: "OK", or why not
 //   GET /api/bedrm/relax/stop             stops it
+// What plays is the room status's relax device (bedroomStatus()).
 // controller.js adds the room's status (/api/bedrm/status) and scenes
 // (/api/bedrm/scenes/<scene>) from BEDRM_ROOM. An unknown command answers
 // "brXmit: invalid command".
@@ -320,17 +322,22 @@ const sendAmpCommand = tableDevice(AMP_ROUTES, INVALID_COMMAND, route =>
 
 //// relax sounds ////
 
-// The sounds as menu rows, "<command>|relaxmenu|<name>" (brpi/config/custom.js)
-async function relaxMenu() {
-    return await callPiRoute(DEVICE_ADDRESSES.brpi, 'relax/menu', null, '');
-}
+// the Bedroom Pi's answer to a relax play or stop that worked
+const RELAX_OK = 'OK';
+// How long the Bedroom Pi is given to answer a play (in ms): it reads the sound's file
+// from the files server, switches the amp over serial and waits for its player to run
+const RELAX_PLAY_LIMIT = 8000;
 
-// Plays a sound and sleeps the PC with its display, without waiting: playRelax('rain') -> "OK"
-function playRelax(sound) {
-    return startScene([
-        callPiRoute(DEVICE_ADDRESSES.brpi, 'relax/play', { sound: sound }),
-        sendPcCommand("brpcoff")
-    ]);
+// Plays a sound on the Bedroom Pi (brpi/config/custom.js) and answers the Pi's answer:
+// "OK", or why the sound does not play. Once it plays, the PC is put to sleep with
+// its display, without waiting for it. playRelax('rain') -> "OK"
+async function playRelax(sound) {
+    const piAnswer = await callPiRoute(DEVICE_ADDRESSES.brpi, 'relax/play', { sound: sound }, '',
+        RELAX_PLAY_LIMIT);
+    if (piAnswer === RELAX_OK) {
+        startScene([sendPcCommand("brpcoff")]);
+    }
+    return piAnswer;
 }
 
 // Stops the sound playing: stopRelax() -> "OK"
@@ -338,16 +345,23 @@ async function stopRelax() {
     return await callPiRoute(DEVICE_ADDRESSES.brpi, 'relax/stop', null, '');
 }
 
+// What the Bedroom Pi's player does, for the room status: "1~rain" playing, "0" stopped,
+// "starting~rain" on its way to playing
+async function relaxStatus() {
+    return await callPiRoute(DEVICE_ADDRESSES.brpi, 'relax/status', null, '');
+}
+
 //// status and scenes ////
 
 // Reads every bedroom device at once and answers { devices }, each device under the
 // id its button on the page names (html/bedrm.js).
 async function bedroomStatus() {
-    const [bedhub, amblight, bedtv, amp] = await Promise.all([
+    const [bedhub, amblight, bedtv, amp, relax] = await Promise.all([
         bedroomHubStatus(),
         sendBedCommand("bed_leds_sts"),
         sendPcCommand("brpc"),
-        sendAmpCommand("ampstate")
+        sendAmpCommand("ampstate"),
+        relaxStatus()
     ]);
     const room = new RoomManager();
     room.addDevice('ambient', 'Ambient Light', amblight);
@@ -356,6 +370,7 @@ async function bedroomStatus() {
     room.addDevice('retropi', 'RetroPi TV', bedhub.retropi);
     room.addDevice('tv', 'Bedroom TV', bedtv);
     room.addDevice('macs', 'Vintage Macs', bedhub.brmacs);
+    room.addPlayer('relax', 'Relax Sounds', relax);
     return room.getData();
 }
 
@@ -394,12 +409,18 @@ const BEDRM_ROOM = {
     scenes: BEDRM_SCENES
 };
 
-// Adds a relax route, which drops the shared room statuses as every command does:
+// Adds a relax route, which drops the shared room statuses as every command does, and
+// again once the Bedroom Pi has answered, as a status read meanwhile says the player is
+// still starting:
 // registerRelaxRoute(app, 'stop', () => stopRelax())
 function registerRelaxRoute(app, action, answerRequest) {
-    registerCommandRoute(app, `/api/${ROOM_ROUTE}/relax/${action}`, request => {
+    registerCommandRoute(app, `/api/${ROOM_ROUTE}/relax/${action}`, async request => {
         forgetRoomStatus();
-        return answerRequest(request);
+        try {
+            return await answerRequest(request);
+        } finally {
+            forgetRoomStatus();
+        }
     });
 }
 
@@ -409,7 +430,6 @@ function registerBedrmRoutes(app) {
     registerDeviceRoute(app, ROOM_ROUTE, 'bed', sendBedCommand);
     registerDeviceRoute(app, ROOM_ROUTE, 'pc', sendPcCommand);
     registerDeviceRoute(app, ROOM_ROUTE, 'amp', sendAmpCommand);
-    registerRelaxRoute(app, 'menu', () => relaxMenu());
     registerRelaxRoute(app, 'play', request => playRelax(queryText(request, 'sound')));
     registerRelaxRoute(app, 'stop', () => stopRelax());
 }

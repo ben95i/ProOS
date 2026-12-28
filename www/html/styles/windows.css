@@ -1,4 +1,4 @@
-/* Automate: what the server windows share (winkit.js). The window frame (.server_win)
+/* Automate: what the server windows share (windows.js). The window frame (.server_win)
    is the VMs / UPS / Disks / Status windows' column: the backup wizard's width, as tall
    as its parts up to the space a prompt window may take (.prompt_win, main.css), past
    which the body scrolls, every space --win-gap. Under the title sit the window's parts
@@ -38,7 +38,7 @@
   text-align: left;
 }
 
-/* the LAN Scanner's round indicator (winkit.js indicatorMarkup): green ok, yellow and
+/* the LAN Scanner's round indicator (windows.js indicatorMarkup): green ok, yellow and
    red with a ! inside */
 .win-ind {
   display: inline-flex;
@@ -133,7 +133,7 @@
   color: var(--win-sub-color);
 }
 
-/* a tile's small bar (winkit.js miniBarMarkup), filled to its percent in the theme
+/* a tile's small bar (windows.js miniBarMarkup), filled to its percent in the theme
    colour, or green, yellow or red by its fill class */
 .win-minibar {
   position: relative;

@@ -1,9 +1,9 @@
 // Automate - the API's lists, read once from opts.json beside this file when
-// the API starts: the LED hosts, the effects Shuffle picks from, the relax
-// sounds and the LAN Scanner's tracked hosts. A change to opts.json takes a
-// restart of the API, which every deploy does. A list missing from the file,
-// or not a list, is empty and logged, so the rest of the API still starts; a
-// file that cannot be read leaves every list empty.
+// the API starts: the LED hosts, the effects Shuffle picks from and the LAN
+// Scanner's tracked hosts. A change to opts.json takes a restart of the API,
+// which every deploy does. A list missing from the file, or not a list, is
+// empty and logged, so the rest of the API still starts; a file that cannot
+// be read leaves every list empty.
 
 const fs = require('fs');
 const path = require('path');
@@ -82,8 +82,6 @@ module.exports = {
     LED_HOSTS: pairList(OPTIONS, 'ledHosts', 'url'),
     // the effects Shuffle picks from: ['miami', ...]
     LED_SHUFFLE: nameList(OPTIONS, 'ledShuffle'),
-    // the bedroom Pi's relax sounds: [{ command, name }]
-    RELAX_SOUNDS: pairList(OPTIONS, 'relaxSounds', 'command'),
     // the hosts every LAN scan lists, up or down: ['ledwall.home', ...]
     TRACKED_HOSTS: nameList(OPTIONS, 'trackedHosts')
 };

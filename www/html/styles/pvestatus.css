@@ -39,7 +39,7 @@
   width: 132px;
 }
 
-/* Proxmox's stacked logo (img/logos/proxmox-stacked.svg), the column's width */
+/* Proxmox's stacked logo (img/proxmox.svg), the column's width */
 .pvestatus__logo {
   display: block;
   width: 100%;

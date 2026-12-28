@@ -2,43 +2,43 @@
 // through one delegated click listener, and owns the page-level windows and teardown.
 // by Ben Provenzano III
 
-import { classDisplay, cleanString, base64URLSafeEncode, sendCmd, isNumeric,
+import { sendCmd, isNumeric,
   TIMEOUT_INTERVAL, setDisplayById, menuRow, registerListeners,
   dispatchRegisteredListener, gridButtonTemplate, closeButtonTemplate, dropdownButtonTemplate,
-  GoToExtPage, onDemandModule, singleFlight, windowTitleTemplate, setWindowTitle } from './utils.js';
-import { clearVolumePopupTimer } from './volctrl.js';
-import { clearPopupTimer, installErrorHandlers } from './error.js';
-import { installViewportScale } from './viewport.js';
-import { installWindowStack } from './winstack.js';
-import { LED_PI, SITE_NAME, PAGE_NAME, HOME_PAGE_URL, EXT_PAGES } from './opts.js';
+  GoToExtPage, onDemandModule, singleFlight } from './core/utils.js';
+import { clearVolumePopupTimer } from './core/volctrl.js';
+import { clearPopupTimer, installErrorHandlers } from './core/error.js';
+import { installWindowStack } from './core/windows.js';
+import { LED_PI, SITE_NAME, PAGE_NAME, HOME_PAGE_URL, EXT_PAGES } from './core/opts.js';
 import { configureMenus, removeDropdowns, openDropdown, drawMenu,
   destroyActiveSwitches, beginMenuRequest, menuRequestCurrent,
-  showLedEffectMenu, showPowerMenu, sendLeds, SLIDER_ICONS, reportStatusPick } from './dropdowns.js';
-import { LIVING_ROOM_CONFIG } from './livingrm.js';
-import { BEDROOM_CONFIG } from './bedrm.js';
-import { BATHROOM_CONFIG, closeBathroomSettings } from './bathrm.js';
+  showLedEffectMenu, showPowerMenu, sendLeds, SLIDER_ICONS, reportStatusPick } from './core/dropdowns.js';
+import { textScrollTemplate, openTextScroll } from './apps/txtscroll.js';
+import { LIVING_ROOM_CONFIG } from './rooms/livingrm.js';
+import { BEDROOM_CONFIG } from './rooms/bedrm.js';
+import { BATHROOM_CONFIG, closeBathroomSettings } from './rooms/bathrm.js';
 import { serverOptionsTemplate, openServerOptions, closeServerWindows,
   loadLanScanner, loadBackupWizard, loadVmsWindow, loadDisksWindow, loadUpsWindow,
-  loadPveStatusWindow } from './server.js';
-import RoomStateManager from './roomstate.js';
-import RoomSwipe, { roomCubeTemplate } from './roomswipe.js';
-import AnimatedBackground from './stars.js';
-import MainMenu from './mainmenu.js';
-import WeatherWidget from './weather.js';
-import { WiFiNavIcon } from './wifistatus.js';
+  loadPveStatusWindow } from './apps/server.js';
+import RoomStateManager from './rooms/roomstate.js';
+import RoomSwipe, { roomCubeTemplate } from './rooms/roomswipe.js';
+import AnimatedBackground from './core/stars.js';
+import MainMenu from './core/mainmenu.js';
+import WeatherWidget from './apps/weather.js';
+import { WiFiNavIcon } from './apps/wifistatus.js';
 
 // The feature windows, loaded by their first use. A server page loads them once it is idle
 // (preloadFeatureWindows()), so a press does not wait on the network; a Pi loads only what
 // it opens.
-const loadThermo = onDemandModule(() => import('./thermo.js'), 'the temperature window');
-const loadPixels = onDemandModule(() => import('./pixels.js'), 'the Pixels window');
-const loadColorPrompt = onDemandModule(() => import('./colorprompt.js'), 'the colour picker');
-const loadLists = onDemandModule(() => import('./lists.js'), 'the lists window');
-const loadBookmarks = onDemandModule(() => import('./bookmarks.js'), 'the bookmarks menu');
-const loadCamera = onDemandModule(() => import('./camera.js'), 'the camera window');
+const loadHvac = onDemandModule(() => import('./rooms/hvac.js'), 'the temperature window');
+const loadPixels = onDemandModule(() => import('./apps/pixels.js'), 'the Pixels window');
+const loadColorPrompt = onDemandModule(() => import('./core/colorprompt.js'), 'the colour picker');
+const loadLists = onDemandModule(() => import('./apps/lists.js'), 'the lists window');
+const loadBookmarks = onDemandModule(() => import('./apps/bookmarks.js'), 'the bookmarks menu');
+const loadCamera = onDemandModule(() => import('./apps/camera.js'), 'the camera window');
 // a Pi's Wi-Fi selector, opened by its top bar icon; never on the server page
-const loadWiFiSelector = onDemandModule(() => import('./wifisel.js'), 'the Wi-Fi selector');
-const SERVER_PRELOADS = [loadThermo, loadPixels, loadColorPrompt, loadLists, loadBookmarks, loadCamera,
+const loadWiFiSelector = onDemandModule(() => import('./apps/wifisel.js'), 'the Wi-Fi selector');
+const SERVER_PRELOADS = [loadHvac, loadPixels, loadColorPrompt, loadLists, loadBookmarks, loadCamera,
   loadLanScanner, loadBackupWizard, loadVmsWindow, loadDisksWindow, loadUpsWindow,
   loadPveStatusWindow];
 // the longest a server page waits for an idle moment before preloading them
@@ -82,7 +82,7 @@ window.App = {
   cameraView: null,
   colorPrompt: null,
   bathroomSettings: null,
-  thermoWindow: null,
+  hvacWindow: null,
   pixelsWindow: null,
   lanScanner: null,
   backupWizard: null,
@@ -94,11 +94,67 @@ window.App = {
   activeSwitches: [],
   dynMenuNodes: [],
   sysModel: null,
-  activityTimeout: null,
-  ledScrollData: [
-    '00FF00', '8x8', '12.0'
-  ]
+  activityTimeout: null
 };
+
+// The page's scale on phones and tablets. A mobile browser lays the page out at the width
+// its viewport tag names, then scales that width to the screen, so the width chosen here
+// is the page's scale. A desktop browser ignores the tag and shows the page at its own size.
+// The narrowest the page is laid out, in CSS px: the three-button groups (465px) and a
+// margin. A screen with fewer points across (a phone) shows this width edge to edge when
+// held upright. The viewport tag in index.html names the same width, so an upright phone
+// starts at its scale.
+const MOBILE_PAGE_WIDTH = 490;
+// A screen with at least that many points across (a tablet): one CSS px per point.
+const NATIVE_VIEWPORT = 'width=device-width, initial-scale=1, shrink-to-fit=no';
+
+// The viewport tag's content for this screen, as it is held now. The scale is the
+// screen's short side over MOBILE_PAGE_WIDTH, and stays the same when the device turns.
+// A 390 x 844 phone: 'width=490, …' upright, 'width=1060, …' sideways. Null while the
+// browser reports no screen size (0 x 0, as a page loaded out of view can be), which
+// would work out as a width of NaN. iOS keeps screen.width and screen.height as they are
+// upright, so the screen's own orientation says whether it is held sideways; a browser
+// without one is laid out as upright.
+function viewportContent() {
+  const shortSide = Math.min(window.screen.width, window.screen.height);
+  const longSide = Math.max(window.screen.width, window.screen.height);
+  const screenSizeKnown = Number.isFinite(shortSide) && Number.isFinite(longSide) && shortSide > 0;
+  if (!screenSizeKnown) {
+    return null;
+  }
+  if (shortSide >= MOBILE_PAGE_WIDTH) {
+    return NATIVE_VIEWPORT;
+  }
+  const pageScale = shortSide / MOBILE_PAGE_WIDTH;
+  const screenOrientation = window.screen.orientation;
+  let screenWidth = shortSide;
+  if (screenOrientation && screenOrientation.type.startsWith('landscape')) {
+    screenWidth = longSide;
+  }
+  const layoutWidth = Math.round(screenWidth / pageScale);
+  return `width=${layoutWidth}, shrink-to-fit=no`;
+}
+
+// Writes the viewport tag when its content has to change, and leaves it as it is while
+// the screen size is not known. The content comes from the screen alone, never from the
+// page's own size, so the resize it causes changes nothing.
+function applyViewport() {
+  const viewportTag = document.querySelector('meta[name="viewport"]');
+  const content = viewportContent();
+  if (content === null) {
+    return;
+  }
+  if (viewportTag.getAttribute('content') !== content) {
+    viewportTag.setAttribute('content', content);
+  }
+}
+
+// Sets the page's scale for this device and keeps it as the device is turned (a turn
+// resizes the page). Called once, before the page is drawn.
+function installViewportScale() {
+  applyViewport();
+  window.addEventListener('resize', applyViewport);
+}
 
 // while the page is first drawn, main.css turns every transition off (see holdTransitions)
 const PAGE_LOADING_CLASS = 'page-loading';
@@ -315,9 +371,9 @@ function activityBegin() {
   if (App.roomStateManager) {
     App.roomStateManager.showRoomState();
   }
-  const thermoModule = loadThermo.loaded();
-  if (thermoModule) {
-    thermoModule.resumeThermoRefresh();
+  const hvacModule = loadHvac.loaded();
+  if (hvacModule) {
+    hvacModule.resumeHvacRefresh();
   }
   const vmsModule = loadVmsWindow.loaded();
   if (vmsModule) {
@@ -330,9 +386,9 @@ function activityStop() {
   if (App.roomStateManager) {
     App.roomStateManager.hideRoomState();
   }
-  const thermoModule = loadThermo.loaded();
-  if (thermoModule) {
-    thermoModule.pauseThermoRefresh();
+  const hvacModule = loadHvac.loaded();
+  if (hvacModule) {
+    hvacModule.pauseHvacRefresh();
   }
   const vmsModule = loadVmsWindow.loaded();
   if (vmsModule) {
@@ -756,87 +812,11 @@ function onRoomStatusHvac(hvac) {
 
 // the temperature / humidity button
 async function openTemperatureWindow() {
-  const thermoModule = await loadThermo();
-  if (thermoModule) {
-    thermoModule.openThermoWindow(climateRoomConfigs());
+  const hvacModule = await loadHvac();
+  if (hvacModule) {
+    hvacModule.openHvacWindow(climateRoomConfigs());
   }
 }
-
-// the text scroller's menus: [row id suffix, label, the value a row sets]
-const TEXT_SCROLL_COLORS = [['1', 'Green', '00FF00'], ['2', 'Red', 'FF0000'], ['3', 'Blue', '0000FF'],
-  ['4', 'Orange', 'FFA500'], ['5', 'Purple', 'A020F0'], ['6', 'Yellow', 'FFCC00'], ['7', 'White', 'FFFFFF']];
-const TEXT_SCROLL_FONTS = [['8x8', 'Large', '8x8'], ['5x7', 'Small', '5x7'], ['3x5', 'Narrow', '3x5']];
-const TEXT_SCROLL_SPEEDS = [['slowest', 'Slowest', '3.0'], ['slow', 'Slow', '9.0'], ['normal', 'Normal', '12.0'],
-  ['fast', 'Fast', '15.0'], ['fastest', 'Fastest', '20.0']];
-const TEXT_SCROLL_BUTTON_CLASS = 'button__sml';
-
-// one of the text scroller's three small menu buttons, with its rows
-function textScrollMenuTemplate(name, label, rowPrefix, rows) {
-  let rowsMarkup = '';
-  rows.forEach(([suffix, rowLabel]) => {
-    rowsMarkup += `<a id="${rowPrefix}-${suffix}"> ${rowLabel}</a>`;
-  });
-  return dropdownButtonTemplate({
-    buttonId: `btn-menu-textscroll${name}`,
-    label: label,
-    buttonClass: TEXT_SCROLL_BUTTON_CLASS,
-    menuId: `textscroll${name}-menu`,
-    menuClass: 'dd-button',
-    menuContent: rowsMarkup
-  });
-}
-
-// the handlers for one text scroller menu, whose rows set field `field` of ledScrollData
-function textScrollMenuListeners(name, rowPrefix, rows, field) {
-  const listeners = { [`btn-menu-textscroll${name}`]: () => openDropdown(`textscroll${name}-menu`) };
-  rows.forEach(([suffix, , value]) => {
-    listeners[`${rowPrefix}-${suffix}`] = () => setTextScrollField(field, value);
-  });
-  return listeners;
-}
-
-// the LED text scroller window (server + LED Pi)
-function textScrollTemplate(f) {
-  if (!f.isLedCapable) return '';
-  return `
-<div>
-  <div class="textscroll__prompt prompt_win">
-    ${windowTitleTemplate({
-      titleId: 'textScrollTitle',
-      icon: 'fad fa-text',
-      text: 'Textscroll',
-      trailing: '<i class="textscroll__dot" id="textScrollDot"></i>'
-    })}
-    <textarea class="scroll-bar-style" id="textScrollBox" spellcheck="false"></textarea>
-    ${textScrollMenuTemplate('color', 'Colors', 'btn-tscolor', TEXT_SCROLL_COLORS)}
-    ${textScrollMenuTemplate('font', 'Font', 'btn-tsfont', TEXT_SCROLL_FONTS)}
-    ${textScrollMenuTemplate('speed', 'Speed', 'btn-tsspeed', TEXT_SCROLL_SPEEDS)}
-    ${closeButtonTemplate({
-      buttonId: 'btn-ts-close',
-      onClose: () => closeTextScroll(),
-      buttonClass: TEXT_SCROLL_BUTTON_CLASS
-    })}
-    ${gridButtonTemplate({
-      buttonId: 'btn-ts-clear',
-      icon: 'fad fa-trash-alt',
-      buttonClass: TEXT_SCROLL_BUTTON_CLASS
-    })}
-    ${gridButtonTemplate({
-      buttonId: 'btn-ts-send',
-      icon: 'fad fa-upload',
-      buttonClass: TEXT_SCROLL_BUTTON_CLASS
-    })}
-  </div>
-</div>`;
-}
-registerListeners({
-  ...textScrollMenuListeners('color', 'btn-tscolor', TEXT_SCROLL_COLORS, 0),
-  ...textScrollMenuListeners('font', 'btn-tsfont', TEXT_SCROLL_FONTS, 1),
-  ...textScrollMenuListeners('speed', 'btn-tsspeed', TEXT_SCROLL_SPEEDS, 2),
-  'btn-ts-clear':             () => clearLEDsMessage(),
-  'btn-ts-send':              () => sendTextScroll()
-});
-
 // the camera window, on the page from the start; CameraView fills and shows it
 function cameraPopupTemplate() {
   return `
@@ -867,73 +847,7 @@ registerListeners({
   'btn-cam-fullscreen': () => App.cameraView.toggleFullscreen()
 });
 
-/////// LEDScroll ///////
 
-// writes the scroller's font and speed into its title, and its colour into the dot after
-// them: "TEXTSCROLL · 8X8 · 12.0X ●"
-function setTextScrollTitle() {
-  const title = document.getElementById('textScrollTitle');
-  const [color, font, speed] = App.ledScrollData;
-  setWindowTitle(title, `Textscroll · ${font} · ${speed}x`);
-  document.getElementById('textScrollDot').style.backgroundColor = '#' + color;
-}
-
-// empties the scroller's box
-function clearTextScrollBox() {
-  const textbox = document.getElementById('textScrollBox');
-  textbox.placeholder = "Enter message";
-  textbox.value = '';
-}
-
-// opens the scroller
-function openTextScroll() {
-  classDisplay("textscroll__prompt", "block");
-  clearTextScrollBox();
-  setTextScrollTitle();
-}
-
-// closes the scroller
-function closeTextScroll() {
-  classDisplay("textscroll__prompt", "none");
-  clearTextScrollBox();
-  removeDropdowns();
-}
-
-// empties the box and stops the LEDs
-function clearLEDsMessage() {
-  clearTextScrollBox();
-  sendLeds('stop');
-}
-
-// a menu row: sets one of colour, font, speed
-function setTextScrollField(field, value) {
-  App.ledScrollData[field] = value;
-  setTextScrollTitle();
-}
-
-// sends the box's text to the LEDs as base64 of message|color|font|speed
-function sendTextScroll() {
-  const textbox = document.getElementById('textScrollBox');
-  const message = cleanString(textbox.value.replaceAll("|", "-"));
-  if (message === null || message == "") {
-    textbox.placeholder = "Message cannot be empty";
-    return;
-  }
-  textbox.placeholder = "Sending message..";
-  textbox.value = '';
-  const [color, font, speed] = App.ledScrollData;
-  const commands = `${message}|${color}|${font}|${speed}`;
-  sendLeds('textscroll', base64URLSafeEncode(commands)).then((data) => {
-    if (data === null || data == "") {
-      textbox.placeholder = "Error sending message!";
-    } else {
-      textbox.placeholder = "Message sent";
-    }
-    setTimeout(function() {
-      textbox.value = message;
-    }, 1000);
-  });
-}
 
 //// Lists Window ////
 
@@ -1031,9 +945,9 @@ App.destroyAll = function() {
   endService('colorPrompt', 'destroy');
   closeBathroomSettings();
   // not loaded means not open
-  const thermoModule = loadThermo.loaded();
-  if (thermoModule) {
-    thermoModule.closeThermoWindow();
+  const hvacModule = loadHvac.loaded();
+  if (hvacModule) {
+    hvacModule.closeHvacWindow();
   }
   const pixelsModule = loadPixels.loaded();
   if (pixelsModule) {

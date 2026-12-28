@@ -68,7 +68,7 @@
 }
 
 /* dropdown menu content: the z-index lifts a menu over the rest of its window; a
-   menu outside a window is given its place by winstack.js, as the windows are */
+   menu outside a window is given its place by windows.js, as the windows are */
 .dd-content {
   display: none;
   border-radius: 5px;

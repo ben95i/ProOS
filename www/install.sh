@@ -4,7 +4,7 @@
 ##   bash install.sh /tmp/config/nodeapi /opt/nodeapi /var/www/html
 ##
 ## Run by automate/config/installer.sh and rpi/config/installer.sh once the site has been
-## copied into the site folder (and, on a Pi, its opts.js edited). Three steps:
+## copied into the site folder (and, on a Pi, its core/opts.js edited). Three steps:
 ##   1. Node API: every new or changed file in the staged API folder is copied into the
 ##      installed one, and an installed file the staged folder no longer has is deleted,
 ##      so the installed API always matches the deploy. Left alone in the installed folder:
@@ -203,8 +203,9 @@ INSTALL_API_DEPENDENCIES() {
   echo "$packageChecksum" > "$hashFile"
 }
 
-## Minifies the site's root *.js (all but opts.js, which stays as written so an installer
-## can rewrite its lines with sed) and styles/*.css in place, reusing the cached output of
+## Minifies the site's *.js, main.js and the modules in its core, apps and rooms folders
+## (all but core/opts.js, which stays as written so an installer can rewrite its lines
+## with sed), and styles/*.css in place, reusing the cached output of
 ## each file unchanged since the last deploy, and prints a table of what it compressed,
 ## failed on or dropped from the cache:
 ##   MINIFY_SITE
@@ -226,7 +227,8 @@ MINIFY_SITE() {
 
   echo "Compressing website components."
 
-  for minFile in "$siteDir"/styles/*.css "$siteDir"/*.js; do
+  for minFile in "$siteDir"/styles/*.css "$siteDir"/*.js "$siteDir"/core/*.js \
+                 "$siteDir"/apps/*.js "$siteDir"/rooms/*.js; do
     [ -e "$minFile" ] || continue
     case "$minFile" in *.min.js|*.min.css|*/"$CSS_COMBINED"|*/opts.js) continue ;; esac
 
@@ -286,7 +288,8 @@ MINIFY_SITE() {
 
   # Anything still in the backup but no longer in the deploy has been removed:
   # drop its stored source and minified copy, and report the size that went away.
-  for oldFile in "$MIN_SRCDIR"/styles/*.css "$MIN_SRCDIR"/*.js; do
+  for oldFile in "$MIN_SRCDIR"/styles/*.css "$MIN_SRCDIR"/*.js "$MIN_SRCDIR"/core/*.js \
+                 "$MIN_SRCDIR"/apps/*.js "$MIN_SRCDIR"/rooms/*.js; do
     [ -e "$oldFile" ] || continue
     minName="${oldFile#"$MIN_SRCDIR"/}"
     [ -e "$siteDir/$minName" ] && continue
@@ -377,6 +380,9 @@ if [ -f "$siteDir/index.html" ]; then
   COMBINE_STYLESHEETS
   chown -R "$WWW_NAME":"$WWW_GROUP" "$siteDir"/styles/*.css
   chown -R "$WWW_NAME":"$WWW_GROUP" "$siteDir"/*.js
+  chown -R "$WWW_NAME":"$WWW_GROUP" "$siteDir"/core/*.js
+  chown -R "$WWW_NAME":"$WWW_GROUP" "$siteDir"/apps/*.js
+  chown -R "$WWW_NAME":"$WWW_GROUP" "$siteDir"/rooms/*.js
 else
   echo "No website in $siteDir, nothing minified."
   installStatus=1

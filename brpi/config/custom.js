@@ -2,14 +2,13 @@
 //
 // The Bedroom Pi's routes (registerCustomRoutes, at the end): the amp on /dev/ttyUSB0,
 // the bedroom hub on /dev/ttyAMA0 (both through ztermcom, one FIFO queue), the relax
-// sounds (relaxrun.sh) and the activity LED, flashed on every request. The installer
-// copies this file over rpi/custom.js.
+// sounds (an mpv this API starts and stops itself) and the activity LED, flashed on
+// every request. The installer copies this file over rpi/custom.js.
 
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
+const path = require('path');
 const util = require('util');
 const execFileAsync = util.promisify(execFile);
-// the relax sounds, as opts.json lists them: [{ command, name }]
-const { RELAX_SOUNDS } = require('./options');
 const { registerCommandRoute, queryText } = require('./apiroutes');
 
 const PROCESS_TIMEOUT = 4500;
@@ -22,16 +21,44 @@ const LED_PIN = 12; // GPIO LED
 const LED_FLASH_TIME = 80; // in (ms)
 let isLEDflashing = false;
 
-const SUDO = '/usr/bin/sudo';
 const ZTERM = '/usr/bin/ztermcom';
 
-const RELAX_CMD = '/opt/rpi/relaxrun.sh';
-const RELAX_MENU_TAG = 'relaxmenu';
-const RELAX_ACTIVE_TAG = 'relaxactive';
-const RELAX_STOP_ROW = 'stop|relaxstop|Stop';
+// the relax sounds' player, and the program that reads a sound's length
+const MPV = '/usr/bin/mpv';
+const FFPROBE = '/usr/bin/ffprobe';
+// where the sounds are, on the files server's Media share (autofs): the sound "rain-2"
+// is the file Rain-2.mp3
+const RELAX_SOUND_FOLDER = '/mnt/smb/Media/Sounds/Relaxation';
+const RELAX_SOUND_EXTENSION = '.mp3';
+// what a sound's name may hold, so it names a file in that folder and nothing else
+const RELAX_SOUND_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+// each pass of a sound fades in and out over this long (in seconds)
+const RELAX_FADE_SECONDS = 3;
+// a player still running this long after its start counts as playing (in ms)
+const RELAX_START_SETTLE_MS = 500;
+// a player told to stop is killed once it has taken this long (in ms)
+const RELAX_STOP_LIMIT_MS = 2000;
+// how much of the player's last error output is kept for a failure's message
+const RELAX_ERROR_TEXT_MAX = 300;
+// /api/relax/status: "0" while nothing plays, and with the sound after a "~" ("1~rain")
+// "1" while it plays, and "starting" from a play being asked for until its player runs
+// (or fails)
+const RELAX_STOPPED = '0';
+const RELAX_PLAYING = '1';
+const RELAX_STARTING = 'starting';
+const RELAX_OK = 'OK';
 
-// Currently running relaxrun.sh command (arg2), or null when nothing is running.
-let relaxState = null;
+// The sound playing, or null: { sound: 'rain', player: its mpv process, exited: a
+// promise settled once the process has gone, errorText: the end of what it printed,
+// stopping: true once this API has told it to stop }.
+// It is set only while the process runs, so the status is never ahead of the player.
+let relaxPlaying = null;
+// the relax plays and stops, run one at a time in the order they were asked for
+let relaxQueue = Promise.resolve();
+// The play asked for last while it, or a play or stop before it, is still under way,
+// or null: { sound: 'rain' }. The status answers it ahead of relaxPlaying, and a stop
+// asked for after it ends it.
+let relaxStarting = null;
 
 const fifoQueue = [];
 let isQueueProcessing = false;
@@ -121,62 +148,181 @@ function hexToRgb(hex_in) {
   };
 }
 
-// --- relax menu / state -----------------------------------------------------
+//// relax sounds ////
 
-// Is cmd one of the relax sounds in opts.json? With none listed, playback is
-// not blocked on it.
-function isKnownRelaxCommand(cmd) {
-    if (RELAX_SOUNDS.length === 0) return true;
-    return RELAX_SOUNDS.some(sound => sound.command === cmd);
+// Resolves after a time: await wait(500)
+function wait(milliseconds) {
+    return new Promise(resolve => setTimeout(resolve, milliseconds));
 }
 
-// Stops relaxrun.sh and clears the tracked state. State is cleared on failure
-// too, so a bad/absent process can never leave the UI stuck showing "active".
-async function stopRelax() {
-    try {
-        await execFileAsync(SUDO, [RELAX_CMD, 'stop'], { timeout: PROCESS_TIMEOUT });
-        return { ok: true };
-    } catch (error) {
-        return { ok: false, error: error.message };
-    } finally {
-        relaxState = null;
-    }
-}
-
-// Enforces a single running instance: any existing sound is stopped first.
-async function startRelax(cmd) {
-    if (relaxState !== null) {
-        const stopped = await stopRelax();
-        if (!stopped.ok) {
-            return `Failed to stop running relaxrun: ${stopped.error}`;
+// Runs a relax play or stop once every one asked for before it has finished, and
+// answers what it answers, so a play and a stop never overlap. starting is the sound a
+// play starts ({ sound: 'rain' }), which the status says is starting from now until the
+// task has ended, or null for a stop, after which nothing is starting:
+// queueRelaxTask(() => stopRelaxPlayer(), null)
+function queueRelaxTask(relaxTask, starting) {
+    relaxStarting = starting;
+    const taskRun = relaxQueue.then(relaxTask).finally(() => {
+        // a later play's sound stays until that play ends
+        if (starting !== null && relaxStarting === starting) {
+            relaxStarting = null;
         }
-    }
+    });
+    // the queue itself never fails, or one failed task would stop every later one
+    relaxQueue = taskRun.catch(() => {});
+    return taskRun;
+}
+
+// A sound's file: relaxSoundFile('rain-2') -> '/mnt/smb/Media/Sounds/Relaxation/Rain-2.mp3'
+function relaxSoundFile(sound) {
+    const firstLetter = sound.charAt(0).toUpperCase();
+    const otherLetters = sound.slice(1);
+    return `${RELAX_SOUND_FOLDER}/${firstLetter}${otherLetters}${RELAX_SOUND_EXTENSION}`;
+}
+
+// Reads a sound file's length in seconds with ffprobe, which also shows the file is
+// there and readable. Throws with ffprobe's own reason (the file missing, the share
+// down). relaxSoundSeconds('/mnt/smb/Media/Sounds/Relaxation/Rain.mp3') -> 1802.4
+async function relaxSoundSeconds(soundFile) {
+    const probeArguments = [
+        '-v', 'error',
+        '-show_entries', 'format=duration',
+        '-of', 'csv=p=0',
+        soundFile
+    ];
+    let probeOutput = '';
     try {
-        const { stdout } = await execFileAsync(SUDO, [RELAX_CMD, cmd], { timeout: PROCESS_TIMEOUT });
-        relaxState = cmd;
-        return stdout;
+        const { stdout } = await execFileAsync(FFPROBE, probeArguments, { timeout: PROCESS_TIMEOUT });
+        probeOutput = stdout;
     } catch (error) {
-        relaxState = null; // not running
-        return `relaxrun failed: ${error.message}`;
+        const probeErrors = (typeof error.stderr === 'string' ? error.stderr : '').trim();
+        if (probeErrors !== '') {
+            throw new Error(probeErrors);
+        }
+        throw new Error(error.message);
     }
+    const seconds = Number.parseFloat(probeOutput);
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+        throw new Error('no length read from the file');
+    }
+    return seconds;
 }
 
-// COMMAND|relaxmenu|DISPLAY_NAME (or relaxactive for the running command).
-// When one of the menu commands is active, "stop|relaxstop|Stop" is prepended.
-function relaxDisplayMenu() {
-    if (RELAX_SOUNDS.length === 0) return 'no relax sounds in opts.json';
-    const lines = RELAX_SOUNDS.map(({ command, name }) =>
-        `${command}|${command === relaxState ? RELAX_ACTIVE_TAG : RELAX_MENU_TAG}|${name}`);
-    if (RELAX_SOUNDS.some(({ command }) => command === relaxState)) {
-        lines.unshift(RELAX_STOP_ROW);
+// The player's audio filter: every pass of the loop fades in over its first
+// RELAX_FADE_SECONDS and out over its last, so the loop's seam is silent. A sound too
+// short to hold both fades plays as it is ('').
+// relaxFadeFilter(1802.4) -> 'afade=in:start_time=0:duration=3,afade=out:start_time=1799.4:duration=3'
+function relaxFadeFilter(soundSeconds) {
+    const bothFadesSeconds = RELAX_FADE_SECONDS * 2;
+    if (soundSeconds <= bothFadesSeconds) {
+        return '';
     }
-    return lines.join('\n');
+    const fadeOutStart = soundSeconds - RELAX_FADE_SECONDS;
+    const fadeIn = `afade=in:start_time=0:duration=${RELAX_FADE_SECONDS}`;
+    const fadeOut = `afade=out:start_time=${fadeOutStart.toFixed(3)}:duration=${RELAX_FADE_SECONDS}`;
+    return `${fadeIn},${fadeOut}`;
 }
 
-// ---------------------------------------------------------------------------
+// Starts mpv looping a sound file and answers "OK" once it has run for
+// RELAX_START_SETTLE_MS, or why it did not (mpv missing, no audio device, a file it
+// cannot play). The player is relaxPlaying from its start until its process has gone,
+// whoever stopped it.
+// await startRelaxPlayer('rain', '/mnt/smb/Media/Sounds/Relaxation/Rain.mp3', 1802.4) -> "OK"
+async function startRelaxPlayer(sound, soundFile, soundSeconds) {
+    const playerArguments = ['--no-config', '--no-video', '--really-quiet', '--loop-file=inf'];
+    const fadeFilter = relaxFadeFilter(soundSeconds);
+    if (fadeFilter !== '') {
+        playerArguments.push(`--af=${fadeFilter}`);
+    }
+    playerArguments.push(soundFile);
+    let player = null;
+    try {
+        player = spawn(MPV, playerArguments, { stdio: ['ignore', 'ignore', 'pipe'] });
+    } catch (error) {
+        return `relax: the player did not start: ${error.message}`;
+    }
+    const playing = { sound: sound, player: player, exited: null, errorText: '', stopping: false };
+    // a player that could not start may have no error output to read
+    if (player.stderr) {
+        player.stderr.on('data', chunk => {
+            const errorText = playing.errorText + chunk.toString();
+            playing.errorText = errorText.slice(-RELAX_ERROR_TEXT_MAX);
+        });
+    }
+    playing.exited = new Promise(resolve => {
+        // a player that could not start gives 'error', one that ran 'close'; either
+        // way it is gone
+        const playerGone = (reason) => {
+            if (relaxPlaying === playing) {
+                relaxPlaying = null;
+            }
+            resolve(reason);
+        };
+        player.once('error', error => playerGone(error.message));
+        player.once('close', (exitCode, signal) => playerGone(`exit code ${exitCode}, signal ${signal}`));
+    });
+    relaxPlaying = playing;
+    // a player that stops on its own later (the share gone) is only logged; the status
+    // shows it stopped
+    playing.exited.then(reason => {
+        if (!playing.stopping) {
+            console.error(`relax: the ${sound} player stopped on its own: ${reason} ${playing.errorText.trim()}`);
+        }
+    });
+    const startOutcome = await Promise.race([
+        playing.exited.then(reason => ({ running: false, reason: reason })),
+        wait(RELAX_START_SETTLE_MS).then(() => ({ running: true }))
+    ]);
+    if (!startOutcome.running) {
+        const playerErrors = playing.errorText.trim();
+        return `relax: the player stopped at once (${startOutcome.reason}) ${playerErrors}`.trim();
+    }
+    return RELAX_OK;
+}
 
-const optAMode = async () => await ztermCom(USB_SERIAL, "02002");
-const coaxMode = async () => await ztermCom(USB_SERIAL, "02003");
+// Stops the sound playing and waits until its player has gone, killing one that does
+// not go in RELAX_STOP_LIMIT_MS. Answers true when a sound was playing. Run it through
+// queueRelaxTask(), never beside a play.
+async function stopRelaxPlayer() {
+    const playing = relaxPlaying;
+    if (playing === null) {
+        return false;
+    }
+    playing.stopping = true;
+    playing.player.kill('SIGTERM');
+    const wentInTime = await Promise.race([
+        playing.exited.then(() => true),
+        wait(RELAX_STOP_LIMIT_MS).then(() => false)
+    ]);
+    if (!wentInTime) {
+        playing.player.kill('SIGKILL');
+        await playing.exited;
+    }
+    return true;
+}
+
+// Stops the sound playing, in its turn after any play or stop under way, and leaves
+// the amp alone: await stopRelax() -> true when a sound was playing
+function stopRelax() {
+    return queueRelaxTask(() => stopRelaxPlayer(), null);
+}
+
+// What the player does now, for the bedroom's room status: "starting~rain" while a
+// play is under way, "1~rain" while a sound plays, or "0" with nothing playing
+function relaxStatus() {
+    if (relaxStarting !== null) {
+        return `${RELAX_STARTING}~${relaxStarting.sound}`;
+    }
+    if (relaxPlaying !== null) {
+        return `${RELAX_PLAYING}~${relaxPlaying.sound}`;
+    }
+    return RELAX_STOPPED;
+}
+
+//// amp ////
+
+const optAMode = async () => await ztermCom(USB_SERIAL, AMP_INPUT_CODES['opt-a']);
+const coaxMode = async () => await ztermCom(USB_SERIAL, AMP_INPUT_CODES['coaxial']);
 const powerStatus = async () => await decodeComResp(USB_SERIAL, "01005");
 const onLastInput = async () => await ztermCom(USB_SERIAL, "01001");
 
@@ -259,14 +405,20 @@ async function bedPowerLimit(percent) {
     return await ztermCom(HW_SERIAL, setCode);
 }
 
-// Turns the amp off and stops the relax sound: "OK", or why the sound did not stop
+// Turns the amp off and stops the relax sound: "OK"
 async function ampPowerOff() {
     await ztermCom(USB_SERIAL, "01002");
-    const stopped = await stopRelax();
-    if (!stopped.ok) {
-        return `Failed to stop relaxrun: ${stopped.error}`;
-    }
+    await stopRelax();
     return "OK";
+}
+
+// Switches the amp to an input and answers the amp's reply.
+async function selectAmpInput(input) {
+    const ampReply = await ztermCom(USB_SERIAL, AMP_INPUT_CODES[input]);
+    if (input !== 'coaxial') {
+        await stopRelax();
+    }
+    return ampReply;
 }
 
 // Turns the amp off (stopping the relax sound) when it is on, or on at its last
@@ -290,32 +442,45 @@ async function setBedColor(hexColor) {
     await ztermCom(HW_SERIAL, `14${padOctet(color.blue)}`);
 }
 
-// Plays a relax sound from opts.json, switching the amp to the coaxial input (or on
-// at it): playRelax('rain') -> relaxrun.sh's answer
-async function playRelax(sound) {
+// Plays a relax sound in a loop, in place of the one playing, with the amp switched to
+// the coaxial input (or turned on at it). The sound is the name of its file (the page
+// lists them, RELAX_SOUNDS in html/core/opts.js); nothing changes when it has no readable
+// file. playRelax('rain') -> "OK", or 'relax: cannot read Rain.mp3: …'
+function playRelax(sound) {
     const requested = String(sound || "").trim();
     if (!requested) {
         return "relax: no sound specified";
     }
-    if (!isKnownRelaxCommand(requested)) {
-        return `relax: unknown sound "${requested}"`;
+    if (!RELAX_SOUND_PATTERN.test(requested)) {
+        return `relax: invalid sound name "${requested}"`;
     }
-    if (await powerStatus() === "1") {
-        await coaxMode();
-    } else {
-        await ztermCom(USB_SERIAL, "01003");
-    }
-    return await startRelax(requested);
+    return queueRelaxTask(async () => {
+        const soundFile = relaxSoundFile(requested);
+        let soundSeconds = 0;
+        try {
+            soundSeconds = await relaxSoundSeconds(soundFile);
+        } catch (error) {
+            const fileName = path.basename(soundFile);
+            return `relax: cannot read ${fileName}: ${error.message}`;
+        }
+        if (await powerStatus() === "1") {
+            await coaxMode();
+        } else {
+            await ztermCom(USB_SERIAL, "01003");
+        }
+        await stopRelaxPlayer();
+        return await startRelaxPlayer(requested, soundFile, soundSeconds);
+    }, { sound: requested });
 }
 
-// Stops the relax sound and goes back to the first optical input: "OK"
+// Stops the relax sound and puts the amp back on the first optical input; with no
+// sound playing the amp is left as it is: "OK"
 async function stopRelaxSound() {
-    const stopped = await stopRelax();
-    if (!stopped.ok) {
-        return `Failed to stop relaxrun: ${stopped.error}`;
+    const wasPlaying = await stopRelax();
+    if (wasPlaying) {
+        await optAMode();
     }
-    await optAMode();
-    return "OK";
+    return RELAX_OK;
 }
 
 // Adds a route of this Pi; every request flashes the activity LED first:
@@ -332,7 +497,7 @@ function registerBedroomPiRoute(app, routePath, answerRequest) {
  *   /api/amp/power                       "1" on, "0" off
  *   /api/amp/power/on · /off · /toggle · /on-last-input
  *   /api/amp/input                       the live input's code
- *   /api/amp/input/<opt-a|opt-b|coaxial|aux>
+ *   /api/amp/input/<opt-a|opt-b|coaxial|aux>   any but coaxial stops the relax sound
  *   /api/amp/volume                      the volume
  *   /api/amp/volume/<up|down|mute>       the volume after
  *   /api/bed/leds/color?value=<RRGGBB>   the ambient lights' colour, on the bedroom hub
@@ -343,9 +508,10 @@ function registerBedroomPiRoute(app, routePath, answerRequest) {
  *   /api/bed/inputs/<1|2>/<tip|ring>     one input: 1 high, 0 low
  *   /api/bed/outputs/4/<tip|ring>        one output's state: 1 high, 0 low
  *   /api/bed/outputs/4/<tip|ring>/<high|low|toggle>   sets it
- *   /api/relax/menu                      the sounds as menu rows
- *   /api/relax/play?sound=<sound>        plays one
+ *   /api/relax/play?sound=<sound>        plays a sound in a loop: "OK", or why not
  *   /api/relax/stop                      stops it
+ *   /api/relax/status                    "1~<sound>" playing, "0" stopped,
+ *                                        "starting~<sound>" while a play is under way
  *   /api/serial/hub?code=<code>          a code to the bedroom hub (/dev/ttyAMA0)
  *   /api/serial/amp?code=<code>          a code to the amp (/dev/ttyUSB0)
  * @param {object} app - the express app
@@ -357,8 +523,8 @@ function registerCustomRoutes(app) {
     registerBedroomPiRoute(app, '/api/amp/power/toggle', () => ampPowerToggle());
     registerBedroomPiRoute(app, '/api/amp/power/on-last-input', () => onLastInput());
     registerBedroomPiRoute(app, '/api/amp/input', () => ztermCom(USB_SERIAL, "01006"));
-    Object.entries(AMP_INPUT_CODES).forEach(([input, code]) => {
-        registerBedroomPiRoute(app, `/api/amp/input/${input}`, () => ztermCom(USB_SERIAL, code));
+    Object.keys(AMP_INPUT_CODES).forEach(input => {
+        registerBedroomPiRoute(app, `/api/amp/input/${input}`, () => selectAmpInput(input));
     });
     registerBedroomPiRoute(app, '/api/amp/volume', () => ztermCom(USB_SERIAL, "01007"));
     Object.entries(AMP_VOLUME_CODES).forEach(([step, code]) => {
@@ -369,9 +535,9 @@ function registerCustomRoutes(app) {
         registerBedroomPiRoute(app, `/api/bed/${bedRoute}`, () => ztermCom(HW_SERIAL, code));
     });
     registerBedroomPiRoute(app, '/api/bed/leds/power-limit', request => bedPowerLimit(queryText(request, 'value')));
-    registerBedroomPiRoute(app, '/api/relax/menu', () => relaxDisplayMenu());
     registerBedroomPiRoute(app, '/api/relax/play', request => playRelax(queryText(request, 'sound')));
     registerBedroomPiRoute(app, '/api/relax/stop', () => stopRelaxSound());
+    registerBedroomPiRoute(app, '/api/relax/status', () => relaxStatus());
     registerBedroomPiRoute(app, '/api/serial/hub', request => ztermCom(HW_SERIAL, queryText(request, 'code')));
     registerBedroomPiRoute(app, '/api/serial/amp', request => ztermCom(USB_SERIAL, queryText(request, 'code')));
 }

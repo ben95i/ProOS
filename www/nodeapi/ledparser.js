@@ -46,7 +46,7 @@ const COLOR_ROUTE = "color";
 
 // what a host's /api/leds/status (rpi/ledparser.js) may answer
 const HOST_STATES = ["off", "active", "paused", "color"];
-const HOST_EFFECT_PATTERN = /^[A-Za-z0-9_-]+$/; // an effect name, as in LED_EFFECTS in html/opts.js
+const HOST_EFFECT_PATTERN = /^[A-Za-z0-9_-]+$/; // an effect name, as in LED_EFFECTS in html/core/opts.js
 const HOST_COLOR_PATTERN = /^[0-9A-F]{6}$/;
 const LEVEL_MAX = 255;
 const LEVEL_PATTERN = /^\d+$/;

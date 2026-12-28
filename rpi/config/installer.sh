@@ -249,6 +249,16 @@ fi
 rm -f /opt/rpi/effects/fcserver
 rm -f /opt/rpi/effects/fc.*.json
 
+## Relax Sounds (the Bedroom Pi's node API plays them itself now, brpi/config/custom.js)
+## A Pi deployed before keeps the loop's unit and its two scripts until this runs.
+if [ -e "/etc/systemd/system/rpi-relaxloop.service" ]; then
+  echo "Removing the relax sound loop service..."
+  systemctl stop rpi-relaxloop
+  rm -f /etc/systemd/system/rpi-relaxloop.service
+fi
+rm -f /opt/rpi/relaxrun.sh
+rm -f /opt/rpi/relaxloop.sh
+
 ## pixelserver sources split into modules of their own, deleted with their
 ## archived copies so none lingers beside the files that replaced it
 for retiredSource in opcutils.cpp opcutils.h colorutils.h pixeloutput.cpp; do
@@ -331,7 +341,7 @@ chmod -R g+rx /var/www/uploads
 chown -R "$WWW_NAME":"$WWW_GROUP" /var/www/uploads
 
 ## Set module name in website
-## PAGE_NAME in opts.js becomes the brand.txt name, escaped for a JS string, then for sed
+## PAGE_NAME in core/opts.js becomes the brand.txt name, escaped for a JS string, then for sed
 pageName="$MODNAME"
 if [ ! -e "$MODDIR/brand.txt" ]; then
   pageName="RaspberryPi"
@@ -341,9 +351,9 @@ jsName="${jsName//\'/\\\'}"
 sedName="${jsName//\\/\\\\}"
 sedName="${sedName//&/\\&}"
 sedName="${sedName//\//\\/}"
-sed -i "s/^export const PAGE_NAME = .*;\$/export const PAGE_NAME = '$sedName';/" "$WWWPATH/opts.js"
-if ! grep -q "^export const PAGE_NAME = '" "$WWWPATH/opts.js"; then
-  echo "Module name not set: no PAGE_NAME line in $WWWPATH/opts.js"
+sed -i "s/^export const PAGE_NAME = .*;\$/export const PAGE_NAME = '$sedName';/" "$WWWPATH/core/opts.js"
+if ! grep -q "^export const PAGE_NAME = '" "$WWWPATH/core/opts.js"; then
+  echo "Module name not set: no PAGE_NAME line in $WWWPATH/core/opts.js"
 fi
 
 ## Install the node API and minify the website
@@ -364,7 +374,6 @@ sh -c "echo \"$WWW_NAME ALL=(root) NOPASSWD:/etc/netmode.sh wifilist\" >> /etc/s
 sh -c "echo \"$WWW_NAME ALL=(root) NOPASSWD:/etc/netmode.sh wifistatus\" >> /etc/sudoers.d/www-perms"
 sh -c "echo \"$WWW_NAME ALL=(root) NOPASSWD:/etc/netmode.sh apd\" >> /etc/sudoers.d/www-perms"
 sh -c "echo \"$WWW_NAME ALL=(root) NOPASSWD:/usr/bin/systemd-cat -t netmode /etc/netmode.sh join\" >> /etc/sudoers.d/www-perms"
-sh -c "echo \"$WWW_NAME ALL=(root) NOPASSWD:/opt/rpi/relaxrun.sh\" >> /etc/sudoers.d/www-perms"
 chown root:root /etc/sudoers.d/www-perms
 chmod u=rwx,g=rx,o=rx /etc/sudoers.d/www-perms
 chmod u=r,g=r,o= /etc/sudoers.d/www-perms

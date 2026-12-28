@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <!-- The page's scale on a phone or tablet: laid out 490px wide and fitted to the screen,
-       as a phone held upright needs. viewport.js sets the width for a phone held sideways
+       as a phone held upright needs. main.js sets the width for a phone held sideways
        and for a tablet. A desktop browser ignores the tag. -->
   <meta name="viewport" content="width=490, shrink-to-fit=no"/>
   <link href="img/automate.png" rel="icon" type="image/x-icon">
@@ -30,7 +30,7 @@
   <link href="styles/camera.css" rel="stylesheet" type="text/css">
   <link href="styles/colorprompt.css" rel="stylesheet" type="text/css">
   <link href="styles/pixels.css" rel="stylesheet" type="text/css">
-  <link href="styles/thermo.css" rel="stylesheet" type="text/css">
+  <link href="styles/hvac.css" rel="stylesheet" type="text/css">
   <link href="styles/lanscan.css" rel="stylesheet" type="text/css">
   <link href="styles/wifisel.css" rel="stylesheet" type="text/css">
   <link href="styles/backup.css" rel="stylesheet" type="text/css">
@@ -52,24 +52,24 @@
   <link rel="preload" href="fonts/fa-duotone.woff2" as="font" type="font/woff2" crossorigin>
   <!-- What main.js imports at load, asked for at once rather than one import level at a
        time. The feature windows load on demand. -->
-  <link rel="modulepreload" href="utils.js">
-  <link rel="modulepreload" href="error.js">
-  <link rel="modulepreload" href="opts.js">
-  <link rel="modulepreload" href="viewport.js">
-  <link rel="modulepreload" href="winstack.js">
-  <link rel="modulepreload" href="volctrl.js">
-  <link rel="modulepreload" href="dropdowns.js">
-  <link rel="modulepreload" href="switch.js">
-  <link rel="modulepreload" href="livingrm.js">
-  <link rel="modulepreload" href="bedrm.js">
-  <link rel="modulepreload" href="bathrm.js">
-  <link rel="modulepreload" href="server.js">
-  <link rel="modulepreload" href="upload.js">
-  <link rel="modulepreload" href="roomstate.js">
-  <link rel="modulepreload" href="roomswipe.js">
-  <link rel="modulepreload" href="stars.js">
-  <link rel="modulepreload" href="mainmenu.js">
-  <link rel="modulepreload" href="weather.js">
+  <link rel="modulepreload" href="core/utils.js">
+  <link rel="modulepreload" href="core/error.js">
+  <link rel="modulepreload" href="core/opts.js">
+  <link rel="modulepreload" href="core/windows.js">
+  <link rel="modulepreload" href="core/volctrl.js">
+  <link rel="modulepreload" href="core/dropdowns.js">
+  <link rel="modulepreload" href="apps/txtscroll.js">
+  <link rel="modulepreload" href="core/switch.js">
+  <link rel="modulepreload" href="rooms/livingrm.js">
+  <link rel="modulepreload" href="rooms/bedrm.js">
+  <link rel="modulepreload" href="rooms/bathrm.js">
+  <link rel="modulepreload" href="apps/server.js">
+  <link rel="modulepreload" href="apps/upload.js">
+  <link rel="modulepreload" href="rooms/roomstate.js">
+  <link rel="modulepreload" href="rooms/roomswipe.js">
+  <link rel="modulepreload" href="core/stars.js">
+  <link rel="modulepreload" href="core/mainmenu.js">
+  <link rel="modulepreload" href="apps/weather.js">
   <script type="module" src="main.js"></script>
 </head>
 <body class="scroll-bar-style" ontouchstart="">

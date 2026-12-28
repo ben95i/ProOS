@@ -124,11 +124,12 @@ function extractResponse(text, delimiter) {
     return unescaped.substring(first + 1);
 }
 
-// Asks a device's URL and answers its text, or the failure as text:
+// Asks a device's URL and answers its text, or the failure as text, giving up after
+// answerLimit ms (PROCESS_TIMEOUT unless given):
 // commonAPIRequest('http://192.168.1.18:4000/api?4,,0~') -> "1~128"
-async function commonAPIRequest(address, delimiter = '') {
+async function commonAPIRequest(address, delimiter = '', answerLimit = PROCESS_TIMEOUT) {
     try {
-        const response = await fetch(address, { signal: AbortSignal.timeout(PROCESS_TIMEOUT) });
+        const response = await fetch(address, { signal: AbortSignal.timeout(answerLimit) });
         if (!response.ok) {
             return "commonAPIRequest: invalid response";
         }
@@ -333,16 +334,17 @@ function pingSwitchedDevice(device) {
 
 // Asks another Automate device (a Pi or the bedroom PC) for one of its routes and
 // answers its reply, by default what sits between its first and last "|" (the
-// serial replies), or with delimiter '' the whole reply:
+// serial replies), or with delimiter '' the whole reply. A route that takes longer than
+// the others to answer is given its own answerLimit in ms:
 // callPiRoute(DEVICE_ADDRESSES.brpi, 'serial/hub', { code: '10007' }) -> "900"
-// callPiRoute(DEVICE_ADDRESSES.brpi, 'relax/menu', null, '') -> the menu's rows
-async function callPiRoute(target, route, queryValues = null, delimiter = '|') {
+// callPiRoute(DEVICE_ADDRESSES.brpi, 'relax/status', null, '') -> "1~rain"
+async function callPiRoute(target, route, queryValues = null, delimiter = '|', answerLimit = PROCESS_TIMEOUT) {
     let address = `http://${target}:${AUTOMATE_DEVICE_PORT}/api/${route}`;
     if (queryValues !== null) {
         const queryString = new URLSearchParams(queryValues).toString();
         address = `${address}?${queryString}`;
     }
-    return await commonAPIRequest(address, delimiter);
+    return await commonAPIRequest(address, delimiter, answerLimit);
 }
 
 //// room status ////
@@ -352,6 +354,15 @@ async function callPiRoute(target, route, queryValues = null, delimiter = '|') {
 // status icon (a grid row's status, html/roomgrid.js): a new device is one addDevice()
 // here and its id on its button's row. A device whose reading is 0 is off, a whole
 // number on, and anything else (an error) unknown.
+// The first field of a player's reading (RoomManager.addPlayer()) -> its status, and
+// its change while it is on its way to playing. As a PC waking, a player still
+// starting counts as off.
+const PLAYER_STATES = {
+    '1':      { status: true,  change: null },
+    '0':      { status: false, change: null },
+    starting: { status: false, change: 'starting' }
+};
+
 class RoomManager {
     constructor() {
         this.devices = [];
@@ -371,6 +382,30 @@ class RoomManager {
             name: name,
             value: value,
             status: deviceStatus
+        });
+    }
+
+    // Adds a player, whose reading is "1~<what it plays>" while it plays, "0" while
+    // stopped, and "starting~<what>" on its way to playing, which its device says as
+    // change; any other reading (an error) is unknown.
+    // The page draws its status icon as a play (a grid row's statusKind
+    // 'playback', html/roomgrid.js).
+    // addPlayer('relax', 'Relax Sounds', 'starting~rain')
+    //   -> { id: 'relax', name: 'Relax Sounds', value: 'starting~rain', status: false, change: 'starting' }
+    addPlayer(id, name, value) {
+        const [playerState] = String(value).split('~');
+        let playerStatus = null;
+        let playerChange = null;
+        if (hasCommand(PLAYER_STATES, playerState)) {
+            playerStatus = PLAYER_STATES[playerState].status;
+            playerChange = PLAYER_STATES[playerState].change;
+        }
+        this.devices.push({
+            id: id,
+            name: name,
+            value: value,
+            status: playerStatus,
+            change: playerChange
         });
     }
 

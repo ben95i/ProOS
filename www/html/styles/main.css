@@ -60,7 +60,7 @@
   /* the theme colour darkened: the main grid's buttons while a window is open
      (groups.css) */
   --main-dim: color-mix(in srgb, var(--main-color) 45%, #000);
-  /* Layers. winstack.js gives each window and floating menu its z-index as it is
+  /* Layers. windows.js gives each window and floating menu its z-index as it is
      shown, counting up from --stack-base-z, so the newest is always on top; no
      window sets its own. The message and volume popups stand above them all. */
   --stack-base-z: 1000;
