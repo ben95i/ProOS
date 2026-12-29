@@ -274,10 +274,26 @@ function waitToBeat(nowMs, waitMs, lengthMs) {
 // A flight's four keyframes: resting unseen at its start point, setting off, faded in,
 // arrived. The flight itself runs from the second to the last.
 const WARP_KEYFRAMES = [
-  { transform: '', opacity: 0, offset: 0 },
-  { transform: '', opacity: 0, offset: 0, easing: WARP_EASING },
-  { opacity: 0, offset: 0 },
-  { transform: '', opacity: 0, offset: 1 }
+  {
+    transform: '',
+    opacity: 0,
+    offset: 0
+  },
+  {
+    transform: '',
+    opacity: 0,
+    offset: 0,
+    easing: WARP_EASING
+  },
+  {
+    opacity: 0,
+    offset: 0
+  },
+  {
+    transform: '',
+    opacity: 0,
+    offset: 1
+  }
 ];
 // One launch's whole length, its rest or wait included, in ms.
 const LAUNCH_TIMING = { duration: 0 };

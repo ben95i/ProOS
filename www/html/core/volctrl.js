@@ -77,9 +77,21 @@ export const SUBWOOFER_CLASS = 'red_btn_menu';
 // The three buttons every amp room draws. suffix ends the button's id, and command
 // follows "vol" or "subvol" in what it sends.
 const VOLUME_BUTTONS = [
-  { suffix: 'voldwnbtn', command: 'dwn', icon: 'fad fa-volume-down fa-lg' },
-  { suffix: 'volmutebtn', command: 'mute', icon: 'fad fa-volume-mute fa-lg' },
-  { suffix: 'volupbtn', command: 'up', icon: 'fad fa-volume-up fa-lg' }
+  {
+    suffix: 'voldwnbtn',
+    command: 'dwn',
+    icon: 'fad fa-volume-down fa-lg'
+  },
+  {
+    suffix: 'volmutebtn',
+    command: 'mute',
+    icon: 'fad fa-volume-mute fa-lg'
+  },
+  {
+    suffix: 'volupbtn',
+    command: 'up',
+    icon: 'fad fa-volume-up fa-lg'
+  }
 ];
 
 // the amp's 5% steps as the subwoofers name them

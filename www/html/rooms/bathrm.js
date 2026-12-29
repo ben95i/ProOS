@@ -30,19 +30,39 @@ const BTHR_MAIN_MENU = 'bthrmainmenu';
 // A row's status names the device of the room's status (nodeapi/bathrm.js,
 // bathroomStatus()) whose status icon its button shows.
 const BATHROOM_DEVICES = [
-  { kind: 'dropdown',
+  {
+    kind: 'dropdown',
     status: 'accent',
-    template: { buttonId: 'btn-bthr-accent', icon: 'fad fa-lightbulb-on', label: 'Accent',
-      ...spinnerIds(BTHR_ACCENT_MENU), menuId: BTHR_ACCENT_MENU },
-    press: () => showAccentMenu() },
-  { kind: 'dropdown',
+    template: {
+      buttonId: 'btn-bthr-accent',
+      icon: 'fad fa-lightbulb-on',
+      label: 'Accent',
+      ...spinnerIds(BTHR_ACCENT_MENU),
+      menuId: BTHR_ACCENT_MENU
+    },
+    press: () => showAccentMenu()
+  },
+  {
+    kind: 'dropdown',
     status: 'ambient',
-    template: { buttonId: 'btn-bthr-main', icon: 'fad fa-light-ceiling', label: 'Ambient',
-      ...spinnerIds(BTHR_MAIN_MENU), menuId: BTHR_MAIN_MENU },
-    press: () => showMainMenu() },
-  { kind: 'button',
-    template: { buttonId: 'btn-bthr-settings', icon: 'fad fa-cog', label: 'Settings' },
-    press: () => bathroomSettingsPrompt() }
+    template: {
+      buttonId: 'btn-bthr-main',
+      icon: 'fad fa-light-ceiling',
+      label: 'Ambient',
+      ...spinnerIds(BTHR_MAIN_MENU),
+      menuId: BTHR_MAIN_MENU
+    },
+    press: () => showMainMenu()
+  },
+  {
+    kind: 'button',
+    template: {
+      buttonId: 'btn-bthr-settings',
+      icon: 'fad fa-cog',
+      label: 'Settings'
+    },
+    press: () => bathroomSettingsPrompt()
+  }
 ];
 
 // the room's button grid
@@ -88,9 +108,24 @@ const BTHR_MODE_KEEP_OFF = '0';
 function bathroomModes(light) {
   const modeSetCommand = `${light}_mode_set`;
   return [
-    { code: '2', cmd: modeSetCommand, value: '2', label: 'Stay On' },
-    { code: '1', cmd: modeSetCommand, value: '1', label: 'Automatic' },
-    { code: '0', cmd: modeSetCommand, value: '0', label: 'Keep Off' }
+    {
+      code: '2',
+      cmd: modeSetCommand,
+      value: '2',
+      label: 'Stay On'
+    },
+    {
+      code: '1',
+      cmd: modeSetCommand,
+      value: '1',
+      label: 'Automatic'
+    },
+    {
+      code: '0',
+      cmd: modeSetCommand,
+      value: '0',
+      label: 'Keep Off'
+    }
   ];
 }
 
@@ -180,20 +215,64 @@ function showMainMenu() {
 // names it in the title.
 const BTHR_CONFIG_FIELDS = 7;
 const BTHR_GROUPS = [
-  { id: 'main', title: 'Ambient Light' },
-  { id: 'accent', title: 'Accent Lights' }
+  {
+    id: 'main',
+    title: 'Ambient Light'
+  },
+  {
+    id: 'accent',
+    title: 'Accent Lights'
+  }
 ];
 const BTHR_SETTINGS = [
-  { key: 'main_range', group: 'main', field: 3, kind: 'range', label: 'Turns on within',
-    name: 'Ambient distance', min: 10, max: 305 },
-  { key: 'main_delay', group: 'main', field: 4, kind: 'delay', label: 'Off delay',
-    name: 'Ambient off delay', min: 1, max: 3600 },
-  { key: 'accent_range', group: 'accent', field: 0, kind: 'range', label: 'Turns on within',
-    name: 'Accent distance', min: 10, max: 305 },
-  { key: 'accent_delay', group: 'accent', field: 1, kind: 'delay', label: 'Off delay',
-    name: 'Accent off delay', min: 1, max: 3600 },
-  { key: 'accent_fade', group: 'accent', field: 6, kind: 'fade', label: 'Fade time',
-    name: 'Accent fade time' }
+  {
+    key: 'main_range',
+    group: 'main',
+    field: 3,
+    kind: 'range',
+    label: 'Turns on within',
+    name: 'Ambient distance',
+    min: 10,
+    max: 305
+  },
+  {
+    key: 'main_delay',
+    group: 'main',
+    field: 4,
+    kind: 'delay',
+    label: 'Off delay',
+    name: 'Ambient off delay',
+    min: 1,
+    max: 3600
+  },
+  {
+    key: 'accent_range',
+    group: 'accent',
+    field: 0,
+    kind: 'range',
+    label: 'Turns on within',
+    name: 'Accent distance',
+    min: 10,
+    max: 305
+  },
+  {
+    key: 'accent_delay',
+    group: 'accent',
+    field: 1,
+    kind: 'delay',
+    label: 'Off delay',
+    name: 'Accent off delay',
+    min: 1,
+    max: 3600
+  },
+  {
+    key: 'accent_fade',
+    group: 'accent',
+    field: 6,
+    kind: 'fade',
+    label: 'Fade time',
+    name: 'Accent fade time'
+  }
 ];
 
 // The accent's fade times, one dot each, shortest first: code is what the light takes and
@@ -201,11 +280,26 @@ const BTHR_SETTINGS = [
 // fade from off to full takes (the firmware's LED0_FADE_STEP_MS). Picking one, even the one
 // set, makes the light fade to the opposite state and back.
 const BTHR_FADE_TIMES = [
-  { code: 1, label: 'Short' },      // about 1 s
-  { code: 2, label: 'Medium' },     // about 2 s
-  { code: 3, label: 'Long' },       // about 3 s
-  { code: 4, label: 'Very Long' },  // about 5 s
-  { code: 5, label: 'Extra Long' }  // about 15 s
+  {
+    code: 1,
+    label: 'Short'  // about 1 s
+  },
+  {
+    code: 2,
+    label: 'Medium'  // about 2 s
+  },
+  {
+    code: 3,
+    label: 'Long'  // about 3 s
+  },
+  {
+    code: 4,
+    label: 'Very Long'  // about 5 s
+  },
+  {
+    code: 5,
+    label: 'Extra Long'  // about 15 s
+  }
 ];
 
 // Every slider runs 0-BTHR_SLIDER_STEPS and maps to its setting on an exponential curve,

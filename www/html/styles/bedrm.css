@@ -25,14 +25,11 @@
 
 .bed__btn {
   width: 150px;
-  height: 130px;
+  height: 100px;
 }
 
-.bed__icon {
-  font-size: 50px;
-}
-
-#bed__btn-close {
-  width: 150px;
-  height: var(--window-button-height);
+/* Close's icon is drawn by closeButtonTemplate(), so it takes the arrows' size here */
+.bed__icon,
+#bed__btn-close i {
+  font-size: 45px;
 }

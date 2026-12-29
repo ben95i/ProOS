@@ -38,6 +38,10 @@ const RELAX_FADE_SECONDS = 3;
 const RELAX_START_SETTLE_MS = 500;
 // a player told to stop is killed once it has taken this long (in ms)
 const RELAX_STOP_LIMIT_MS = 2000;
+// while a sound plays, how often the amp is checked to still be on (in ms)
+const RELAX_AMP_CHECK_MS = 5 * 60 * 1000;
+// the amp's power status (serial code 01005) that says it is off
+const AMP_POWER_OFF = '0';
 // how much of the player's last error output is kept for a failure's message
 const RELAX_ERROR_TEXT_MAX = 300;
 // /api/relax/status: "0" while nothing plays, and with the sound after a "~" ("1~rain")
@@ -50,7 +54,8 @@ const RELAX_OK = 'OK';
 
 // The sound playing, or null: { sound: 'rain', player: its mpv process, exited: a
 // promise settled once the process has gone, errorText: the end of what it printed,
-// stopping: true once this API has told it to stop }.
+// stopping: true once this API has told it to stop, ampCheck: the timer of its amp
+// check }.
 // It is set only while the process runs, so the status is never ahead of the player.
 let relaxPlaying = null;
 // the relax plays and stops, run one at a time in the order they were asked for
@@ -155,22 +160,27 @@ function wait(milliseconds) {
     return new Promise(resolve => setTimeout(resolve, milliseconds));
 }
 
-// Runs a relax play or stop once every one asked for before it has finished, and
-// answers what it answers, so a play and a stop never overlap. starting is the sound a
-// play starts ({ sound: 'rain' }), which the status says is starting from now until the
+// Runs a relax task once every one asked for before it has finished, and answers what
+// it answers, so no two ever overlap: runRelaxTask(() => stopRelaxPlayer())
+function runRelaxTask(relaxTask) {
+    const taskRun = relaxQueue.then(relaxTask);
+    // the queue itself never fails, or one failed task would stop every later one
+    relaxQueue = taskRun.catch(() => {});
+    return taskRun;
+}
+
+// Runs a relax play or stop in its turn (runRelaxTask()). starting is the sound a play
+// starts ({ sound: 'rain' }), which the status says is starting from now until the
 // task has ended, or null for a stop, after which nothing is starting:
 // queueRelaxTask(() => stopRelaxPlayer(), null)
 function queueRelaxTask(relaxTask, starting) {
     relaxStarting = starting;
-    const taskRun = relaxQueue.then(relaxTask).finally(() => {
+    return runRelaxTask(relaxTask).finally(() => {
         // a later play's sound stays until that play ends
         if (starting !== null && relaxStarting === starting) {
             relaxStarting = null;
         }
     });
-    // the queue itself never fails, or one failed task would stop every later one
-    relaxQueue = taskRun.catch(() => {});
-    return taskRun;
 }
 
 // A sound's file: relaxSoundFile('rain-2') -> '/mnt/smb/Media/Sounds/Relaxation/Rain-2.mp3'
@@ -241,7 +251,14 @@ async function startRelaxPlayer(sound, soundFile, soundSeconds) {
     } catch (error) {
         return `relax: the player did not start: ${error.message}`;
     }
-    const playing = { sound: sound, player: player, exited: null, errorText: '', stopping: false };
+    const playing = {
+        sound: sound,
+        player: player,
+        exited: null,
+        errorText: '',
+        stopping: false,
+        ampCheck: null
+    };
     // a player that could not start may have no error output to read
     if (player.stderr) {
         player.stderr.on('data', chunk => {
@@ -253,6 +270,7 @@ async function startRelaxPlayer(sound, soundFile, soundSeconds) {
         // a player that could not start gives 'error', one that ran 'close'; either
         // way it is gone
         const playerGone = (reason) => {
+            clearInterval(playing.ampCheck);
             if (relaxPlaying === playing) {
                 relaxPlaying = null;
             }
@@ -262,6 +280,8 @@ async function startRelaxPlayer(sound, soundFile, soundSeconds) {
         player.once('close', (exitCode, signal) => playerGone(`exit code ${exitCode}, signal ${signal}`));
     });
     relaxPlaying = playing;
+    // the amp is checked for as long as this player runs
+    playing.ampCheck = setInterval(() => checkRelaxAmp(playing), RELAX_AMP_CHECK_MS);
     // a player that stops on its own later (the share gone) is only logged; the status
     // shows it stopped
     playing.exited.then(reason => {
@@ -299,6 +319,26 @@ async function stopRelaxPlayer() {
         await playing.exited;
     }
     return true;
+}
+
+// The amp check of a playing sound, every RELAX_AMP_CHECK_MS while its player runs: a
+// sound still playing into an amp that says it is off (turned off at its own button or
+// remote) is stopped, with the amp left alone. An amp that is on, or that does not give
+// its power status (no answer, an answer that is not a status), changes nothing. It
+// runs in its turn with the plays and stops, so it never stops a sound started since.
+// checkRelaxAmp(relaxPlaying)
+function checkRelaxAmp(playing) {
+    return runRelaxTask(async () => {
+        if (relaxPlaying !== playing) {
+            return;
+        }
+        const ampPower = await powerStatus();
+        if (ampPower !== AMP_POWER_OFF) {
+            return;
+        }
+        console.log(`relax: the amp is off, stopping the ${playing.sound} sound`);
+        await stopRelaxPlayer();
+    });
 }
 
 // Stops the sound playing, in its turn after any play or stop under way, and leaves
@@ -360,7 +400,8 @@ const BED_ROUTE_CODES = {
     // strip effects
     'leds/effect/stars': '11008',
     'leds/effect/aurora': '11009',
-    'leds/effect/lava': '11010',
+    'leds/effect/comet': '11010',
+    'leds/effect/ripples': '11011',
     // general-purpose inputs: all four, then ports #1 and #2
     'inputs': '11050',
     'inputs/1/tip': '11051',
@@ -381,27 +422,33 @@ const BED_ROUTE_CODES = {
 // the ambient lights' power limit: reads the limit in use
 const BED_POWER_LIMIT_READ_CODE = '11024';
 
-// the ambient lights' power limit: percent -> the serial code that sets it
-const BED_POWER_LIMIT_SET_CODES = {
-    '50': '11021',
-    '90': '11022',
-    '100': '11023'
-};
+// the ambient lights' power limit: this register then the percent as three digits
+// sets it, "17075"
+const BED_POWER_LIMIT_SET_REGISTER = '17';
+const BED_POWER_LIMIT_MIN_PERCENT = 10;
+const BED_POWER_LIMIT_MAX_PERCENT = 100;
+
+// whole numbers only, with no sign, point or leading zero: "75"
+const WHOLE_PERCENT_PATTERN = /^[1-9][0-9]*$/;
 
 // Reads the ambient lights' power limit, or with a value sets it (saved in the board's
-// EEPROM). Any value but 50, 90 or 100 is refused and nothing is sent:
-// bedPowerLimit('') -> the board's "50", "90" or "100"; bedPowerLimit('90') -> its
-// "BHE: OK"; bedPowerLimit('75') -> 'power-limit: invalid value "75", use one of 50, 90, 100'
+// EEPROM). Any value but a whole percent from 10 to 100 is refused and nothing is sent:
+// bedPowerLimit('') -> the board's limit, "10" to "100"; bedPowerLimit('75') -> its
+// "BHE: OK"; bedPowerLimit('5') -> 'power-limit: invalid value "5", use a whole percent from 10 to 100'
 async function bedPowerLimit(percent) {
     if (percent === '') {
         return await ztermCom(HW_SERIAL, BED_POWER_LIMIT_READ_CODE);
     }
-    const isKnownPercent = Object.hasOwn(BED_POWER_LIMIT_SET_CODES, percent);
-    if (!isKnownPercent) {
-        const allowedPercents = Object.keys(BED_POWER_LIMIT_SET_CODES).join(', ');
-        return `power-limit: invalid value "${percent}", use one of ${allowedPercents}`;
+    const isWholeNumber = WHOLE_PERCENT_PATTERN.test(percent);
+    const percentNumber = Number(percent);
+    const isAtLeastMin = percentNumber >= BED_POWER_LIMIT_MIN_PERCENT;
+    const isAtMostMax = percentNumber <= BED_POWER_LIMIT_MAX_PERCENT;
+    const isValidPercent = isWholeNumber && isAtLeastMin && isAtMostMax;
+    if (!isValidPercent) {
+        return `power-limit: invalid value "${percent}", use a whole percent from ${BED_POWER_LIMIT_MIN_PERCENT} to ${BED_POWER_LIMIT_MAX_PERCENT}`;
     }
-    const setCode = BED_POWER_LIMIT_SET_CODES[percent];
+    const percentDigits = percent.padStart(3, '0');
+    const setCode = `${BED_POWER_LIMIT_SET_REGISTER}${percentDigits}`;
     return await ztermCom(HW_SERIAL, setCode);
 }
 
@@ -501,9 +548,9 @@ function registerBedroomPiRoute(app, routePath, answerRequest) {
  *   /api/amp/volume                      the volume
  *   /api/amp/volume/<up|down|mute>       the volume after
  *   /api/bed/leds/color?value=<RRGGBB>   the ambient lights' colour, on the bedroom hub
- *   /api/bed/leds/effect/<stars|aurora|lava>   starts a strip effect
- *   /api/bed/leds/power-limit            the strip's power limit: 50, 90 or 100
- *   /api/bed/leds/power-limit?value=<50|90|100>   sets it (kept in the board's EEPROM)
+ *   /api/bed/leds/effect/<stars|aurora|comet|ripples>   starts a strip effect
+ *   /api/bed/leds/power-limit            the strip's power limit, in percent: 10 to 100
+ *   /api/bed/leds/power-limit?value=<10-100>   sets it (kept in the board's EEPROM)
  *   /api/bed/inputs                      the four inputs, e.g. 1101 (1 high, 0 low)
  *   /api/bed/inputs/<1|2>/<tip|ring>     one input: 1 high, 0 low
  *   /api/bed/outputs/4/<tip|ring>        one output's state: 1 high, 0 low

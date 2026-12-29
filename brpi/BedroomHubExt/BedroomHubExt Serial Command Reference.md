@@ -9,7 +9,7 @@ Every serial command `BedroomHubExt.ino` answers, what it does and what it repli
 | Port | Hardware UART, 9600 baud, 8N1: pin 0 RX, pin 1 TX |
 | Command | `<9,9,RRDDD>` then a line feed: a 2-digit register `RR` and 3-digit data `DDD` |
 | Reply | `\|text\|` then a line feed |
-| Registers | The hub sends registers 11–20 to this board; it uses 11, 12, 13, 14 and 16 |
+| Registers | The hub sends registers 11–20 to this board; it uses 11, 12, 13, 14, 16 and 17 |
 
 `<9,9,11005>` is register 11, data 005 (start the rainbow effect), and its reply is `|BHE: OK|`.
 
@@ -46,7 +46,7 @@ A command with no Automate name can still be sent through the Pi. A Pi route ans
 | `11001` | `bed_leds_off` | Stops any effect and fades the strip to black over 0.6 s | `BHE: OK` |
 | `11002` | `bed_leds_pause` | Freezes the running effect on its current frame | `BHE: OK` |
 | `11003` | `bed_leds_sts` | Is the strip showing any light? | `1` lit, `0` blank |
-| `11004` | `bed_leds` | The brightness level last set with register 16 | `0`–`255`, or `0` while the strip is blank |
+| `11004` | `bed_leds` | The brightness level last set with register 16 | `0`–`255`, lit or blank (`11003` says which) |
 
 ### Effects
 
@@ -59,24 +59,16 @@ Starting an effect replaces whatever the strip was showing. An effect runs until
 | `11007` | `bed_leds_sw` |  | Loading bar: a bar fills the strip from one end, then the other, in a new colour pair each time |
 | `11008` | `bed_leds_st` | `/api/bed/leds/effect/stars` | Stars: single pixels fade up to a soft white and back on a faint blue |
 | `11009` | `bed_leds_au` | `/api/bed/leds/effect/aurora` | Aurora: green, teal and violet curtains drifting, with dark gaps |
-| `11010` | `bed_leds_lv` | `/api/bed/leds/effect/lava` | Lava: orange blobs merging and parting over dark red, magenta where they overlap |
+| `11010` | `bed_leds_cm` | `/api/bed/leds/effect/comet` | Comet: a wide bright head with a fading tail crosses the strip in 12 s over a dim glow of the opposite colour, each pass a new colour |
+| `11011` | `bed_leds_rp` | `/api/bed/leds/effect/ripples` | Ripples: a ring of colour starts at the middle every 3 s and spreads to both ends, fading as it goes, each ring a new colour |
 
 Each replies `BHE: OK`.
 
 ### Strip power limit
 
-The most power the strip may be driven at, as a share of its full hardware brightness. Brightness level 255 (register 16) gives this ceiling; level 0 always gives the dimmest setting. The limit is saved in the EEPROM, so it survives the board being unplugged, and takes effect on the strip at once.
-
 | Code | Pi API route | Does | Reply |
 | --- | --- | --- | --- |
-| `11021` | `/api/bed/leds/power-limit?value=50` | Limits the strip to 50% power | `BHE: OK` |
-| `11022` | `/api/bed/leds/power-limit?value=90` | Limits the strip to 90% power | `BHE: OK` |
-| `11023` | `/api/bed/leds/power-limit?value=100` | No limit: 100% power | `BHE: OK` |
-| `11024` | `/api/bed/leds/power-limit` | Reads the limit in use | `50`, `90` or `100` |
-
-The Pi's route refuses any other value with an error text and sends nothing.
-
-The limit is 50% until one is saved, and whenever the saved setting is missing or does not check out (it is stored as a marker byte, the percentage and an inverted copy of it, at EEPROM addresses 0–2, and is used only when all three agree).
+| `11024` | `/api/bed/leds/power-limit` | Reads the strip's power limit, in percent (register 17 sets it) | `10`–`100` |
 
 ### Bed motor (port #3)
 
@@ -141,6 +133,18 @@ Automate's `bed_leds_hex_set?value=<RRGGBB>` sends the three for a colour.
 
 The level is mapped on a curve, so equal steps look like equal changes in brightness, between the dimmest setting (level 0, never fully off) and the strip's power limit (level 255). It applies at once to a colour or an effect, running or paused, and is kept for whatever is shown next. It is not saved: the level is 255 after power-up. A value above 255 replies `BHE: ERROR!`.
 
+## Register 17: strip power limit
+
+| Code | Pi API route | Does | Reply |
+| --- | --- | --- | --- |
+| `17nnn` | `/api/bed/leds/power-limit?value=<n>` | Sets the power limit to any whole percent, `010`–`100`; `100` is no limit | `BHE: OK` |
+
+The most power the strip may be driven at, as a share of its full hardware brightness. Brightness level 255 (register 16) gives this ceiling; level 0 always gives the dimmest setting. The limit is saved in the EEPROM, so it survives the board being unplugged, and takes effect on the strip at once. `17075` limits the strip to 75% power. `11024` reads the limit back.
+
+A value under 10 or over 100 replies `BHE: ERROR!` and changes nothing. The Pi's route refuses such a value itself, with an error text, and sends nothing.
+
+The limit is 50% until one is saved, and whenever the saved setting is missing or does not check out (it is stored as a marker byte, the percentage and an inverted copy of it, at EEPROM addresses 0–2, and is used only when all three agree and the percentage is 10–100).
+
 ## Bedroom Pi API routes
 
 The commands with a route of their own on the Bedroom Pi (`brpi/config/custom.js`), each a `GET` that sends the one code; every other code goes through `/api/serial/hub?code=<code>`.
@@ -149,9 +153,10 @@ The commands with a route of their own on the Bedroom Pi (`brpi/config/custom.js
 | --- | --- |
 | `/api/bed/leds/effect/stars` | `11008` |
 | `/api/bed/leds/effect/aurora` | `11009` |
-| `/api/bed/leds/effect/lava` | `11010` |
+| `/api/bed/leds/effect/comet` | `11010` |
+| `/api/bed/leds/effect/ripples` | `11011` |
 | `/api/bed/leds/power-limit` | `11024` |
-| `/api/bed/leds/power-limit?value=<50, 90 or 100>` | `11021`, `11022`, `11023` |
+| `/api/bed/leds/power-limit?value=<10-100>` | `17nnn` |
 | `/api/bed/inputs` | `11050` |
 | `/api/bed/inputs/1/tip` · `/ring` | `11051` · `11052` |
 | `/api/bed/inputs/2/tip` · `/ring` | `11053` · `11054` |

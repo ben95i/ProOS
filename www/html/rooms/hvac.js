@@ -80,9 +80,24 @@ const HVAC_SETTINGS = {
     // the one refusal the thermostat gives a valid mode
     refusedText: 'The HVAC refused it: cool is refused while its sensor has failed.',
     choices: [
-      { code: '1', label: 'Heat', icon: 'fad fa-fire-alt', running: RUNNING_HEAT },
-      { code: '2', label: 'Cool', icon: 'fad fa-snowflake', running: RUNNING_COOL },
-      { code: '0', label: 'Off', icon: 'fad fa-toggle-off', running: null }
+      {
+        code: '1',
+        label: 'Heat',
+        icon: 'fad fa-fire-alt',
+        running: RUNNING_HEAT
+      },
+      {
+        code: '2',
+        label: 'Cool',
+        icon: 'fad fa-snowflake',
+        running: RUNNING_COOL
+      },
+      {
+        code: '0',
+        label: 'Off',
+        icon: 'fad fa-toggle-off',
+        running: null
+      }
     ]
   },
   fan: {
@@ -93,8 +108,14 @@ const HVAC_SETTINGS = {
     menuId: 'hvac__fan-menu',
     refusedText: 'The HVAC refused it.',
     choices: [
-      { code: '0', label: 'Auto' },
-      { code: '1', label: 'On' }
+      {
+        code: '0',
+        label: 'Auto'
+      },
+      {
+        code: '1',
+        label: 'On'
+      }
     ]
   }
 };
@@ -102,14 +123,46 @@ const HVAC_SETTINGS = {
 // The display colours the swatches offer, 8 of the firmware's 15 (DISPLAY_TEXT_COLORS in
 // display.h). code is the thermostat's answer while set.
 const HVAC_TEXT_COLORS = [
-  { code: '0', label: 'White', color: '#ffffff' },
-  { code: '2', label: 'Red', color: '#ff0000' },
-  { code: '3', label: 'Orange', color: '#ff7900' },
-  { code: '5', label: 'Yellow', color: '#ffff00' },
-  { code: '7', label: 'Green', color: '#00ff00' },
-  { code: '9', label: 'Cyan', color: '#00ffff' },
-  { code: '11', label: 'Blue', color: '#296dff' },
-  { code: '13', label: 'Magenta', color: '#ff00ff' }
+  {
+    code: '0',
+    label: 'White',
+    color: '#ffffff'
+  },
+  {
+    code: '2',
+    label: 'Red',
+    color: '#ff0000'
+  },
+  {
+    code: '3',
+    label: 'Orange',
+    color: '#ff7900'
+  },
+  {
+    code: '5',
+    label: 'Yellow',
+    color: '#ffff00'
+  },
+  {
+    code: '7',
+    label: 'Green',
+    color: '#00ff00'
+  },
+  {
+    code: '9',
+    label: 'Cyan',
+    color: '#00ffff'
+  },
+  {
+    code: '11',
+    label: 'Blue',
+    color: '#296dff'
+  },
+  {
+    code: '13',
+    label: 'Magenta',
+    color: '#ff00ff'
+  }
 ];
 const HVAC_READ_REFUSED = 'The HVAC refused it: its firmware may be older than this command.';
 

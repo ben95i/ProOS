@@ -41,15 +41,60 @@ const DAYS_PER_MONTH = 30.44;
 // matches: its word, icon and tone (ok green, warn yellow, fail red). A word not listed
 // shows as it is, in yellow.
 const STATE_LOOKS = [
-  { flags: ['COMMLOST'], word: 'No Contact', icon: 'fad fa-unlink', tone: 'fail' },
-  { flags: ['SHUTTING'], word: 'Shutting Down', icon: 'fad fa-power-off', tone: 'fail' },
-  { flags: ['ONBATT', 'LOWBATT'], word: 'Low Battery', icon: 'fad fa-battery-quarter', tone: 'fail' },
-  { flags: ['OVERLOAD'], word: 'Overload', icon: 'fad fa-exclamation-triangle', tone: 'fail' },
-  { flags: ['ONBATT'], word: 'On Battery', icon: 'fad fa-car-battery', tone: 'warn' },
-  { flags: ['REPLACEBATT'], word: 'Replace Battery', icon: 'fad fa-car-battery', tone: 'warn' },
-  { flags: ['CAL'], word: 'Calibrating', icon: 'fad fa-car-battery', tone: 'warn' },
-  { flags: ['ONLINE', 'CHARGING'], word: 'Charging', icon: 'fad fa-plug', tone: 'ok' },
-  { flags: ['ONLINE'], word: 'On Line', icon: 'fad fa-plug', tone: 'ok' }
+  {
+    flags: ['COMMLOST'],
+    word: 'No Contact',
+    icon: 'fad fa-unlink',
+    tone: 'fail'
+  },
+  {
+    flags: ['SHUTTING'],
+    word: 'Shutting Down',
+    icon: 'fad fa-power-off',
+    tone: 'fail'
+  },
+  {
+    flags: ['ONBATT', 'LOWBATT'],
+    word: 'Low Battery',
+    icon: 'fad fa-battery-quarter',
+    tone: 'fail'
+  },
+  {
+    flags: ['OVERLOAD'],
+    word: 'Overload',
+    icon: 'fad fa-exclamation-triangle',
+    tone: 'fail'
+  },
+  {
+    flags: ['ONBATT'],
+    word: 'On Battery',
+    icon: 'fad fa-car-battery',
+    tone: 'warn'
+  },
+  {
+    flags: ['REPLACEBATT'],
+    word: 'Replace Battery',
+    icon: 'fad fa-car-battery',
+    tone: 'warn'
+  },
+  {
+    flags: ['CAL'],
+    word: 'Calibrating',
+    icon: 'fad fa-car-battery',
+    tone: 'warn'
+  },
+  {
+    flags: ['ONLINE', 'CHARGING'],
+    word: 'Charging',
+    icon: 'fad fa-plug',
+    tone: 'ok'
+  },
+  {
+    flags: ['ONLINE'],
+    word: 'On Line',
+    icon: 'fad fa-plug',
+    tone: 'ok'
+  }
 ];
 // the banner while apcaccess gave no reading
 const NO_READING_LOOK = { word: 'No Reading', icon: 'fad fa-unlink', tone: 'fail' };

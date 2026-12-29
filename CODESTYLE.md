@@ -27,6 +27,7 @@ These are the code style rules for everything in ProOS. Project structure (where
 
 ### JavaScript (Automate website)
 
+- Write an object that is a row of an array with one property per line, the braces on lines of their own, and an object inside it the same way; only an object with a single property (`{ kind: 'sep' }`) stays on one line.
 - Draw a grid's or a window's buttons with `gridButtonTemplate()` and `dropdownButtonTemplate()` rather than writing the `<button>` markup out.
 - Draw a window's title with `windowTitleTemplate()` (`utils.js`), the icon of the button that opens the window before its text, and change it with `setWindowTitle()`; give the window `--window-title-top` as its top padding, so the title sits where every window's does.
 - Give a server window that waits on its first read (VMs, UPS, Disks, Status) the shared loading gauge, `LoadGauge` and `loadGaugeTemplate()` (`loadgauge.js`), rather than a gauge of its own.
@@ -40,7 +41,7 @@ These are the code style rules for everything in ProOS. Project structure (where
 
 ### CSS (Automate website)
 
-- A prompt window's own buttons take their height from `--window-button-height` (`main.css`), never a height of their own; only the bookmark edit window's are exempt.
+- A prompt window's own buttons take their height from `--window-button-height` (`main.css`), never a height of their own; only the bookmark edit window's and the Bed Adjustment window's Close (the size of its Up and Down) are exempt.
 - No `+` inside `calc()`: yui-compressor strips the spaces around it. Write sums as `a - -1 * b`.
 - Wrap every `:hover` rule in `@media (hover: hover) and (pointer: fine)`, or iOS keeps the last tapped row lit.
 - Put translucency in the background colour, not `opacity`, on menus; iOS Safari repaints opacity layers poorly.

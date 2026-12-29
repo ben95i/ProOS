@@ -14,12 +14,28 @@ const CONDITION_ICONS = [
   {
     match: ['sun', 'clear'],
     icon: 'fad fa-sun',
-    byTime: { sunset: 'fad fa-sunset', night: 'fad fa-moon-stars' }
+    byTime: {
+      sunset: 'fad fa-sunset',
+      night: 'fad fa-moon-stars'
+    }
   },
-  { match: ['cloud'], icon: 'fad fa-clouds', byTime: { night: 'fad fa-cloud-moon' } },
-  { match: ['rain', 'drizzle'], icon: 'fad fa-cloud-rain' },
-  { match: ['snow'], icon: 'fad fa-cloud-snow' },
-  { match: ['storm', 'thunder'], icon: 'fad fa-thunderstorm' }
+  {
+    match: ['cloud'],
+    icon: 'fad fa-clouds',
+    byTime: { night: 'fad fa-cloud-moon' }
+  },
+  {
+    match: ['rain', 'drizzle'],
+    icon: 'fad fa-cloud-rain'
+  },
+  {
+    match: ['snow'],
+    icon: 'fad fa-cloud-snow'
+  },
+  {
+    match: ['storm', 'thunder'],
+    icon: 'fad fa-thunderstorm'
+  }
 ];
 const DEFAULT_ICON = 'fad fa-clouds';
 const ERROR_ICON = 'fad fa-exclamation-triangle';

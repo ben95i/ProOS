@@ -67,7 +67,8 @@ const BED_CODES = {
     bed_leds_sw:     ["11007"],
     bed_leds_st:     ["11008"],
     bed_leds_au:     ["11009"],
-    bed_leds_lv:     ["11010"],
+    bed_leds_cm:     ["11010"],
+    bed_leds_rp:     ["11011"],
     bed_leds_off:    ["11001"],
     bed_leds_pause:  ["11002"]
 };

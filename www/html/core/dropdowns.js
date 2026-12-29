@@ -8,8 +8,7 @@ import { classDisplay, cleanString, splitMenuData, isNumeric, splitByDelimiter,
   sendCmd, makeElement, setSpinner, menuRow,
   indicator, requestThrottle, newestLevelSender, dropdownButtonTemplate, addThumbIcon,
   dropdownRefreshesStatus, buttonRefreshesStatus, rowSkipsStatusRefresh,
-  isOfflineReply, statusIcon, statusIconState, showStatusIcon,
-  STATUS_NO_REFRESH_CLASS } from './utils.js';
+  isOfflineReply, statusIcon, statusIconState, showStatusIcon } from './utils.js';
 import { reportException, reportNotConnected, logError } from './error.js';
 import { LED_EFFECTS, RELAX_SOUNDS } from './opts.js';
 import { subwooferVolumeEnabled, subwooferVolumeMode,
@@ -60,16 +59,6 @@ function callMenuHook(hookName, ...hookArguments) {
 // a menu's row: the rows drawMenu() draws, and the ones a button's template writes out
 const MENU_ROW_SELECTOR = '.dd-content a';
 
-// The row types whose pick never turns a device on or off, so the room's status is not
-// read again for them: a 'slidercust' slider (the bedroom Ambient's brightness) runs
-// 1-255, never down to off. Their rows are drawn with STATUS_NO_REFRESH_CLASS.
-const NO_REFRESH_ROW_TYPES = ['slidercust'];
-
-// Does picking this element have the room's status read again soon (see status refresh
-// in utils.js)? A menu's row does when its menu hangs from a button that shows status
-// icons, or one drawn with statusRefresh, unless the row is left out
-// (STATUS_NO_REFRESH_CLASS); outside a menu's rows, a plain button drawn with
-// statusRefresh does.
 function pickRefreshesStatus(element) {
   const rowElement = element.closest(MENU_ROW_SELECTOR);
   if (rowElement === null) {
@@ -171,8 +160,15 @@ export function destroyActiveSwitches() {
 
 //// drawing a menu ////
 
+// A menu with this class takes the rows drawMenu() draws above the rows its template
+// wrote out, where any other menu takes them below: the bedroom's Ambient menu, whose
+// Off, Pause and brightness come before its Picker and effects.
+// menuClass: `dd-button ${DRAWN_ROWS_FIRST_CLASS}`
+export const DRAWN_ROWS_FIRST_CLASS = 'dd-drawn-first';
+
 // Draws a menu from HOST|TYPE|NAME rows, or HOST|TYPE|NAME|ICON for a row with an icon
-// before its label, then brings the menu into view (scrollMenuIntoView()).
+// before its label, under the menu's own rows (or above them, DRAWN_ROWS_FIRST_CLASS),
+// then brings the menu into view (scrollMenuIntoView()).
 // drawMenu('lr-inputs-usb|grnind|USB', 'lr-inputs')
 export function drawMenu(data, menuId) {
   removeDynMenus();
@@ -212,7 +208,12 @@ export function drawMenu(data, menuId) {
     App.dynMenuNodes.push(rowElement);
     fragment.appendChild(rowElement);
   }
-  menuElement.appendChild(fragment);
+  const drawnRowsGoFirst = menuElement.classList.contains(DRAWN_ROWS_FIRST_CLASS);
+  if (drawnRowsGoFirst) {
+    menuElement.prepend(fragment);
+  } else {
+    menuElement.appendChild(fragment);
+  }
   scrollMenuIntoView(menuElement);
 }
 
@@ -264,9 +265,8 @@ const ACTION_ROW_ICONS = {
   'pause': 'fad fa-pause'
 };
 
-// slider rows: a 'slidercust' device counts 0 as off
+// slider rows
 const SLIDER_MIN = 0;
-const SLIDER_CUSTOM_MIN = 1;
 const SLIDER_MAX = 255;
 const SLIDER_STEP = 1;
 
@@ -353,7 +353,6 @@ const ROW_BUILDERS = {
   'chk': buildSettingRow,
   'chkslider': buildSettingSliderRow,
   'slider': buildSliderRow,
-  'slidercust': buildSliderRow,
   'slideron': buildSliderRow,
   'subs': buildSubwooferRow,
   'toggle': buildToggleRow,
@@ -370,9 +369,6 @@ function createListItem(hostColumn, rowType, rowLabel, rowIndex, rowIcon = '') {
   const rowElement = document.createElement('a');
   const [value, host, command, commandValue = ''] = hostColumn.split("~");
   rowElement.id = "menu-" + rowIndex;
-  if (NO_REFRESH_ROW_TYPES.includes(rowType)) {
-    rowElement.classList.add(STATUS_NO_REFRESH_CLASS);
-  }
   if (rowIcon === '') {
     rowElement.innerText = rowLabel;
   } else {
@@ -602,11 +598,7 @@ function buildSliderRow(row) {
   const slider = document.createElement('input');
   slider.classList.add("slider-wide");
   slider.type = 'range';
-  if (row.type === 'slidercust') {
-    slider.min = SLIDER_CUSTOM_MIN;
-  } else {
-    slider.min = SLIDER_MIN;
-  }
+  slider.min = SLIDER_MIN;
   slider.max = SLIDER_MAX;
   slider.value = row.value;
   slider.step = SLIDER_STEP;
@@ -867,8 +859,8 @@ const POWER_CHANGE_ROWS = {
   'sleeping': { label: 'Sleeping...', icon: 'fad fa-moon' }
 };
 
-// LED strips whose level counts 0 as off: no slider while off, Off and Pause rows while on
-const CUSTOM_LEDS = {
+// LED strips whose level is read and set lit or off: Off and Pause rows
+const NON_PIXEL_LEDS = {
   'bed_leds': {
     hostDevice: 'bedrm/bed',
     pauseCmd: 'bed_leds_pause',
@@ -943,21 +935,13 @@ function powerMenuRows(menu, target, state, level) {
   if (!isLedSlider) {
     return rows;
   }
-  const customLeds = CUSTOM_LEDS[menu];
+  const nonPixelLEDs = NON_PIXEL_LEDS[menu];
   // a standard slider-only LED, 0-255
-  if (!customLeds) {
-    rows += menuRow(`${state}~${target}~${menu}`, 'slider', '');
-    return rows;
+  if (nonPixelLEDs) {
+    rows += menuRow(`cmd~${nonPixelLEDs.hostDevice}~${nonPixelLEDs.offCmd}`, 'off', 'Off');
+    rows += menuRow(`cmd~${nonPixelLEDs.hostDevice}~${nonPixelLEDs.pauseCmd}`, 'pause', 'Pause');
   }
-  // custom LED, 0 = off: nothing to dim or stop while off
-  const ledsAreOff = Number(state) <= 0;
-  if (ledsAreOff === true) {
-    return rows;
-  }
-  // the brightness slider and its buttons
-  rows += menuRow(`${state}~${target}~${menu}`, 'slidercust', '');
-  rows += menuRow(`cmd~${customLeds.hostDevice}~${customLeds.offCmd}`, 'off', 'Off');
-  rows += menuRow(`cmd~${customLeds.hostDevice}~${customLeds.pauseCmd}`, 'pause', 'Pause');
+  rows += menuRow(`${state}~${target}~${menu}`, 'slider', '');
   return rows;
 }
 

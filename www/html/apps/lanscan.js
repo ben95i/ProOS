@@ -62,33 +62,92 @@ const LANSCAN_TRACKED_ICON = 'fad fa-thumbtack';
 // The chips over the list: what each counts and shows when picked. The first is picked on
 // opening.
 const LANSCAN_FILTERS = [
-  { key: 'all', icon: 'fad fa-network-wired', label: 'All', shows: () => true },
-  { key: 'online', icon: 'fad fa-signal', label: 'Online', shows: row => row.online },
-  { key: 'offline', icon: 'fad fa-power-off', label: 'Offline', shows: row => !row.online },
-  { key: 'tracked', icon: 'fad fa-thumbtack', label: 'Tracked', shows: row => row.tracked }
+  {
+    key: 'all',
+    icon: 'fad fa-network-wired',
+    label: 'All',
+    shows: () => true
+  },
+  {
+    key: 'online',
+    icon: 'fad fa-signal',
+    label: 'Online',
+    shows: row => row.online
+  },
+  {
+    key: 'offline',
+    icon: 'fad fa-power-off',
+    label: 'Offline',
+    shows: row => !row.online
+  },
+  {
+    key: 'tracked',
+    icon: 'fad fa-thumbtack',
+    label: 'Tracked',
+    shows: row => row.tracked
+  }
 ];
 const LANSCAN_FILTER_PICKED_CLASS = 'is-picked';
 
 // A device's icon, from its maker's name as nmap gives it; the first match wins.
 const LANSCAN_VENDOR_ICONS = [
-  { match: 'Raspberry Pi', icon: 'fab fa-raspberry-pi' },
+  {
+    match: 'Raspberry Pi',
+    icon: 'fab fa-raspberry-pi'
+  },
   //
-  { match: 'Proxmox', icon: 'fad fa-server' },
-  { match: 'Super Micro', icon: 'fad fa-server' },
-  { match: 'Broadcom Limited', icon: 'fad fa-server' },
+  {
+    match: 'Proxmox',
+    icon: 'fad fa-server'
+  },
+  {
+    match: 'Super Micro',
+    icon: 'fad fa-server'
+  },
+  {
+    match: 'Broadcom Limited',
+    icon: 'fad fa-server'
+  },
   //
-  { match: 'Apple', icon: 'fab fa-apple' },
+  {
+    match: 'Apple',
+    icon: 'fab fa-apple'
+  },
   //
-  { match: 'Ubiquiti', icon: 'fad fa-wifi' },
+  {
+    match: 'Ubiquiti',
+    icon: 'fad fa-wifi'
+  },
   //
-  { match: 'Espressif', icon: 'fad fa-microchip' },
+  {
+    match: 'Espressif',
+    icon: 'fad fa-microchip'
+  },
   //
-  { match: 'Intel', icon: 'fad fa-desktop' },
-  { match: 'Giga-byte', icon: 'fad fa-desktop' },
-  { match: 'ASUSTek', icon: 'fad fa-desktop' },
-  { match: 'Lenovo', icon: 'fad fa-desktop' },
-  { match: 'Dell', icon: 'fad fa-desktop' },
-  { match: 'Hewlett Packard', icon: 'fad fa-desktop' }
+  {
+    match: 'Intel',
+    icon: 'fad fa-desktop'
+  },
+  {
+    match: 'Giga-byte',
+    icon: 'fad fa-desktop'
+  },
+  {
+    match: 'ASUSTek',
+    icon: 'fad fa-desktop'
+  },
+  {
+    match: 'Lenovo',
+    icon: 'fad fa-desktop'
+  },
+  {
+    match: 'Dell',
+    icon: 'fad fa-desktop'
+  },
+  {
+    match: 'Hewlett Packard',
+    icon: 'fad fa-desktop'
+  }
   //
 ];
 const LANSCAN_DEFAULT_ICON = 'fad fa-network-wired';

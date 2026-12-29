@@ -59,12 +59,36 @@ const BOARD_SENSOR_NAMES = {
 
 // The tiles, in order: each one's key, icon and name.
 const TILES = [
-  { key: 'cpu', icon: 'fad fa-microchip', name: 'CPU' },
-  { key: 'memory', icon: 'fad fa-memory', name: 'Memory' },
-  { key: 'fans', icon: 'fad fa-fan', name: 'Fans' },
-  { key: 'temp', icon: 'fad fa-thermometer-half', name: 'CPU temp' },
-  { key: 'network', icon: 'fad fa-network-wired', name: 'Network' },
-  { key: 'uptime', icon: 'fad fa-clock', name: 'Uptime' }
+  {
+    key: 'cpu',
+    icon: 'fad fa-microchip',
+    name: 'CPU'
+  },
+  {
+    key: 'memory',
+    icon: 'fad fa-memory',
+    name: 'Memory'
+  },
+  {
+    key: 'fans',
+    icon: 'fad fa-fan',
+    name: 'Fans'
+  },
+  {
+    key: 'temp',
+    icon: 'fad fa-thermometer-half',
+    name: 'CPU temp'
+  },
+  {
+    key: 'network',
+    icon: 'fad fa-network-wired',
+    name: 'Network'
+  },
+  {
+    key: 'uptime',
+    icon: 'fad fa-clock',
+    name: 'Uptime'
+  }
 ];
 
 // Proxmox's own logo for the hero, as its media kit gives it (proxmox.com, the logo pack's

@@ -157,6 +157,19 @@
  *                   saved, or if the saved one cannot be read. The floor is
  *                   always 1. Every command is listed with its replies in
  *                   "BedroomHubExt Serial Command Reference.md"
+ * v25- 12/28/2026 - the brightness read-back (11004) answers the level last
+ *                   set whether the strip is lit or blank, where it answered 0
+ *                   for a blank strip, so the level can be read and set while
+ *                   the strip is off and is kept for whatever is shown next.
+ *                   Whether the strip is lit is 11003's to say. The power
+ *                   limit is any whole percentage from 10 to 100, set on a
+ *                   register of its own (17), where it was one of three set
+ *                   by 11021-11023, which now answer with the error frame;
+ *                   11024 still reads it back. A limit saved before is kept.
+ *                   Removed: the lava effect (11010) with its draw function
+ *                   and constants. Two effects made for a strip seen only as
+ *                   its glow on the floor, wide shapes in colors far apart
+ *                   on the wheel: comet (11010) and ripples (11011)
  *
  * Link: hardware UART at 9600 baud - pin 0 = RX (hub ExtSerial2 TX), pin 1 =
  * TX (hub ExtSerial2 RX). On an Uno this port is shared with the USB/bootloader
@@ -170,12 +183,12 @@
  * Command map (the hub routes registers 11-20 to this node):
  *   Reg 11: control commands
  *           000 hello                 001 LEDs off (fades out) 002 pause
- *           003 strip lit? (0/1)      004 brightness level read-back (0 = blank)
+ *           003 strip lit? (0/1)      004 brightness level read-back
  *           005 rainbow               006 color cycle          007 loading bar
- *           008 stars                 009 aurora               010 lava
- *           021/022/023 limit the strip to 50% / 90% / 100% (no limit) of its
- *               full power, saved in the EEPROM; 024 reads the limit back
- *               ("50", "90" or "100"). 50% until one is saved.
+ *           008 stars                 009 aurora               010 comet
+ *           011 ripples
+ *           024 reads the strip's power limit back, in percent ("10" to
+ *               "100"; register 17 sets it)
  *           041/042/043/044 motor fwd / rev / stop / status (0=idle,1=fwd,2=rev)
  *           050 all four inputs, one digit each in the order below ("1101")
  *           051 input port #1 tip (D2)    052 input port #1 ring (D3)
@@ -198,8 +211,12 @@
  *           retries any command it gets no reply to: a repeat simply repaints
  *           the same color instead of leaving the channels out of step.
  *   Reg 16: BRIGHTNESS level (0-255), mapped perceptually onto 1..the power
- *           limit (11021-11023). Level 0 is the dimmest setting, never fully
+ *           limit (register 17). Level 0 is the dimmest setting, never fully
  *           off; 11004 echoes the level back linearly.
+ *   Reg 17: POWER LIMIT (010-100), the most power the strip may be driven at,
+ *           in percent of its full power; 100 is no limit. Saved in the
+ *           EEPROM and applied at once. 50% until one is saved. A value
+ *           outside 10-100 answers with the error frame and changes nothing.
  *   Replies are the OK / hello text, a status digit, or the error text.
  *
  * Effects run in the background but only call strip.show() while the link is
@@ -226,11 +243,12 @@ Adafruit_NeoPixel strip(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
 // --- LED power limit (saved setting) ---
 // The most power the strip may be driven at, as a percentage of its full
 // hardware brightness. A brightness level of 255 (register 16) maps to this
-// ceiling and a level of 0 to MIN_LED_BRIGHTNESS. It is chosen over the link
-// from powerLimitPercents (11021 the first, 11023 the last) and kept in the
-// EEPROM, so it survives the board being unplugged.
-const uint8_t powerLimitPercents[] = { 50, 90, 100 };
-const uint8_t powerLimitCount = sizeof(powerLimitPercents) / sizeof(powerLimitPercents[0]);
+// ceiling and a level of 0 to MIN_LED_BRIGHTNESS. It is set over the link
+// (register 17) to any whole percentage from MIN_POWER_LIMIT_PERCENT to
+// MAX_POWER_LIMIT_PERCENT and kept in the EEPROM, so it survives the board
+// being unplugged.
+const uint8_t MIN_POWER_LIMIT_PERCENT = 10;
+const uint8_t MAX_POWER_LIMIT_PERCENT = 100; // no limit: full power
 // The limit used until one is saved, or when the saved one cannot be read.
 const uint8_t DEFAULT_POWER_LIMIT_PERCENT = 50;
 // The brightness a level of 0 maps to: never 0, which would blank the strip.
@@ -274,7 +292,7 @@ const uint16_t BAR_PIXEL_STEP    = 80; // 100 = 1.00 px/frame = 33 px/s at 30 ms
 
 // Time steps are in hundredths of a time unit per frame, for the effects drawn
 // from a place in a loop rather than from a hue or a pixel position (stars,
-// aurora, lava). One loop is TIME_LOOP_UNITS (32768) time units, and everything
+// aurora, comet, ripples). One loop is TIME_LOOP_UNITS (32768) time units, and everything
 // in such an effect repeats a whole number of times in it, so the loop closes
 // with no jump:
 //   seconds per loop = 32768 * EFFECT_INTERVAL_MS / (step * 10)
@@ -282,7 +300,8 @@ const uint16_t BAR_PIXEL_STEP    = 80; // 100 = 1.00 px/frame = 33 px/s at 30 ms
 //   Doubling a step doubles that effect's speed.
 const uint16_t STARS_TIME_STEP   = 273; // 273 = a 6 minute loop at 30 ms
 const uint16_t AURORA_TIME_STEP  = 273; // 273 = a 6 minute loop at 30 ms
-const uint16_t LAVA_TIME_STEP    = 273; // 273 = a 6 minute loop at 30 ms
+const uint16_t COMET_TIME_STEP   = 273; // 273 = a 6 minute loop at 30 ms
+const uint16_t RIPPLES_TIME_STEP = 273; // 273 = a 6 minute loop at 30 ms
 
 // Ceiling on the elapsed time one frame may absorb, in frame intervals. A
 // small gap is caught up smoothly; a long one - the holdoff during a command
@@ -389,30 +408,56 @@ const uint8_t auroraPalette[][3] = {
 };
 const uint8_t auroraPaletteCount = sizeof(auroraPalette) / sizeof(auroraPalette[0]);
 
-// --- lava effect ---
-// A few soft blobs drift end to end over a dark base, each swinging a whole
-// number of times per loop and so at its own pace, and each a little wider
-// than the last. Where blobs overlap the color turns from LAVA_COLOR toward
-// LAVA_OVERLAP_COLOR.
-const uint8_t lavaSwingsPerLoop[] = { 4, 5, 7, 8 }; // 90, 72, 51 and 45 s each at a 6 minute loop
-const uint8_t lavaBlobCount = sizeof(lavaSwingsPerLoop) / sizeof(lavaSwingsPerLoop[0]);
-// Where in its swing each blob starts, in 1/65536ths of a swing.
-const uint16_t lavaSwingStart[] = { 0, 19817, 39634, 59451 };
-// Each blob's width as its reciprocal: 8192 / (width in pixels), for widths of
-// 4.5, 5.5, 6.5 and 7.5 pixels. The width is the distance from the blob's
-// center at which it has dimmed to 37%.
-const uint16_t lavaInverseWidth[] = { 1820, 1489, 1260, 1092 };
-#define LAVA_COLOR         0xFF4600UL // a blob, before gamma (orange)
-#define LAVA_OVERLAP_COLOR 0xFF0078UL // where blobs overlap, before gamma (magenta)
-#define LAVA_BASE_COLOR    0x1C0004UL // between the blobs, before gamma (dark red)
-#define LAVA_FLOOR         0x060000UL // the least each channel shows: a faint red
-// The blob's bell curve, exp(-x * x) * 255 for x = 0, 1/8, 2/8 ... 20/8, read
-// by lavaBell(). In flash, as it is only read.
-const uint8_t lavaBellCurve[] PROGMEM = {
+// --- soft shapes (comet, ripples) ---
+// A bell curve, exp(-x * x) * 255 for x = 0, 1/8, 2/8 ... 20/8, read by
+// effectBell(). In flash, as it is only read.
+const uint8_t effectBellCurve[] PROGMEM = {
   255, 251, 240, 222, 199, 173, 145, 119, 94, 72, 53,
   38, 27, 18, 12, 8, 5, 3, 2, 1, 0
 };
-const uint8_t lavaBellCurveLast = (sizeof(lavaBellCurve) / sizeof(lavaBellCurve[0])) - 1;
+const uint8_t effectBellCurveLast = (sizeof(effectBellCurve) / sizeof(effectBellCurve[0])) - 1;
+// A shape's width for effectBell(), as its reciprocal: 8192 / (width in
+// pixels). The width is the distance from the shape's center at which it has
+// dimmed to 37%.
+#define BELL_INVERSE_WIDTH(widthPixels) ((uint16_t)((8192.0 / (widthPixels)) + 0.5))
+
+// --- comet effect ---
+// One bright head with a fading tail crosses the strip, pass after pass, each
+// pass in a new color over a dim glow of the opposite color. Made to be seen
+// as light on the floor, so the head is wide and the two colors far apart.
+const uint8_t COMET_PASSES_PER_LOOP = 30; // 12 s a pass at a 6 minute loop
+// How far round the wheel each pass's color is from the last, in hue units:
+// 11/30 of the wheel, so 30 passes come back to the first color and the loop
+// closes with the same change of color as any other pass.
+const uint16_t COMET_HUE_STEP = 24030;
+// The head's path, in pixels: it starts this far before the first pixel and
+// ends this far past the last, so it and its tail come on and leave smoothly.
+const uint8_t COMET_LEAD_IN_PIXELS  = 8;
+const uint8_t COMET_LEAD_OUT_PIXELS = 26;
+const uint16_t COMET_HEAD_INVERSE_WIDTH = BELL_INVERSE_WIDTH(6); // a head 6 pixels wide
+const uint8_t COMET_TAIL_PIXELS = 40; // the tail has faded out this far behind the head
+// The glow between passes: the opposite color at this much of full (0-255),
+// added after gamma so it is not rounded away. Valid 0..255, useful 4..30.
+const uint8_t COMET_BASE_SCALE = 10;
+
+// --- ripples effect ---
+// A ring of color starts at the middle of the strip and spreads to both ends,
+// fading as it goes, one after another and each a new color. Made to be seen
+// as light on the floor, as the comet is.
+const uint8_t RIPPLES_PER_LOOP = 120; // a new ring every 3 s at a 6 minute loop
+// How far round the wheel each ring's color is from the last: 46/120 of the
+// wheel, so 120 rings come back to the first color (see COMET_HUE_STEP).
+const uint16_t RIPPLES_HUE_STEP = 25122;
+// Rings drawn at once: the newest and the ones before it still on the strip.
+const uint8_t RIPPLES_RINGS_SHOWN = 3;
+// How far a ring's radius grows in the time between two rings, in 1/16ths of
+// a pixel: 264 is 16.5 pixels, so 5.5 pixels a second.
+const uint16_t RIPPLES_GROWTH_SIXTEENTHS = 264;
+// The radius at which a ring has faded out, in 1/16ths of a pixel (44 pixels).
+// Past half the strip, so a ring is still seen as it reaches the ends.
+const uint16_t RIPPLES_FADE_SIXTEENTHS = 704;
+const uint16_t RIPPLES_INVERSE_WIDTH = BELL_INVERSE_WIDTH(6.5); // a ring 6.5 pixels wide
+#define RIPPLES_FLOOR 0x010104UL // the least each channel shows: a faint blue
 
 // --- link to the hub (hardware USART) ---
 // Pin 0 = RX, pin 1 = TX. No port object is declared; the core provides
@@ -507,6 +552,7 @@ const uint8_t regStageRed          = 12; // stage red channel
 const uint8_t regStageGreen        = 13; // stage green channel
 const uint8_t regStageBlue         = 14; // stage blue channel
 const uint8_t regBrightness        = 16; // set overall brightness
+const uint8_t regPowerLimit        = 17; // set the strip's power limit, in percent
 
 // --- control-register (11) command values ---
 const uint16_t ctrlAbout           = 0; // reply with the hello message
@@ -519,9 +565,8 @@ const uint16_t ctrlCycle           = 6; // start the color-cycle effect
 const uint16_t ctrlSweep           = 7; // start the loading bar effect
 const uint16_t ctrlStars           = 8; // start the stars effect
 const uint16_t ctrlAurora          = 9; // start the aurora effect
-const uint16_t ctrlLava            = 10; // start the lava effect
-const uint16_t ctrlPowerLimitFirst = 21; // limit the strip to the first of powerLimitPercents;
-                                         // the others follow (22, 23)
+const uint16_t ctrlComet           = 10; // start the comet effect
+const uint16_t ctrlRipples         = 11; // start the ripples effect
 const uint16_t ctrlPowerLimitRead  = 24; // report the strip's power limit, in percent
 const uint16_t ctrlMotorFwd        = 41; // run the bed motor forward (repeat to extend)
 const uint16_t ctrlMotorRev        = 42; // run the bed motor in reverse (repeat to extend)
@@ -567,12 +612,13 @@ const uint8_t effectCycle   = 2; // whole strip cycling through hues
 const uint8_t effectSweep   = 4; // loading bar filling the strip, alternating ends
 const uint8_t effectStars   = 5; // single pixels twinkling on a dark blue sky
 const uint8_t effectAurora  = 6; // green, teal and violet curtains drifting
-const uint8_t effectLava    = 7; // warm blobs merging and parting on dark red
+const uint8_t effectComet   = 7; // a bright head and tail crossing, a new color each pass
+const uint8_t effectRipples = 8; // rings of color spreading from the middle
 uint8_t effectMode = effectNone;
 bool effectPaused = false;
 // How far the running effect is through its animation, in 1/4096ths of one
 // phase unit - a hue unit for the hue effects, a pixel for the loading bar, a
-// time unit for stars, aurora and lava.
+// time unit for stars, aurora, comet and ripples.
 // Only one effect is ever active, so they share this one accumulator;
 // startEffect() zeroes it and serviceEffects() wraps it to the effect's
 // period.
@@ -792,8 +838,12 @@ void serviceEffects() {
       phaseRate = TIME_RATE(AURORA_TIME_STEP);
       phasePeriod = TIME_PERIOD;
       break;
-    case effectLava:
-      phaseRate = TIME_RATE(LAVA_TIME_STEP);
+    case effectComet:
+      phaseRate = TIME_RATE(COMET_TIME_STEP);
+      phasePeriod = TIME_PERIOD;
+      break;
+    case effectRipples:
+      phaseRate = TIME_RATE(RIPPLES_TIME_STEP);
       phasePeriod = TIME_PERIOD;
       break;
     default:
@@ -838,8 +888,11 @@ bool drawEffectFrame() {
     case effectAurora:
       drawAuroraFrame();
       return true;
-    case effectLava:
-      drawLavaFrame();
+    case effectComet:
+      drawCometFrame();
+      return true;
+    case effectRipples:
+      drawRipplesFrame();
       return true;
     default:
       return false;
@@ -1002,7 +1055,7 @@ uint32_t scaleColor(uint32_t color, uint8_t scale) {
 }
 
 // The running effect's place in its loop, 0 .. TIME_LOOP_UNITS-1, for the
-// effects drawn from time (stars, aurora, lava).
+// effects drawn from time (stars, aurora, comet, ripples).
 uint16_t effectLoopTime() {
   return (uint16_t)(effectPhase >> 12);
 }
@@ -1132,74 +1185,132 @@ void drawAuroraFrame() {
   }
 }
 
-// A smooth sine for an angle of 0-65535 (once round): 0 at the bottom of the
-// wave, 65280 at the top, 32768 at angle 0. Finer than the library's 256-entry
-// sine8(), whose entries it eases between, so a slow drift does not step.
-uint16_t effectSine16(uint16_t angle) {
-  uint8_t tableIndex = (uint8_t)(angle >> 8);
-  uint8_t tableFraction = (uint8_t)angle;
-  int16_t lowValue = strip.sine8(tableIndex);
-  int16_t highValue = strip.sine8((uint8_t)(tableIndex + 1));
-  int16_t valueStep = highValue - lowValue;
-  return (uint16_t)((lowValue * 256) + (valueStep * (int16_t)tableFraction));
-}
-
-// The blob's bell curve, exp(-x * x), for x in 1/2048ths (8 table steps of 256
-// to each unit): 255 at 0, 94 at 2048, 0 from the table's end on.
-uint8_t lavaBell(uint32_t scaledDistance) {
+// A bell curve, exp(-x * x), for x in 1/2048ths (8 table steps of 256 to each
+// unit): 255 at 0, 94 at 2048, 0 from the table's end on. For a shape a given
+// width, x is the distance from its center in 1/16ths of a pixel times the
+// width's BELL_INVERSE_WIDTH(), shifted right by 6.
+// effectBell(2048) -> 94, the level one width from the center
+uint8_t effectBell(uint32_t scaledDistance) {
   uint16_t tableIndex = (uint16_t)(scaledDistance >> 8);
-  if (tableIndex >= lavaBellCurveLast) {
+  if (tableIndex >= effectBellCurveLast) {
     return 0;
   }
   uint8_t tableFraction = (uint8_t)scaledDistance;
-  uint8_t nearValue = pgm_read_byte(&lavaBellCurve[tableIndex]);
-  uint8_t farValue = pgm_read_byte(&lavaBellCurve[tableIndex + 1]);
+  uint8_t nearValue = pgm_read_byte(&effectBellCurve[tableIndex]);
+  uint8_t farValue = pgm_read_byte(&effectBellCurve[tableIndex + 1]);
   return mixChannel(nearValue, farValue, tableFraction);
 }
 
-// Builds one frame of the lava effect: finds where each blob is on its swing,
-// adds the blobs' bell curves up at every pixel, and colors the pixel by the
-// total - the base where it is low, a blob's color where it is full, and the
-// overlap color where two blobs have run together.
-void drawLavaFrame() {
-  uint16_t loopTime = effectLoopTime();
-  // each blob's center, in 1/16ths of a pixel from the strip's first pixel
-  uint16_t blobCenter[lavaBlobCount];
-  const uint16_t travelSixteenths = (uint16_t)(NUM_LEDS - 1) * 16;
-  for (uint8_t blob = 0; blob < lavaBlobCount; blob++) {
-    uint32_t angleStep = (65536UL / TIME_LOOP_UNITS) * lavaSwingsPerLoop[blob];
-    uint16_t swingAngle = (uint16_t)(((uint32_t)loopTime * angleStep) + lavaSwingStart[blob]);
-    uint32_t swingPlace = effectSine16(swingAngle); // 0 one end, 65280 the other
-    blobCenter[blob] = (uint16_t)((swingPlace * travelSixteenths) >> 16);
+// Adds two channel values as light, stopping at full: addChannel(200, 100) -> 255
+uint8_t addChannel(uint8_t first, uint8_t second) {
+  uint16_t sum = (uint16_t)first + (uint16_t)second;
+  if (sum > 255) {
+    return 255;
   }
+  return (uint8_t)sum;
+}
+
+// Adds two packed colors channel by channel, as addChannel() does.
+uint32_t addColor(uint32_t first, uint32_t second) {
+  uint8_t red = addChannel((uint8_t)(first >> 16), (uint8_t)(second >> 16));
+  uint8_t green = addChannel((uint8_t)(first >> 8), (uint8_t)(second >> 8));
+  uint8_t blue = addChannel((uint8_t)first, (uint8_t)second);
+  return strip.Color(red, green, blue);
+}
+
+// Builds one frame of the comet effect: finds which pass the loop is in and
+// how far the head has come, then lights each pixel by its distance from the
+// head - a bell curve round it, and behind it a tail falling away to nothing
+// over COMET_TAIL_PIXELS - in the pass's color, on the dim opposite color.
+void drawCometFrame() {
+  uint16_t loopTime = effectLoopTime();
+  // 16.16 fixed point: the pass number, and how far through the pass
+  uint32_t passStep = (65536UL / TIME_LOOP_UNITS) * COMET_PASSES_PER_LOOP;
+  uint32_t passPosition = (uint32_t)loopTime * passStep;
+  uint16_t passNumber = (uint16_t)(passPosition >> 16);
+  uint16_t passFraction = (uint16_t)passPosition;
+  uint16_t passHue = (uint16_t)(passNumber * COMET_HUE_STEP);
+  uint32_t headColor = strip.ColorHSV(passHue);
+  uint32_t baseColor = scaleColor(strip.ColorHSV((uint16_t)(passHue + 32768u)), COMET_BASE_SCALE);
+  // the head's place, in 1/16ths of a pixel from the first pixel (negative before it)
+  const uint32_t pathSixteenths = (uint32_t)(COMET_LEAD_IN_PIXELS + NUM_LEDS + COMET_LEAD_OUT_PIXELS) * 16;
+  int16_t headTravel = (int16_t)(((uint32_t)passFraction * pathSixteenths) >> 16);
+  int16_t headPlace = headTravel - ((int16_t)COMET_LEAD_IN_PIXELS * 16);
+  const int16_t tailSixteenths = (int16_t)COMET_TAIL_PIXELS * 16;
+  for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
+    int16_t behindHead = headPlace - ((int16_t)_idx * 16); // positive: the head has passed
+    uint16_t distance;
+    if (behindHead >= 0) {
+      distance = (uint16_t)behindHead;
+    } else {
+      distance = (uint16_t)(-behindHead);
+    }
+    uint32_t scaledDistance = ((uint32_t)distance * COMET_HEAD_INVERSE_WIDTH) >> 6;
+    uint8_t level = effectBell(scaledDistance);
+    if ((behindHead > 0) && (behindHead < tailSixteenths)) {
+      // the tail: full at the head, squared so it falls away quickly at first
+      uint16_t tailLeft = (uint16_t)(tailSixteenths - behindHead);
+      uint16_t tailLinear = (uint16_t)(((uint32_t)tailLeft * 255) / (uint16_t)tailSixteenths);
+      uint8_t tailLevel = (uint8_t)((tailLinear * tailLinear) >> 8);
+      if (tailLevel > level) {
+        level = tailLevel;
+      }
+    }
+    uint32_t cometColor = effectColorWithFloor(scaleColor(headColor, level), 0);
+    strip.setPixelColor(_idx, addColor(cometColor, baseColor));
+  }
+}
+
+// Builds one frame of the ripples effect: works out the radius, fade and color
+// of the newest ring and the ones before it still on the strip, then lights
+// each pixel by its distance from each ring's edge, the rings added together.
+void drawRipplesFrame() {
+  uint16_t loopTime = effectLoopTime();
+  // 16.16 fixed point: the newest ring's number, and how far to the next ring
+  uint32_t ringStep = (65536UL / TIME_LOOP_UNITS) * RIPPLES_PER_LOOP;
+  uint32_t ringPosition = (uint32_t)loopTime * ringStep;
+  uint16_t newestRing = (uint16_t)(ringPosition >> 16);
+  uint16_t ringFraction = (uint16_t)ringPosition;
+  uint16_t ringRadius[RIPPLES_RINGS_SHOWN]; // in 1/16ths of a pixel
+  uint8_t ringFade[RIPPLES_RINGS_SHOWN];    // 255 at the middle, 0 once faded out
+  uint32_t ringColor[RIPPLES_RINGS_SHOWN];
+  for (uint8_t age = 0; age < RIPPLES_RINGS_SHOWN; age++) {
+    // rings since this one started, in 16.16: its age and the newest's fraction
+    uint32_t ringProgress = ((uint32_t)age << 16) + ringFraction;
+    uint16_t radius = (uint16_t)((ringProgress * RIPPLES_GROWTH_SIXTEENTHS) >> 16);
+    ringRadius[age] = radius;
+    ringFade[age] = 0;
+    if (radius < RIPPLES_FADE_SIXTEENTHS) {
+      uint16_t fadeLeft = RIPPLES_FADE_SIXTEENTHS - radius;
+      ringFade[age] = (uint8_t)(((uint32_t)fadeLeft * 255) / RIPPLES_FADE_SIXTEENTHS);
+    }
+    // the ring's number, wrapped: the rings before the loop's first are its last
+    uint16_t ringNumber = (uint16_t)((newestRing + RIPPLES_PER_LOOP - age) % RIPPLES_PER_LOOP);
+    ringColor[age] = strip.ColorHSV((uint16_t)(ringNumber * RIPPLES_HUE_STEP));
+  }
+  const uint16_t centerPlace = (uint16_t)(NUM_LEDS - 1) * 8; // the middle, in 1/16ths of a pixel
   for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
     uint16_t pixelPlace = _idx * 16;
-    uint16_t density = 0; // 255 = one blob's center
-    for (uint8_t blob = 0; blob < lavaBlobCount; blob++) {
-      uint16_t distance;
-      if (pixelPlace >= blobCenter[blob]) {
-        distance = pixelPlace - blobCenter[blob];
-      } else {
-        distance = blobCenter[blob] - pixelPlace;
-      }
-      // (distance / 16) pixels / width, in the bell curve's 1/2048ths
-      uint32_t scaledDistance = ((uint32_t)distance * lavaInverseWidth[blob]) >> 6;
-      density += lavaBell(scaledDistance);
-    }
-    uint8_t body = 255;
-    uint8_t overlap = 0;
-    if (density < 255) {
-      body = (uint8_t)density;
-    } else if (density >= 510) {
-      overlap = 255;
+    uint16_t fromCenter;
+    if (pixelPlace >= centerPlace) {
+      fromCenter = pixelPlace - centerPlace;
     } else {
-      overlap = (uint8_t)(density - 255);
+      fromCenter = centerPlace - pixelPlace;
     }
-    // squared, so a blob has a soft edge but a clear outline
-    uint8_t bodyLevel = (uint8_t)(((uint16_t)body * body) >> 8);
-    uint32_t blobColor = mixColor(LAVA_COLOR, LAVA_OVERLAP_COLOR, overlap);
-    uint32_t pixelColor = mixColor(LAVA_BASE_COLOR, blobColor, bodyLevel);
-    strip.setPixelColor(_idx, effectColorWithFloor(pixelColor, LAVA_FLOOR));
+    uint32_t pixelColor = 0;
+    for (uint8_t age = 0; age < RIPPLES_RINGS_SHOWN; age++) {
+      uint16_t fromEdge;
+      if (fromCenter >= ringRadius[age]) {
+        fromEdge = fromCenter - ringRadius[age];
+      } else {
+        fromEdge = ringRadius[age] - fromCenter;
+      }
+      uint32_t scaledDistance = ((uint32_t)fromEdge * RIPPLES_INVERSE_WIDTH) >> 6;
+      uint16_t edgeLevel = effectBell(scaledDistance);
+      uint8_t ringLevel = (uint8_t)((edgeLevel * ringFade[age]) >> 8);
+      pixelColor = addColor(pixelColor, scaleColor(ringColor[age], ringLevel));
+    }
+    strip.setPixelColor(_idx, effectColorWithFloor(pixelColor, RIPPLES_FLOOR));
   }
 }
 
@@ -1401,7 +1512,8 @@ void processCmdData(uint8_t messageStart) {
 }
 
 // Dispatches a decoded register/command pair: register 11 carries every control
-// command, 12-14 the color channels and 16 the brightness. Unknown registers
+// command, 12-14 the color channels, 16 the brightness and 17 the strip's
+// power limit. Unknown registers
 // and out-of-range values reply with the error frame.
 void handleCommand(uint8_t messageRegister, uint16_t messageData) {
   switch (messageRegister) {
@@ -1435,6 +1547,16 @@ void handleCommand(uint8_t messageRegister, uint16_t messageData) {
         // follows turns interrupts off
         sendResponse(okMessage);
         setBrightnessLevel((uint8_t)messageData);
+      } else {
+        sendResponse(errorMessage);
+      }
+      break;
+    case regPowerLimit:
+      if (isPowerLimitPercent(messageData)) {
+        // reply first, like the other LED commands: the EEPROM write and the
+        // strip write that follow take a few milliseconds
+        sendResponse(okMessage);
+        setPowerLimit((uint8_t)messageData);
       } else {
         sendResponse(errorMessage);
       }
@@ -1512,9 +1634,13 @@ void handleControlCommand(uint16_t messageData) {
       sendResponse(okMessage);
       startEffect(effectAurora);
       break;
-    case ctrlLava:
+    case ctrlComet:
       sendResponse(okMessage);
-      startEffect(effectLava);
+      startEffect(effectComet);
+      break;
+    case ctrlRipples:
+      sendResponse(okMessage);
+      startEffect(effectRipples);
       break;
     case ctrlPauseLeds:
       effectPaused = true;
@@ -1528,13 +1654,10 @@ void handleControlCommand(uint16_t messageData) {
       }
       break;
     case ctrlBrightnessLeds: {
-      if (isStripLit()) {
-        char brightnessText[4];
-        itoa(showLedsBrightness(), brightnessText, 10);
-        sendResponse(brightnessText);
-      } else {
-        sendResponse(powerStateOff);
-      }
+      // the level is answered lit or blank, as it is kept for what is shown next
+      char brightnessText[4];
+      itoa(showLedsBrightness(), brightnessText, 10);
+      sendResponse(brightnessText);
       break;
     }
     case ctrlMotorFwd:
@@ -1566,20 +1689,11 @@ void handleControlCommand(uint16_t messageData) {
   }
 }
 
-// Handles the strip's power limit commands (021-023 set it, 024 reads it) and
+// Handles the strip's power limit read-back (024; register 17 sets it) and
 // the general-purpose I/O commands: 050 every input, 051-054 one input,
 // 061-064 and 071-074 one output. Any other value is rejected here, which is
 // what makes unused register 11 values answer with the error frame.
 void handleIoCommand(uint16_t messageData) {
-  uint16_t powerLimitCommandEnd = ctrlPowerLimitFirst + powerLimitCount; // one past the last
-  if ((messageData >= ctrlPowerLimitFirst) && (messageData < powerLimitCommandEnd)) {
-    uint8_t limitIndex = (uint8_t)(messageData - ctrlPowerLimitFirst);
-    // reply first, like the other LED commands: the EEPROM write and the strip
-    // write that follow take a few milliseconds
-    sendResponse(okMessage);
-    setPowerLimit(powerLimitPercents[limitIndex]);
-    return;
-  }
   if (messageData == ctrlPowerLimitRead) {
     char limitText[4];
     itoa(powerLimitPercent, limitText, 10);
@@ -1864,15 +1978,13 @@ void fillStripWithStagedColor() {
   strip.show();
 }
 
-// Says whether a percentage is one of the limits the link can set.
-// isPowerLimitPercent(90) -> true, isPowerLimitPercent(75) -> false
-bool isPowerLimitPercent(uint8_t percent) {
-  for (uint8_t _idx = 0; _idx < powerLimitCount; _idx++) {
-    if (powerLimitPercents[_idx] == percent) {
-      return true;
-    }
-  }
-  return false;
+// Says whether a percentage is a limit the link can set: a whole number from
+// MIN_POWER_LIMIT_PERCENT to MAX_POWER_LIMIT_PERCENT.
+// isPowerLimitPercent(75) -> true, isPowerLimitPercent(5) -> false
+bool isPowerLimitPercent(uint16_t percent) {
+  bool isAtLeastMin = (percent >= MIN_POWER_LIMIT_PERCENT);
+  bool isAtMostMax = (percent <= MAX_POWER_LIMIT_PERCENT);
+  return (isAtLeastMin && isAtMostMax);
 }
 
 // Reads the saved power limit from the EEPROM, in percent. Gives
@@ -1903,9 +2015,10 @@ void savePowerLimit(uint8_t percent) {
   EEPROM.update(POWER_LIMIT_EEPROM_ADDRESS, POWER_LIMIT_EEPROM_MARKER);
 }
 
-// Sets the strip's power limit to one of powerLimitPercents, saves it, and
-// applies it at once: the brightness level in use is mapped again under the
-// new ceiling and the strip redrawn. Called after the reply is sent.
+// Sets the strip's power limit (a percentage isPowerLimitPercent() accepts),
+// saves it, and applies it at once: the brightness level in use is mapped
+// again under the new ceiling and the strip redrawn. Called after the reply is
+// sent.
 void setPowerLimit(uint8_t percent) {
   powerLimitPercent = percent;
   savePowerLimit(percent);

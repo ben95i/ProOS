@@ -32,12 +32,36 @@ const LOAD_DECIMALS = 2;
 // The box's rows, in order: each a name with its icon, and its value worked out from
 // the /api/sysinfo answer by the function of the same key in ROW_VALUES.
 const ABOUT_ROWS = [
-  { key: 'os', icon: 'fab fa-linux', label: 'OS' },
-  { key: 'kernel', icon: 'fad fa-code-branch', label: 'Kernel' },
-  { key: 'cpu', icon: 'fad fa-microchip', label: 'CPU' },
-  { key: 'load', icon: 'fad fa-tachometer-alt', label: 'Load' },
-  { key: 'memory', icon: 'fad fa-memory', label: 'Memory' },
-  { key: 'uptime', icon: 'fad fa-clock', label: 'Uptime' }
+  {
+    key: 'os',
+    icon: 'fab fa-linux',
+    label: 'OS'
+  },
+  {
+    key: 'kernel',
+    icon: 'fad fa-code-branch',
+    label: 'Kernel'
+  },
+  {
+    key: 'cpu',
+    icon: 'fad fa-microchip',
+    label: 'CPU'
+  },
+  {
+    key: 'load',
+    icon: 'fad fa-tachometer-alt',
+    label: 'Load'
+  },
+  {
+    key: 'memory',
+    icon: 'fad fa-memory',
+    label: 'Memory'
+  },
+  {
+    key: 'uptime',
+    icon: 'fad fa-clock',
+    label: 'Uptime'
+  }
 ];
 
 // the open window's parts, or null; a read that lands after its window closed is dropped
