@@ -12,6 +12,7 @@
 //   /api/<room>/<device>/<command>     a device command (livingrm.js, bedrm.js, bathrm.js)
 //   /api/weather                       the weather widget's reading (weather.js)
 //   /api/sitelookup?url=<base64>       a page's title and favicon (sitelookup.js)
+//   /api/time                          the server's date, time and time zone (clock.js)
 // and the page's files, the two routes that are not command routes:
 //   GET  /api/read?file=&folder=       a file in the RAM disk's store/, or an edit lock
 //   POST /api/write?file=&folder=      writes one
@@ -32,6 +33,7 @@ const { BEDRM_ROOM, registerBedrmRoutes } = require('./bedrm');
 const { BATHRM_ROOM, registerBathrmRoutes } = require('./bathrm');
 const { runSiteLookup } = require('./sitelookup');
 const { runWeatherWidget } = require('./weather');
+const { registerClockRoutes } = require('./clock');
 const { triggerCommand, STORE_DIR, LOCKS_DIR } = require('./ramdisk');
 
 // the command only a Pi runs (rpi/controller.js), refused here
@@ -191,6 +193,7 @@ function registerCommandRoutes(app) {
         forgetRoomStatus();
         return runSiteLookup(queryText(request, 'url'));
     });
+    registerClockRoutes(app);
 }
 
 /**

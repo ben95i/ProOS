@@ -91,6 +91,8 @@ Every command, in short form; anything not listed replies 0. The on and off comm
 | `?18,0,1~` | — | **New.** All on: sends each LED its own on command (LED0 to 255) | `LED0~LED1` states |
 | `?18,0,2~` | — | **New.** Reads both LEDs' states | `LED0~LED1`, e.g. `1~0`: LED0 on, LED1 off |
 | `?19,0,N~` | 1–5 | **New.** Sets LED0's fade time, then shows it with a fade preview (see *Fade time*) | the new value |
+| `?20,0,0~` | — | **New.** Reads the clock (see *Clock and time sync*) | `set~epoch~UTC offset`, e.g. `1~1798570991~-18000`; `0~0~0` while the clock is not set |
+| `?20,0,1~` | — | **New.** Asks the server for the time now, as the first attempt of a new round | 1 started, 0 not (an attempt is running, or Wi-Fi is down) |
 
 Changed from the single-LED firmware, for clients to update:
 
@@ -142,6 +144,17 @@ Setting the fade time, even to the one already set, runs a **fade preview** so y
 - Any other change to LED0 ends the preview at once and takes over from wherever it had got to: motion turning LED0 on, its off delay running out, an on or off command, a mode that changes it, or `?3,0,N~`. A new fade time sent during a preview starts a new one that still returns to where LED0 was before the first.
 - The status page adds `fade preview` to the LED0 line while one runs, and the log shows its start and end.
 
+## Clock and time sync
+
+The light keeps the date, the time and the time zone, for features that run by the clock. It has no clock chip: it asks the Automate server (`automate_server` in `creds.h`, `GET /api/time` on port 80) and counts on from the answer with its own timer. The code is in `TimeSync.h` and `TimeSync.cpp` beside the sketch.
+
+- **When it asks:** once Wi-Fi is up after boot, then every 12 hours. An attempt that is due waits for Wi-Fi and for LED0 to finish a fade (neither counts as a failure), as connecting can hold the light's loop up: a few ms normally, 1 s at most when the server's host is down.
+- **A failed sync** (server not reachable, no whole reply within 3 s, or a reply that is not a 200 with every number in range) is tried again 15 minutes later. After 3 failures in a row the light gives up for that round, keeps the clock running on what it has, and starts the next round 12 hours later.
+- **Never set:** until the first sync succeeds there is no time. `clockIsValid()` is false, `?20,0,0~` replies `0~0~0`, and anything that depends on the time must stay off. The light then asks every 15 minutes until it has the time; only the first 3 failures are logged, so hours without the server do not fill the log. Once set, the clock stays valid until the light restarts.
+- **Time zone and daylight saving:** the server sends its UTC offset and, when one is coming, the moment the offset next changes and what it changes to, so the clock changes over on the second without waiting for a sync.
+- **Reading it:** `?20,0,0~` replies `set~epoch~UTC offset`: the epoch in seconds since 1970-01-01 UTC and the offset in seconds, local time being their sum. The status page shows the local date and time, how long ago it was synced and when the server is asked next. In the firmware, `readLocalTime(now)` fills a `struct tm` and returns false while the clock is not set.
+- **In the log:** `clock set: Tue 2026-12-29 14:03:11 UTC-05:00` for the first sync, `clock synced (+12 ms): …` for each later one with the correction it made, `time sync failed (<reason>), attempt 1 of 3` for a failure, and `…, given up after 3 attempts, clock kept` when a round ends without one.
+
 ## Settings
 
 Eight settings are stored in EEPROM and survive a reboot; each takes effect as soon as it is set.
@@ -184,6 +197,10 @@ settings:
   LED1:              mode 1 (motion activated), within 30 cm, off delay 15 s
   detect range:      0-150 cm (sent to the sensor)
   EEPROM:            saved
+clock:
+  time:              Tue 2026-12-29 14:03:11 UTC-05:00
+  last sync:         3541 s ago
+  next sync:         in 39658 s, 0 failed in a row (last failure: none)
 fixed configuration:
   report period:     0.1 s
   resolution:        20 cm gates
@@ -202,6 +219,7 @@ fixed configuration:
 | LED0 | Current level, the level a fade is heading to, and the on level; `fade preview` while one runs |
 | LED1 | `on` or `off` |
 | settings | The stored settings, each LED's on one line and LED0's fade time with how long a fade from off to full takes, the range sent to the sensor, and `EEPROM: saved` or `pending, writes in Ns` |
+| clock | The local date and time with the UTC offset, or `not set`; how long ago the server last set it, or `never`; and when it is asked next (`reading the server's reply` while an attempt runs), with the failed attempts in a row and why the last one failed |
 
 `?9,0,0~` returns the rolling log (newest 60 entries, oldest first; `?9,0,N~` for the newest N), stamped with uptime. Walking up to the sink and back out looks like this:
 
@@ -251,6 +269,8 @@ curl "http://BathroomLight.home:4000/?19,0,4~"   # fade time 4 (about 5 s), show
 curl "http://BathroomLight.home:4000/?8,0,0~"    # LED0 distance~delay~mode~LED1 distance~delay~mode~LED0 fade time
 curl "http://BathroomLight.home:4000/?10,0,0~"   # status
 curl "http://BathroomLight.home:4000/?9,0,20~"   # newest 20 log lines
+curl "http://BathroomLight.home:4000/?20,0,0~"   # clock: set~epoch~UTC offset
+curl "http://BathroomLight.home:4000/?20,0,1~"   # ask the server for the time now
 ```
 
 From the node API: `callPico('BathroomLight', 18, 2)` returns `1~0`; `callPico('BathroomLight', 8, 17)` returns LED1's mode.
@@ -269,5 +289,6 @@ From the node API: `callPico('BathroomLight', 18, 2)` returns `1~0`; `callPico('
 | Brightness curve | CIE 1931 lightness: level 128 looks about half as bright; level 1 is a 352 ns pulse, just above the 320 ns minimum |
 | On-board LED | Lit during start-up, then a 100 ms blink for every command |
 | EEPROM writes | At most one every 7 minutes |
+| Time sync | At boot and every 12 hours; 3 attempts 15 minutes apart, then the next round 12 hours later |
 
-The Pico W's 3.3 V regulator is held in PWM mode at boot to keep its ripple low. Wi-Fi network, password and hostname live in `creds.h`.
+The Pico W's 3.3 V regulator is held in PWM mode at boot to keep its ripple low. Wi-Fi network, password and hostname live in `creds.h` (git-ignored), with the Automate server's address for the time sync: `const char* automate_server = "192.168.1.16";`.

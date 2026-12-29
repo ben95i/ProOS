@@ -122,6 +122,13 @@ These return several lines of plain text with their line breaks kept (`\n` in th
 | `bthr-light1_status` | — | Live sensor, zones, both lights and settings |
 | `bthr-light1_sensor` | — | As `bthr-light1_status`, plus what the sensor itself holds; takes about 1 s |
 
+The light's clock, set from this API's `GET /api/time` at boot and every 12 hours (see *Clock and time sync* in the firmware's reference), answers one line:
+
+| Command | Value | What it returns |
+| --- | --- | --- |
+| `bthr-light1_time` | — | `set~epoch~UTC offset`, e.g. `1~1798570991~-18000`: the epoch in seconds since 1970 UTC and the offset in seconds; `0~0~0` while the clock has never been set |
+| `bthr-light1_time_sync` | — | Has the light ask for the time now: `1` started, `0` not (an attempt is running, or its Wi-Fi is down) |
+
 ## Errors
 
 Errors from the light and its commands come back as ordinary JSON strings with HTTP 200, so check the reply text rather than the status code; only a wrong route answers 404.

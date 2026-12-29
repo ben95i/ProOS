@@ -178,7 +178,7 @@ C/C++ sources are compiled on the Pi at install time. `build()` compiles only wh
 
 | Folder | Board | Talks to | Role |
 | --- | --- | --- | --- |
-| `pico/BathroomLight/` | Pico W | HTTP :4000 | Bathroom light + C4002 mmWave sensor; API reference `.md` alongside |
+| `pico/BathroomLight/` | Pico W | HTTP :4000 | Bathroom light + C4002 mmWave sensor, with a clock (`TimeSync.h` / `TimeSync.cpp`) set from the Automate server's `GET /api/time` at boot and every 12 hours; API reference `.md` alongside |
 | `pico/LivingRoomLamp/` | Pico W | HTTP :4000 | Living room lamp (switched lamp + dimmable LED, rotary encoder in a remote box on a 3.5 mm TRS cable, its push button sharing the A line through its own resistor, told apart by voltage on the ADC (GP26); a 1 kΩ + 10 nF filter on each line at the Pico; wiring in `RemoteWiring.svg`); derived from BathroomLight |
 | `pico/SmartThermo/` | Pico W | HTTP :4000 | HVAC thermostat (furnace + central AC): W1 / Y1 / G relays, DHT22, ST7735R TFT display, every interlock and lockout from the HVAC control reference, watchdog; API reference `.md` alongside; derived from BathroomLight |
 | `automate/devices/InfraredRemoteHub/` | Arduino | serial | Sends IR codes to the stereo's preamp, DAC and sub amp |
@@ -187,7 +187,7 @@ C/C++ sources are compiled on the Pi at install time. `build()` compiles only wh
 | `brpi/BedroomPowerExt/` | AVR | serial | 2×120 VAC + 12 VDC switched controller |
 | `brpi/IntegratedAmp/` | Arduino Uno | brpi `/dev/ttyUSB0` | Integrated amp controller; flashed from the Pi with `brpi/update-amp.sh` (`update-bedhub.sh` for the hub) via `arduino-cli` |
 
-Pico firmware is built with the arduino-pico core (`build/rp2040.rp2040.rpipicow/`, git-ignored); Wi-Fi credentials are in `creds.h` (git-ignored). Pico commands use the `http://<host>:4000/api?<cmd>,,<value>~` form, errors as text under HTTP 200.
+Pico firmware is built with the arduino-pico core (`build/rp2040.rp2040.rpipicow/`, git-ignored); Wi-Fi credentials are in `creds.h` (git-ignored), as is the Automate server's address the BathroomLight asks for the time (`automate_server`). Pico commands use the `http://<host>:4000/api?<cmd>,,<value>~` form, errors as text under HTTP 200.
 
 ## Proxmox host (`pve/`)
 

@@ -9,6 +9,9 @@
 //     few feet away while LED1 only comes on when someone is close to the sensor
 //   - HTTP command API on port 4000, settings stored in emulated EEPROM
 //   - rolling in-memory log and radar status returned over HTTP
+//   - a clock (date, time, time zone) set from the Automate server at boot and every 12 hours
+//     (TimeSync.h / TimeSync.cpp); clockIsValid() says whether it has ever been set, for
+//     features that need the time
 //
 // Layout: every type and global is declared first, then every function is defined
 // before the functions that call it, so the sketch needs no function prototypes.
@@ -25,6 +28,7 @@
 
 // local libraries
 #include "creds.h"
+#include "TimeSync.h"
 
 // ---- GPIO pins ----
 const uint8_t LED1_POWER_PIN = 18;     // GP18 = physical pin 24
@@ -108,6 +112,7 @@ const uint16_t COMMAND_SET_LED1_OFF_DELAY = 16; // LED1, value: seconds
 const uint16_t COMMAND_SET_LED1_MODE = 17;      // LED1, value: light mode below
 const uint16_t COMMAND_ALL_LEDS = 18;           // both LEDs, value: all-LEDs action below
 const uint16_t COMMAND_SET_LED0_FADE_TIME = 19; // LED0, value: fade time 1-5, shown with a fade preview
+const uint16_t COMMAND_TIME = 20;               // clock, value: time action below
 
 // LED0 light actions (value of COMMAND_LIGHT)
 const uint16_t LIGHT_ACTION_FADE_OFF = 0;
@@ -127,6 +132,10 @@ const uint16_t LED1_ACTION_READ_ON_STATE = 2;
 const uint16_t ALL_LEDS_ACTION_OFF = 0;
 const uint16_t ALL_LEDS_ACTION_ON = 1;
 const uint16_t ALL_LEDS_ACTION_READ_ON_STATES = 2;
+
+// time actions (value of COMMAND_TIME)
+const uint16_t TIME_ACTION_READ = 0;     // replies "<set>~<epoch>~<UTC offset>", "0~0~0" while not set
+const uint16_t TIME_ACTION_SYNC_NOW = 1; // asks the server for the time now: replies 1 started, 0 not
 
 // light modes (value of COMMAND_SET_LED0_MODE / COMMAND_SET_LED1_MODE), stored per LED
 const uint16_t LIGHT_MODE_ALWAYS_OFF = 0; // the LED stays off, commands can't turn it on
@@ -151,6 +160,7 @@ char httpBodyBuffer[HTTP_BODY_BUFFER_SIZE];
 uint16_t httpBodyLength = 0;
 bool httpReplyUsesBody = false; // true when the reply is in httpBodyBuffer instead of commandReplyOut
 const uint8_t STATUS_LABEL_SIZE = 22; // a status line's label, padded to 21 characters, plus terminator
+
 
 // ---- C4002 mmWave presence sensor ----
 const uint32_t RADAR_BAUD_RATE = 115200;        // C4002 factory default
@@ -1698,6 +1708,24 @@ void appendSettingsStatus(uint32_t nowMs) {
   }
 }
 
+// Appends the clock (TimeSync.h): the local date and time (or that it is not set), how long
+// ago it was last synced, and when the server is asked next.
+void appendClockStatus() {
+  appendBody("clock:\n");
+  char clockText[CLOCK_TEXT_SIZE];
+  formatClockText(clockText, sizeof(clockText));
+  appendBodyField("  time:", "%s\n", clockText);
+  if (clockIsValid()) {
+    uint32_t secondsSinceSync = clockSecondsSinceSync();
+    appendBodyField("  last sync:", "%lu s ago\n", (unsigned long)secondsSinceSync);
+  } else {
+    appendBodyField("  last sync:", "never\n");
+  }
+  char syncStateText[TIME_SYNC_STATE_TEXT_SIZE];
+  formatTimeSyncState(syncStateText, sizeof(syncStateText));
+  appendBodyField("  next sync:", "%s\n", syncStateText);
+}
+
 // Appends the fixed configuration sent to the sensor at boot.
 void appendFixedRadarConfiguration() {
   uint8_t reportPeriodWholeSeconds = RADAR_REPORT_PERIOD / TENTHS_PER_SECOND;
@@ -1760,6 +1788,7 @@ void writeRadarStatus(bool readSensorConfiguration) {
   appendRadarSensorStatus(nowMs);
   appendOccupancyStatus(nowMs);
   appendSettingsStatus(nowMs);
+  appendClockStatus();
   appendFixedRadarConfiguration();
   if (readSensorConfiguration) {
     appendSensorReadBack();
@@ -2150,6 +2179,37 @@ void runRadarStatusCommand(uint16_t mode) {
   writeRadarStatus(readSensorConfiguration);
 }
 
+// Time (command 20, the clock in TimeSync.h): 0 replies "<set>~<epoch>~<UTC offset>", as
+// "1~1798570991~-18000" (the epoch in seconds since 1970 UTC, the offset in seconds, local time
+// being their sum), or "0~0~0" while the clock is not set; 1 asks the server for the time now
+// and replies 1 when the attempt was started, 0 when it was not (one is running, or Wi-Fi is
+// down). Others are invalid.
+void runTimeCommand(uint16_t action) {
+  if (action == TIME_ACTION_SYNC_NOW) {
+    int16_t startedReply = 0;
+    if (wifiConnected) {
+      bool started = requestTimeSyncNow();
+      if (started) {
+        startedReply = 1;
+      }
+    }
+    replyWithNumber(startedReply);
+    return;
+  }
+  if (action != TIME_ACTION_READ) {
+    return;
+  }
+  uint32_t epochSeconds = clockEpochSeconds();
+  int32_t utcOffsetSeconds = 0;
+  unsigned int clockSet = 0;
+  if (clockIsValid()) {
+    utcOffsetSeconds = clockUtcOffsetAt(epochSeconds);
+    clockSet = 1;
+  }
+  snprintf(commandReplyOut, sizeof(commandReplyOut), "%u~%lu~%ld",
+           clockSet, (unsigned long)epochSeconds, (long)utcOffsetSeconds);
+}
+
 // Runs a decoded command and blinks the on-board LED. LED0's command numbers are kept from the
 // single-LED firmware so existing clients keep working.
 void runCommand(uint16_t command, uint16_t value) {
@@ -2199,6 +2259,9 @@ void runCommand(uint16_t command, uint16_t value) {
       break;
     case COMMAND_SET_LED0_FADE_TIME:
       setLed0FadeTime(value);
+      break;
+    case COMMAND_TIME:
+      runTimeCommand(value);
       break;
     default:
       replyWithNumber(0);
@@ -2414,6 +2477,7 @@ void setup() {
   applyAllLightModes(); // always on mode turns an LED on, the others start dark
   initRadar();
   connectWiFi();
+  beginTimeSync(automate_server, logMessage);
   delay(STARTUP_SETTLE_MS);
   httpServer.begin();
   digitalWrite(LED_BUILTIN, LOW);
@@ -2430,5 +2494,10 @@ void loop() {
   updateFadePreview();
   updateActivityLed();
   serviceHttpClient();
+  // a sync that is due waits for Wi-Fi and for LED0 to finish a fade, as connecting to the
+  // server can hold the loop up
+  bool led0Busy = pwmLED0FadeRunning() || (fadePreviewPhase != FADE_PREVIEW_IDLE);
+  bool mayConnectToTimeServer = wifiConnected && !led0Busy;
+  updateTimeSync(mayConnectToTimeServer);
   saveSettingsWhenDue();
 }

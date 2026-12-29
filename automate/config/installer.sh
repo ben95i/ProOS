@@ -40,6 +40,11 @@ getent group "$GROUP_NAME" >/dev/null 2>&1 ||
 id -u "$USER1_NAME" >/dev/null 2>&1 || 
   useradd -u "$USER1_UID" -g "$GROUP_GID" --home "$USER1_HOME" -s /sbin/nologin "$USER1_NAME"
 
+## Time Zone (the node API answers it to the controllers that keep a clock, /api/time)
+TIME_ZONE="America/New_York"
+ln -sf "/usr/share/zoneinfo/$TIME_ZONE" /etc/localtime
+echo "$TIME_ZONE" > /etc/timezone
+
 ## CSS Minifier
 mkdir -p /usr/lib/jvm/java-8-openjdk-amd64
 apt-get install -y --no-upgrade --ignore-missing yui-compressor default-jre-headless

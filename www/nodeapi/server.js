@@ -2,7 +2,8 @@
 // by Ben Provenzano III //
 //
 // The app and the routes of every module, all under /api:
-//   GET  /api/<room>/…, /api/scenes/…, /api/weather, /api/sitelookup, and the page's files,
+//   GET  /api/<room>/…, /api/scenes/…, /api/weather, /api/sitelookup, /api/time (the
+//        server only), and the page's files,
 //   GET  /api/read and POST /api/write
 //                                 the command routes (controller.js; on a Pi, rpi/controller.js,
 //                                 which has the module's own routes and no file routes)

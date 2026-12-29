@@ -63,7 +63,9 @@ const LIGHT_PICO_CODES = {
     "bthr-light1_log":               ["9",  "0",  callPicoText],
     "bthr-light1_log_set":           ["9",  null, callPicoText], // newest 1-60 lines
     "bthr-light1_status":            ["10", "0",  callPicoText],
-    "bthr-light1_sensor":            ["10", "1",  callPicoText]
+    "bthr-light1_sensor":            ["10", "1",  callPicoText],
+    "bthr-light1_time":              ["20", "0",  callPico],     // set~epoch~UTC offset, "0~0~0" not set
+    "bthr-light1_time_sync":         ["20", "1",  callPico]      // asks the server now: 1 started, 0 not
 };
 
 // Commands that read several of the table's values in turn and answer them joined
