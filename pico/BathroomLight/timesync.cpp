@@ -1,6 +1,6 @@
 // =====================================================================================
-// TimeSync.cpp
-// The clock and its time sync (see TimeSync.h): the Pico's date, time and time zone, set
+// timesync.cpp
+// The clock and its time sync (see timesync.h): the Pico's date, time and time zone, set
 // from the Automate server (the address given to beginTimeSync()), which answers
 // GET /api/time with one line of JSON:
 //   {"epoch":1798570991,"ms":412,"offset":-18000,"zone":"America/New_York",
@@ -22,7 +22,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <time.h>
-#include "TimeSync.h"
+#include "timesync.h"
 
 // ---- settings ----
 const uint16_t TIME_SERVER_PORT = 80;

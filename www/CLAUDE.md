@@ -300,6 +300,8 @@ A Pico W on 192.168.1.21:4000 (`bthrlight1`; firmware and API reference in `../p
 
 **Modes** (per light): 2 Stay On, 1 Automatic, 0 Keep Off. In Automatic, motion within the light's trigger distance turns it on, and nobody detected for its off delay turns it off. Presence hold is always on: anyone within the farther of the two distances keeps every lit light on. Keep Off holds the light off through motion until its mode changes. Any mode change clears the light's zone and its off-delay countdown.
 
+**Day and night distances** (API commands only; the settings window does not show them yet): each light has a day trigger distance (`_range`) and a night one (`_night_range`). Day and night mode (`bthr-light1_daynight`, one for both lights) is off by default, where each light goes by its day distance at all hours; on, each goes by its night distance from the night's start (`bthr-light1_night_start`) up to its end (`_night_end`). Each is a clock value, hours × 100 + minutes with no leading zeros (2230 is 22:30, 700 is 07:00, 0 midnight), valid 0–2359 with minutes under 60; an end before the start runs past midnight, and a start equal to the end is never night. While the light's clock has never been set the mode acts as off, though the setting stays on. `bthr-light1_config` is unchanged, its two distances always the day distances.
+
 **Commands to a light**:
 
 - On (`bthr-light1on`, `_accenton`, `_mainon`): in Automatic, lights it only while someone is within its distance.
@@ -336,9 +338,13 @@ A Pico W on 192.168.1.21:4000 (`bthrlight1`; firmware and API reference in `../p
 | `bthr-light1_main_menu` | 8, 17 then 14, 2 | `mode~state` |
 | `bthr-light1_main_mode` · `_range` · `_delay` | 8, 17 · 15 · 16 | One setting |
 | …`_set?value=<n>` of those | 13 · 5 · 7 · 19 / 17 · 15 · 16, n | New value: mode 0–2, range 1–490 cm, delay 1–9999 s, fade 1–5 |
+| `bthr-light1_accent_night_range` · `bthr-light1_main_night_range` | 8, 21 · 8, 22 | The light's night trigger distance |
+| `bthr-light1_daynight` · `bthr-light1_night_start` · `bthr-light1_night_end` | 8, 25 · 8, 23 · 8, 24 | Day and night mode, 0 off, 1 on · the night's start · its end, each a clock value |
+| …`_set?value=<n>` of those | 21 · 22 / 25 · 23 · 24, n | New value: night range 1–490 cm, mode 0–1, clock value 0–2359 |
+| `bthr-light1_daynight_config` | 8, 1 | `mode~night start~night end~accent night range~main night range~night in effect`, the last 1 while the night distances are the ones in effect |
 | `bthr-light1_motion` | 2, 3 | 0 nobody, 1 still, 2 moving |
 | `bthr-light1_config` | 8, 0 | `accent range~accent delay~accent mode~main range~main delay~main mode~accent fade` |
-| `bthr-light1_reset` | 12, 1 | Defaults (150 cm / 30 s, 30 cm / 15 s, both Automatic, fade 3), as `_config` |
+| `bthr-light1_reset` | 12, 1 | Defaults (150 cm / 30 s, 30 cm / 15 s, both Automatic, fade 3; day and night mode off, night 2200 to 700, night ranges 150 and 30 cm), as `_config` |
 | `bthr-light1_log` · `_log_set?value=<n>` | 9, 0 · 9, n | Rolling log, all or newest n lines |
 | `bthr-light1_status` · `_sensor` | 10, 0 · 10, 1 | Status text, plus the sensor's stored settings |
 | `bthr-light1_time` · `_time_sync` | 20, 0 · 20, 1 | The light's clock, `set~epoch~UTC offset` (`0~0~0` never set) · asks the server for the time now, 1 started, 0 not |

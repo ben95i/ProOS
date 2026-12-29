@@ -73,10 +73,11 @@ Every command, in short form; anything not listed replies 0. The on and off comm
 | `?2,0,3~` | — | Reads what the sensor last reported | 0 none, 1 static presence, 2 motion |
 | `?2,0,4~` | — | Reads whether LED0 is on (on or fading on) or off (off or fading off) | 1 on, 0 off |
 | `?3,0,N~` | 0–255 (higher = 255) | Sets LED0's brightness; a non-zero N becomes the on level | the level set, or the kept on level when LED0 stays off |
-| `?5,0,N~` | 1–490 cm | Sets LED0's trigger distance | the new value |
+| `?5,0,N~` | 1–490 cm | Sets LED0's trigger distance (its day distance, the only one used while day and night mode is off) | the new value |
 | `?7,0,N~` | 1–9999 s | Sets LED0's off delay | the new value |
 | `?8,0,0~` | — | Reads all settings | `LED0 distance~LED0 delay~LED0 mode~LED1 distance~LED1 delay~LED1 mode~LED0 fade time`, e.g. `150~30~1~30~15~1~3` |
-| `?8,0,N~` | 5, 7, 13, 15, 16, 17 or 19 | Reads the setting that command N sets | the value |
+| `?8,0,1~` | — | **New.** Reads every day and night setting (see *Day and night distances*) | `mode~night start~night end~LED0 night distance~LED1 night distance~night in effect`, e.g. `1~2200~700~60~20~0` |
+| `?8,0,N~` | 5, 7, 13, 15, 16, 17, 19 or 21–25 | Reads the setting that command N sets | the value |
 | `?9,0,N~` | 0 = all, 1–60 = newest N | Reads the rolling log | log lines |
 | `?10,0,N~` | 0 or 1 | Shows sensor, zone and LED status; 1 also reads the sensor's configuration back | status text |
 | `?12,0,1~` | 1 only | Resets all settings, both modes included, to the defaults | `150~30~1~30~15~1~3` |
@@ -84,7 +85,7 @@ Every command, in short form; anything not listed replies 0. The on and off comm
 | `?14,0,0~` | — | **New.** Turns LED1 off; in always on mode it switches LED1 to always off first | LED1's state: 1 on, 0 off |
 | `?14,0,1~` | — | **New.** Turns LED1 on when its mode allows | LED1's state |
 | `?14,0,2~` | — | **New.** Reads whether LED1 is on | 1 on, 0 off |
-| `?15,0,N~` | 1–490 cm | **New.** Sets LED1's trigger distance | the new value |
+| `?15,0,N~` | 1–490 cm | **New.** Sets LED1's trigger distance (its day distance) | the new value |
 | `?16,0,N~` | 1–9999 s | **New.** Sets LED1's off delay | the new value |
 | `?17,0,N~` | 0, 1 or 2 | **New.** Sets LED1's light mode | the new mode |
 | `?18,0,0~` | — | **New.** All off: sends each LED its own off command | `LED0~LED1` states, e.g. `0~0` |
@@ -93,6 +94,11 @@ Every command, in short form; anything not listed replies 0. The on and off comm
 | `?19,0,N~` | 1–5 | **New.** Sets LED0's fade time, then shows it with a fade preview (see *Fade time*) | the new value |
 | `?20,0,0~` | — | **New.** Reads the clock (see *Clock and time sync*) | `set~epoch~UTC offset`, e.g. `1~1798570991~-18000`; `0~0~0` while the clock is not set |
 | `?20,0,1~` | — | **New.** Asks the server for the time now, as the first attempt of a new round | 1 started, 0 not (an attempt is running, or Wi-Fi is down) |
+| `?21,0,N~` | 1–490 cm | **New.** Sets LED0's night trigger distance | the new value |
+| `?22,0,N~` | 1–490 cm | **New.** Sets LED1's night trigger distance | the new value |
+| `?23,0,N~` | a clock value, 0–2359 | **New.** Sets when the night starts: hours × 100 + minutes, so 2230 is 22:30 and 700 is 07:00 | the new value |
+| `?24,0,N~` | a clock value, 0–2359 | **New.** Sets when the night ends | the new value |
+| `?25,0,N~` | 0 or 1 | **New.** Sets day and night mode: 0 off, 1 on | the new mode |
 
 Changed from the single-LED firmware, for clients to update:
 
@@ -146,7 +152,7 @@ Setting the fade time, even to the one already set, runs a **fade preview** so y
 
 ## Clock and time sync
 
-The light keeps the date, the time and the time zone, for features that run by the clock. It has no clock chip: it asks the Automate server (`automate_server` in `creds.h`, `GET /api/time` on port 80) and counts on from the answer with its own timer. The code is in `TimeSync.h` and `TimeSync.cpp` beside the sketch.
+The light keeps the date, the time and the time zone, for features that run by the clock. It has no clock chip: it asks the Automate server (`automate_server` in `creds.h`, `GET /api/time` on port 80) and counts on from the answer with its own timer. The code is in `timesync.h` and `timesync.cpp` beside the sketch.
 
 - **When it asks:** once Wi-Fi is up after boot, then every 12 hours. An attempt that is due waits for Wi-Fi and for LED0 to finish a fade (neither counts as a failure), as connecting can hold the light's loop up: a few ms normally, 1 s at most when the server's host is down.
 - **A failed sync** (server not reachable, no whole reply within 3 s, or a reply that is not a 200 with every number in range) is tried again 15 minutes later. After 3 failures in a row the light gives up for that round, keeps the clock running on what it has, and starts the next round 12 hours later.
@@ -155,9 +161,20 @@ The light keeps the date, the time and the time zone, for features that run by t
 - **Reading it:** `?20,0,0~` replies `set~epoch~UTC offset`: the epoch in seconds since 1970-01-01 UTC and the offset in seconds, local time being their sum. The status page shows the local date and time, how long ago it was synced and when the server is asked next. In the firmware, `readLocalTime(now)` fills a `struct tm` and returns false while the clock is not set.
 - **In the log:** `clock set: Tue 2026-12-29 14:03:11 UTC-05:00` for the first sync, `clock synced (+12 ms): …` for each later one with the correction it made, `time sync failed (<reason>), attempt 1 of 3` for a failure, and `…, given up after 3 attempts, clock kept` when a round ends without one.
 
+## Day and night distances
+
+Each LED has two trigger distances: its **day** distance (commands 5 and 15) and its **night** distance (commands 21 and 22). Day and night mode (command 25) decides which is used, and is off by default.
+
+- **Off (0):** each LED goes by its day distance at all hours. The night distances and the night's start and end are kept but do nothing, so the day commands are the only ones that matter.
+- **On (1):** each LED goes by its night distance from the night's start (command 23) up to its end (command 24), and by its day distance the rest of the day. Both LEDs share the one night.
+- **Needs the clock:** the light tells night from day by its clock (see *Clock and time sync*). Until the clock has been set, there is no time to go by and the mode acts as off: the day distances are used, and the status page says `clock not set, day distances in effect`. The setting itself stays on, so the night distances take over within a second of the first sync. Once set, the clock keeps running through failed syncs, and the night keeps coming.
+- **The night's times** are clock values, hours × 100 + minutes: `?23,0,2230~` starts the night at 22:30, `?24,0,700~` ends it at 07:00, and `?24,0,5~` at 00:05. Replies and reads give the same form, without leading zeros (`700`). A value that names no time (2400, 1275) replies 400 ERR. A night whose end is before its start runs past midnight (22:00–07:00); the start minute is night and the end minute is day; a start and end at the same minute make a night with no length, so it is always day.
+- **At the change-over** (checked every second, and at once when a day and night setting changes) the log says `night distances in effect: LED0 60cm, LED1 20cm` or `day distances in effect: …`, and the sensor's detect range becomes the farther of the two distances now in effect. Everything in *Zones* then goes by the distances in effect: arriving, the hold distance and the status page's zone lines. A zone occupied at the change-over is not emptied; it is held, or runs out its off delay, by the new hold distance.
+- **Reading:** `?8,0,1~` replies `mode~night start~night end~LED0 night distance~LED1 night distance~night in effect`, the last field 1 while the night distances are the ones in effect. `?8,0,0~` is unchanged, and its two distances are always the day distances.
+
 ## Settings
 
-Eight settings are stored in EEPROM and survive a reboot; each takes effect as soon as it is set.
+Thirteen settings are stored in EEPROM and survive a reboot; each takes effect as soon as it is set.
 
 | Setting | Set | Read | Range | Default | Effect |
 | --- | --- | --- | --- | --- | --- |
@@ -169,13 +186,18 @@ Eight settings are stored in EEPROM and survive a reboot; each takes effect as s
 | LED1 trigger distance (cm) | `?15,0,N~` | `?8,0,15~` | 1–490 | 30 (about 12 in) | Motion up to this distance turns LED1 on |
 | LED1 off delay (s) | `?16,0,N~` | `?8,0,16~` | 1–9999 | 15 | Time from the last detection inside LED1's zone to LED1 turning off |
 | LED1 light mode | `?17,0,N~` | `?8,0,17~` | 0, 1 or 2 | 1 | 0 always off, 1 motion activated, 2 always on |
+| Day and night mode | `?25,0,N~` | `?8,0,25~` | 0 or 1 | 0 (off) | 1 uses the night trigger distances during the night (see *Day and night distances*) |
+| Night start | `?23,0,N~` | `?8,0,23~` | 0–2359, a clock value | 2200 (22:00) | When the night distances take over |
+| Night end | `?24,0,N~` | `?8,0,24~` | 0–2359, a clock value | 700 (07:00) | When the day distances come back |
+| LED0 night trigger distance (cm) | `?21,0,N~` | `?8,0,21~` | 1–490 | 150 | LED0's trigger distance during the night |
+| LED1 night trigger distance (cm) | `?22,0,N~` | `?8,0,22~` | 1–490 | 30 | LED1's trigger distance during the night |
 
 - A set replies with the new value; an out-of-range value replies 400 ERR and changes nothing.
-- The two trigger distances are independent: either may be the larger. The sensor detects out to the larger one.
+- The two LEDs' trigger distances are independent: either may be the larger. The sensor detects out to the larger of the two in effect (day or night).
 - The sensor places targets in 20 cm gates (`resolution` on `?10,0,1~` shows what it holds), so a trigger distance is only as fine as that.
-- `?12,0,1~` resets all eight to the defaults (the on level to 255, without changing a lit LED0's level), sends the default range (0–150 cm) to the sensor, switches both LEDs to motion activated and replies `150~30~1~30~15~1~3`. Any other value replies 400 ERR, so a mistyped request can't wipe the settings.
+- `?12,0,1~` resets all thirteen to the defaults (the on level to 255, without changing a lit LED0's level; day and night mode off), sends the default range (0–150 cm) to the sensor, switches both LEDs to motion activated and replies `150~30~1~30~15~1~3`. Any other value replies 400 ERR, so a mistyped request can't wipe the settings.
 - **Saving:** changes, the on level included, are written at most once every 7 minutes, to limit flash wear: dragging the accent slider sets the on level many times but costs one write. Boot counts as a write, so the first save is at least 7 minutes after power-up. Several changes in one window cost one write, and nothing is written if a setting was changed back. A reboot before the write loses the pending change; the status page shows `EEPROM: pending, writes in Ns` meanwhile.
-- **Upgrading:** settings are never carried over to new firmware. Each build stamps its settings with an ID from its compile date and time, so on the first boot after an upload the EEPROM is wiped and the defaults above are stored; the log shows `no settings from this firmware: EEPROM wiped, using defaults`. Missing or damaged settings are wiped the same way. Re-uploading a sketch the IDE didn't recompile keeps the old stamp, and so keeps the settings.
+- **Upgrading:** settings are kept only for the settings code that saved them. `settings.cpp` stamps the settings with an ID from its own compile date and time, so on the first boot after an upload in which it was compiled again the EEPROM is wiped and the defaults above are stored; the log shows `no settings from this firmware: EEPROM wiped, using defaults`. The Arduino IDE compiles `settings.cpp` again when it, `settings.h`, `common.h` or `log.h` has changed, and whenever it builds the whole sketch afresh (the first build after the computer or the IDE's build cache was cleared, or after a board option or the core changed). An upload that changes only other files (the commands, the sensor, the lights) keeps the old stamp, and so keeps the settings. Missing or damaged settings are wiped the same way.
 
 ## Status and log replies
 
@@ -192,9 +214,10 @@ LED0:                level 255, target 255, on level 255
 LED1 zone:           occupied (held within 150 cm), last detection 0s ago, vacant in 14s
 LED1:                on
 settings:
-  LED0:              mode 1 (motion activated), within 150 cm, off delay 30 s
+  LED0:              mode 1 (motion activated), within 150 cm (night 60 cm), off delay 30 s
   LED0 fade:         time 3, 3.1 s from off to full
-  LED1:              mode 1 (motion activated), within 30 cm, off delay 15 s
+  LED1:              mode 1 (motion activated), within 30 cm (night 20 cm), off delay 15 s
+  day/night:         on, night 22:00-07:00, day distances in effect
   detect range:      0-150 cm (sent to the sensor)
   EEPROM:            saved
 clock:
@@ -215,10 +238,10 @@ fixed configuration:
 | reports | Valid frames, frames with a bad checksum (a rising count means UART noise), and the age of the last detection report |
 | target | The sensor's last state: none (0), static presence (1) or motion (2) |
 | presence / motion target | Each target the zones are checked against: its distance, its energy (0 = none), and the motion target's speed |
-| LED0 zone · LED1 zone | `vacant` with the LED's trigger distance, or `occupied` with its hold distance, the time since the last detection within it and the countdown to vacant; tracked in every mode |
+| LED0 zone · LED1 zone | `vacant` with the LED's trigger distance in effect (day or night), or `occupied` with its hold distance, the time since the last detection within it and the countdown to vacant; tracked in every mode |
 | LED0 | Current level, the level a fade is heading to, and the on level; `fade preview` while one runs |
 | LED1 | `on` or `off` |
-| settings | The stored settings, each LED's on one line and LED0's fade time with how long a fade from off to full takes, the range sent to the sensor, and `EEPROM: saved` or `pending, writes in Ns` |
+| settings | The stored settings, each LED's on one line with its day and night trigger distances, LED0's fade time with how long a fade from off to full takes, day and night mode with the night's start and end and which distances are in effect (`clock not set, day distances in effect` while the mode is on with no time to go by), the range sent to the sensor, and `EEPROM: saved` or `pending, writes in Ns` |
 | clock | The local date and time with the UTC offset, or `not set`; how long ago the server last set it, or `never`; and when it is asked next (`reading the server's reply` while an attempt runs), with the failed attempts in a row and why the last one failed |
 
 `?9,0,0~` returns the rolling log (newest 60 entries, oldest first; `?9,0,N~` for the newest N), stamped with uptime. Walking up to the sink and back out looks like this:
@@ -270,6 +293,14 @@ curl "http://BathroomLight.home:4000/?8,0,0~"    # LED0 distance~delay~mode~LED1
 curl "http://BathroomLight.home:4000/?10,0,0~"   # status
 curl "http://BathroomLight.home:4000/?9,0,20~"   # newest 20 log lines
 curl "http://BathroomLight.home:4000/?20,0,0~"   # clock: set~epoch~UTC offset
+curl "http://BathroomLight.home:4000/?8,0,1~"    # day and night: mode~start~end~LED0 night~LED1 night~night in effect
+
+# day and night: at night LED0 from 2 ft and LED1 from 8 in, 22:30 to 06:45
+curl "http://BathroomLight.home:4000/?21,0,60~"
+curl "http://BathroomLight.home:4000/?22,0,20~"
+curl "http://BathroomLight.home:4000/?23,0,2230~"
+curl "http://BathroomLight.home:4000/?24,0,645~"
+curl "http://BathroomLight.home:4000/?25,0,1~"   # on (0 = off: day distances at all hours)
 curl "http://BathroomLight.home:4000/?20,0,1~"   # ask the server for the time now
 ```
 
@@ -290,5 +321,6 @@ From the node API: `callPico('BathroomLight', 18, 2)` returns `1~0`; `callPico('
 | On-board LED | Lit during start-up, then a 100 ms blink for every command |
 | EEPROM writes | At most one every 7 minutes |
 | Time sync | At boot and every 12 hours; 3 attempts 15 minutes apart, then the next round 12 hours later |
+| Day and night | The time is checked against the night's start and end once a second |
 
-The Pico W's 3.3 V regulator is held in PWM mode at boot to keep its ripple low. Wi-Fi network, password and hostname live in `creds.h` (git-ignored), with the Automate server's address for the time sync: `const char* automate_server = "192.168.1.16";`.
+The Pico W's 3.3 V regulator is held in PWM mode at boot to keep its ripple low. Wi-Fi network, password and hostname live in `creds.h` (git-ignored), with the Automate server's address.

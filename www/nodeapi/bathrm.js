@@ -31,6 +31,14 @@ const ERROR_PREFIX = 'bthrXmit';
 // full); setting it makes the light fade to the opposite state and back to show it.
 // An LED's "_state" is 1 or 0, and reports where a fade is heading from the moment
 // it starts. "bthr-light1on" / "off" and "_states" (accent~main) act on both.
+//
+// Day and night: each LED's "_range" is its day trigger distance, and its
+// "_night_range" the one used during the night while day and night mode
+// ("bthr-light1_daynight", 0 off, 1 on) is on and the light's clock is set. The
+// night runs from "_night_start" up to "_night_end", each a clock value, hours x
+// 100 + minutes with no leading zeros: 2230 is 22:30, 700 is 07:00, 0 midnight.
+// "bthr-light1_daynight_config" reads them all:
+//   mode~night start~night end~accent night distance~main night distance~night in effect
 const LIGHT_PICO_CODES = {
     "bthr-light1on":                 ["18", "1",  callPico],     // accent~main states after
     "bthr-light1off":                ["18", "0",  callPico],
@@ -44,7 +52,9 @@ const LIGHT_PICO_CODES = {
     "bthr-light1_accent_mode_set":   ["13", null, callPico],
     "bthr-light1_accent_range":      ["8",  "5",  callPico],
     "bthr-light1_accent_range_set":  ["5",  null, callPico],     // 1-490 cm
-    "bthr-light1_accent_delay":      ["8",  "7",  callPico],
+    "bthr-light1_accent_night_range":     ["8",  "21", callPico],
+    "bthr-light1_accent_night_range_set": ["21", null, callPico], // 1-490 cm
+    "bthr-light1_accent_delay":     ["8",  "7",  callPico],
     "bthr-light1_accent_delay_set":  ["7",  null, callPico],     // 1-9999 s
     "bthr-light1_accent_fade":       ["8",  "19", callPico],
     "bthr-light1_accent_fade_set":   ["19", null, callPico],     // 1-5, then shows the fade
@@ -55,8 +65,17 @@ const LIGHT_PICO_CODES = {
     "bthr-light1_main_mode_set":     ["17", null, callPico],
     "bthr-light1_main_range":        ["8",  "15", callPico],
     "bthr-light1_main_range_set":    ["15", null, callPico],     // 1-490 cm
+    "bthr-light1_main_night_range":       ["8",  "22", callPico],
+    "bthr-light1_main_night_range_set":   ["22", null, callPico], // 1-490 cm
     "bthr-light1_main_delay":        ["8",  "16", callPico],
     "bthr-light1_main_delay_set":    ["16", null, callPico],     // 1-9999 s
+    "bthr-light1_daynight":          ["8",  "25", callPico],     // 0 off, 1 on
+    "bthr-light1_daynight_set":      ["25", null, callPico],
+    "bthr-light1_daynight_config":   ["8",  "1",  callPico],     // every day and night setting
+    "bthr-light1_night_start":       ["8",  "23", callPico],
+    "bthr-light1_night_start_set":   ["23", null, callPico],     // a clock value, 0-2359
+    "bthr-light1_night_end":         ["8",  "24", callPico],
+    "bthr-light1_night_end_set":     ["24", null, callPico],     // a clock value, 0-2359
     "bthr-light1_motion":            ["2",  "3",  callPico],     // 0 nobody, 1 still, 2 moving
     "bthr-light1_config":            ["8",  "0",  callPico],     // see BTHR_CONFIG_FIELDS in html/bathrm.js
     "bthr-light1_reset":             ["12", "1",  callPico],

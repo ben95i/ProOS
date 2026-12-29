@@ -7,7 +7,7 @@ The bathroom is its own room in the Automate API, `www/nodeapi/bathrm.js`, with 
 - **accent**: the Pico's LED0, dimmable (0–255).
 - **main**: the Pico's LED1, on or off only.
 
-Each light has its own mode, trigger distance and off delay; presence hold is always on (anyone within the farther of the two distances, moving or still, keeps every light that is on lit) and has no command. Every command below is a `GET` route of the Automate API and comes back as JSON. The firmware's own commands are in `BathroomLight API Command Reference.md` alongside.
+Each light has its own mode, trigger distance (one for the day and one for the night) and off delay; presence hold is always on (anyone within the farther of the two distances, moving or still, keeps every light that is on lit) and has no command. Every command below is a `GET` route of the Automate API and comes back as JSON. The firmware's own commands are in `BathroomLight API Command Reference.md` alongside.
 
 ## Calling the API
 
@@ -100,15 +100,24 @@ So in Automatic, `bthr-light1on` from across the room lights the accent (5 ft re
 | Accent fade time | `bthr-light1_accent_fade` | `bthr-light1_accent_fade_set?value=<N>` | 1–5 | 3 | How long every accent fade takes: about 1, 2, 3, 5 or 15 s from off to full (Short, Medium, Long, Very Long and Extra Long in the Settings window). Setting it (even to the time already set) shows the fade: the accent fades off if on, or in to its on level if off, holds 0.6 s, then fades back |
 | Main trigger distance (cm) | `bthr-light1_main_range` | `bthr-light1_main_range_set?value=<N>` | 1–490 | 30 | Motion this close turns the main light on |
 | Main off delay (s) | `bthr-light1_main_delay` | `bthr-light1_main_delay_set?value=<N>` | 1–9999 | 15 | Time with nobody within the main light's distance before it turns off |
+| Day and night mode | `bthr-light1_daynight` | `bthr-light1_daynight_set?value=<N>` | 0 or 1 | 0 (off) | 0: each light goes by its trigger distance above (its day distance) at all hours. 1: each goes by its night trigger distance during the night. One mode and one night for both lights |
+| Night start | `bthr-light1_night_start` | `bthr-light1_night_start_set?value=<N>` | 0–2359, a clock value | 2200 (22:00) | When the night trigger distances take over |
+| Night end | `bthr-light1_night_end` | `bthr-light1_night_end_set?value=<N>` | 0–2359, a clock value | 700 (07:00) | When the day trigger distances come back |
+| Accent night trigger distance (cm) | `bthr-light1_accent_night_range` | `bthr-light1_accent_night_range_set?value=<N>` | 1–490 | 150 | Motion this close turns the accent on during the night |
+| Main night trigger distance (cm) | `bthr-light1_main_night_range` | `bthr-light1_main_night_range_set?value=<N>` | 1–490 | 30 | Motion this close turns the main light on during the night |
 
 | Command | What it does | Reply |
 | --- | --- | --- |
 | `bthr-light1_config` | Reads every setting and both modes | `"accent range~accent delay~accent mode~main range~main delay~main mode~accent fade"`, e.g. `"150~30~1~30~15~1~3"` |
-| `bthr-light1_reset` | Puts every setting back to its default and both modes to Automatic | As `bthr-light1_config` |
+| `bthr-light1_daynight_config` | Reads every day and night setting | `"mode~night start~night end~accent night distance~main night distance~night in effect"`, e.g. `"1~2200~700~60~20~0"`; the last field is `1` while the night distances are the ones in effect now |
+| `bthr-light1_reset` | Puts every setting back to its default (day and night mode off) and both modes to Automatic | As `bthr-light1_config` |
 
 - Fill a settings form from the one `bthr-light1_config` read: `const [accentRange, accentDelay, accentMode, mainRange, mainDelay, mainMode, accentFade] = reply.split('~');`.
 - While the fade is shown, the accent's state, brightness and the room status read as they were before it, and any other change to the accent (motion, a command, a mode) ends the preview and takes over.
-- A value outside its range is refused by the light and returns `commonAPIRequest: invalid response`; nothing changes. The two distances are independent.
+- `bthr-light1_config` is unchanged by day and night mode: its two distances are always the day distances. Fill a day and night form from the one `bthr-light1_daynight_config` read: `const [dayNightMode, nightStart, nightEnd, accentNightRange, mainNightRange, nightInEffect] = reply.split('~');`.
+- **Clock values.** The night's start and end are hours × 100 + minutes, sent and answered as a plain number with no leading zeros: `2230` is 22:30, `700` is 07:00, `5` is 00:05 and `0` is midnight. The API drops leading zeros itself, so `?value=0700` reaches the light as `700`. The minutes must be under 60, so the light refuses a value that names no time (`2400`, `1275`). A night whose end is before its start runs past midnight (22:00 to 07:00); the start minute is night and the end minute is day; a start equal to the end is never night.
+- **No clock, no night.** The light tells night from day by its clock (`bthr-light1_time`, below). While the clock has never been set, day and night mode acts as off and the day distances are used, though `bthr-light1_daynight` still reads `1`; the night distances take over within a second of the first sync. The last field of `bthr-light1_daynight_config` says which distances are in effect.
+- A value outside its range is refused by the light and returns `commonAPIRequest: invalid response`; nothing changes. That includes a mode other than 0 or 1, a clock value that names no time, and a night distance of 0 or above 490. The trigger distances are independent.
 - `bthr-light1_reset` needs no confirmation from the light, so ask the user before sending it.
 
 ## Diagnostics
@@ -137,7 +146,7 @@ Errors from the light and its commands come back as ordinary JSON strings with H
 | --- | --- |
 | `bthrXmit: non-numeric value` · `out-of-range value` | The `_set` value was missing, not a whole number, or above 9999; nothing was sent |
 | `bthrXmit: invalid command` | The command name is not in the table (the old `bthr-light1_rangemin`, `_timeout` and the like are gone) |
-| `commonAPIRequest: invalid response` | The light refused the request: a value out of range; nothing changed |
+| `commonAPIRequest: invalid response` | The light refused the request (HTTP 400 `ERR`): a value out of range, or a clock value that names no time; nothing changed |
 | `commonAPIRequest exception: <reason>` | The light did not answer within 3 s: off Wi-Fi, powered off or rebooting |
 | HTTP 404 | The route is wrong (an unknown room, device or scene) |
 
@@ -146,4 +155,4 @@ Errors from the light and its commands come back as ordinary JSON strings with H
 - **The lights change by themselves.** Read their state (`/api/bathrm/status`, `bthr-light1_states`) rather than remembering what was sent.
 - **The mode can refuse a command,** and the reply still comes back normally, so read the state back.
 - **One request at a time.** The light serves a single client at a time, so send settings one after another (await each).
-- **Settings save to the light's flash after a delay** of up to 7 minutes, the accent's on level (the last non-zero `bthr-light1_accent_set`) included; a power cut before then reverts them. `bthr-light1_status` shows `EEPROM: pending, writes in Ns` until they are stored.
+- **Settings save to the light's flash after a delay** of up to 7 minutes, the accent's on level (the last non-zero `bthr-light1_accent_set`) and the day and night settings included; a power cut before then reverts them. `bthr-light1_status` shows `EEPROM: pending, writes in Ns` until they are stored.

@@ -32,6 +32,7 @@ pico/*/build
 pico/*/output
 pico/*/test/build
 pico/*/test/output
+pico/*/test/golden
 esp32/*/build
 esp32/*/output
 esp32/*/test/build

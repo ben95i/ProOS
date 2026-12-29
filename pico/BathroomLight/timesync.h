@@ -1,5 +1,5 @@
 // =====================================================================================
-// TimeSync.h
+// timesync.h
 // A clock for a Pico W sketch: the current date, time and time zone, set from the Automate
 // server (GET /api/time) once Wi-Fi is up after boot and every 12 hours after.
 //
