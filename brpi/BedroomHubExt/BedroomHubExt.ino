@@ -376,10 +376,10 @@ const uint8_t outputCount = sizeof(outputPins) / sizeof(outputPins[0]);
 // separate run timer is needed. A command is refused (BHE: COOLDOWN) unless the
 // bucket has room for one minimum pulse; if it fills mid-run the motor is
 // force-stopped and run commands are locked out for MOTOR_LOCKOUT_MS.
-const uint16_t MOTOR_PULSE_MS       = 1200;    // minimum pulse / per-command run time
+const uint16_t MOTOR_PULSE_MS       = 1150;    // minimum pulse / per-command run time
 const uint16_t MOTOR_SETTLE_MS      = 1500;    // required off-time before reversing direction
 const unsigned long MOTOR_DUTY_BUDGET_MS = 60000UL; // bucket size: max total AND max single run (1 minute)
-const uint8_t MOTOR_DUTY_REST_RATIO = 9;            // ms of rest that drain 1 ms of run time
+const uint8_t MOTOR_DUTY_REST_RATIO = 10;           // ms of rest that drain 1 ms of run time
 const unsigned long MOTOR_LOCKOUT_MS  = 300000UL;   // cooldown after filling the bucket (5 minutes)
 
 // --- bed motor state (all transitions handled non-blocking in serviceMotor) ---

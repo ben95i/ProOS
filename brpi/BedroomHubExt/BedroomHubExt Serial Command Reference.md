@@ -49,7 +49,7 @@ A command with no Automate name can still be sent through the Pi. A Pi route ans
 | `11004` | | The brightness level last set with register 16 | `0`–`255`, lit or blank (`11003` says which) |
 | `11012` | `bed_leds` | The strip's whole state, four fields split by `~` (below) | `lit~level~shown~running`, as `1~233~9~1` |
 
-The strip state (`11012`) is what Automate draws the Ambient menu from, in one request. The Automate API decodes it before it answers the page (`decodeLightsState()` in `www/nodeapi/bedrm.js`): `shown` becomes the Automate command that starts the effect (`9` → `bed_leds_au`), `color` or `none`, so `1~233~9~1` reaches the page as `1~233~bed_leds_au~1`.
+The strip state (`11012`) is what Automate draws the Ambient menu from, in one request. The Automate API decodes it before it answers the page (`decodeLightsState()` in `www/nodeapi/bedrm.js`): an effect's number in `shown` becomes the Automate command that starts the effect (`9` → `bed_leds_au`), while `c` and `0` stay as they are, so `1~233~9~1` reaches the page as `1~233~bed_leds_au~1` and `1~120~c~0` unchanged.
 
 | Field | Holds |
 | --- | --- |

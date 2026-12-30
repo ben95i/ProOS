@@ -94,8 +94,8 @@ const AMBIENT_EFFECTS = [
 const AMBIENT_FLAG_ON = '1';
 const AMBIENT_FLAG_OFF = '0';
 // what the state's shown field holds, in place of an effect's command, while the lights
-// hold a colour
-const AMBIENT_SHOWN_COLOR = 'color';
+// hold a colour, as the bed board itself gives it
+const AMBIENT_SHOWN_COLOR = 'c';
 // The state the menu is drawn from when the lights' own cannot be read: it cannot tell
 // what they do, so it offers Off and Pause, marks no row, and leaves the slider out.
 const AMBIENT_STATE_UNKNOWN = {
@@ -226,7 +226,7 @@ registerListeners({
 // (nodeapi/bedrm.js, decodeLightsState()), lit~level~shown~running, or null for an answer
 // that is not one (an error's text, a failed request): lit is whether any light is lit,
 // level the brightness 0-255 kept lit or off, shown the command of the effect selected
-// (AMBIENT_EFFECTS), AMBIENT_SHOWN_COLOR or "none", and running whether that effect is
+// (AMBIENT_EFFECTS), AMBIENT_SHOWN_COLOR or "0" for nothing, and running whether that effect is
 // animating rather than paused.
 // ambientState('1~233~bed_leds_au~1')
 //   -> { lit: true, level: '233', shown: 'bed_leds_au', running: true }

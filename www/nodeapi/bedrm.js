@@ -92,11 +92,9 @@ const BED_STATE_FIELDS = 4;
 const BED_STATE_FLAGS = ['1', '0'];
 const BED_LEVEL_MAX = 255;
 // What the board's shown field holds in place of an effect's number, for a solid colour
-// and for nothing, and what the page is told for each
+// and for nothing; the page is told the same
 const BOARD_SHOWN_COLOR = 'c';
 const BOARD_SHOWN_NOTHING = '0';
-const BED_SHOWN_COLOR = 'color';
-const BED_SHOWN_NOTHING = 'none';
 const INVALID_LIGHTS_STATE = "brXmit: invalid lights state";
 
 // the ambient lights' level: this prefix then the level as three digits, "16120"
@@ -136,18 +134,15 @@ async function sendHubCode(code, digit = '') {
 const sendHubCommand = tableDevice(HUB_CODES, INVALID_COMMAND, ([code, digit]) =>
     sendHubCode(code, digit || ''));
 
-// What the ambient lights show, in the page's terms, from the board's shown field, which
-// names an effect by its own command number: the command that starts that effect,
-// "color" for a solid colour, "none" for nothing, or null for a field that names none
-// of them.
-// shownOnLights('9') -> "bed_leds_au"; shownOnLights('c') -> "color";
-// shownOnLights('0') -> "none"; shownOnLights('77') -> null
+// What the ambient lights show, for the page, from the board's shown field. The board
+// names an effect by its own command number, which becomes the command that starts that
+// effect, so the page needs no numbers; a solid colour ("c") and nothing ("0") stay as
+// the board gives them. null for a field that names none of them.
+// shownOnLights('9') -> "bed_leds_au"; shownOnLights('c') -> "c";
+// shownOnLights('0') -> "0"; shownOnLights('77') -> null
 function shownOnLights(boardShown) {
-    if (boardShown === BOARD_SHOWN_COLOR) {
-        return BED_SHOWN_COLOR;
-    }
-    if (boardShown === BOARD_SHOWN_NOTHING) {
-        return BED_SHOWN_NOTHING;
+    if (boardShown === BOARD_SHOWN_COLOR || boardShown === BOARD_SHOWN_NOTHING) {
+        return boardShown;
     }
     if (!isNumeric(boardShown)) {
         return null;
@@ -169,8 +164,8 @@ function shownOnLights(boardShown) {
 // came, and one whose fields do not check out is answered as invalid.
 // decodeLightsState('1~233~9~1') -> "1~233~bed_leds_au~1" (aurora running);
 // decodeLightsState('1~233~9~0') -> "1~233~bed_leds_au~0" (aurora paused);
-// decodeLightsState('1~120~c~0') -> "1~120~color~0";
-// decodeLightsState('0~255~0~0') -> "0~255~none~0" (off);
+// decodeLightsState('1~120~c~0') -> "1~120~c~0" (a colour);
+// decodeLightsState('0~255~0~0') -> "0~255~0~0" (off);
 // decodeLightsState('BHE: ERROR!') -> "BHE: ERROR!";
 // decodeLightsState('1~233~77~1') -> "brXmit: invalid lights state: 1~233~77~1"
 function decodeLightsState(reply) {
