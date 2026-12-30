@@ -3,9 +3,10 @@
 
 import { registerListeners, sendCmd, requestThrottle, promptWindow,
   onButtons, gridButtonTemplate, closeButtonTemplate, windowTitleTemplate,
-  onDemandModule, STATUS_NO_REFRESH_CLASS } from '../core/utils.js';
-import { showPowerMenu, spinnerIds, showRelaxMenu, RELAX_STATUS_ID,
-  showInputMenu, removeDropdowns, INPUT_ICONS, DRAWN_ROWS_FIRST_CLASS } from '../core/dropdowns.js';
+  onDemandModule, menuRow, indicator, isNumeric, replyFields } from '../core/utils.js';
+import { spinnerIds, showRelaxMenu, RELAX_STATUS_ID, openDeviceMenu, inputMenuRows,
+  menuErrorRow, showInputMenu, removeDropdowns, INPUT_ICONS, PLAYING_INDICATOR,
+  COLOR_PICKER_ROW } from '../core/dropdowns.js';
 import { roomGridTemplate, registerRoomGrid } from './roomgrid.js';
 
 // the colour picker, loaded by its first use
@@ -69,9 +70,40 @@ const BEDROOM_INPUTS = [
 // the amp's answer in place of an input while off
 const BEDROOM_AMP_OFF_CODE = 0;
 
-// the ambient lights menu, which showPowerMenu() also fills with Off, Pause and a
-// slider, above the rows written here
+// The ambient lights: bed_leds is the command that reads their state and, with _set,
+// sets their brightness, and names their menu and its button's spinner
 const BED_LEDS_MENU = 'bed_leds';
+const BED_LEDS_OFF = 'bed_leds_off';
+const BED_LEDS_PAUSE = 'bed_leds_pause';
+// the Ambient menu's Picker row, which openBedColors() is registered for
+const BED_LEDS_PICKER_ID = 'bed_leds-colorprompt';
+
+// The ambient lights' effects in menu order, [command, name]: the command starts the
+// effect, and is what the lights' state names it as while it is the one shown.
+const AMBIENT_EFFECTS = [
+  ['bed_leds_rb', 'Rainbow'],
+  ['bed_leds_au', 'Aurora'],
+  ['bed_leds_st', 'Stars'],
+  ['bed_leds_cm', 'Comet'],
+  ['bed_leds_rp', 'Ripples'],
+  ['bed_leds_cy', 'Cycle'],
+  ['bed_leds_sw', 'Sweep']
+];
+
+// a field of the lights' state that is 1 or 0 (lit, running) while it is 1
+const AMBIENT_FLAG_ON = '1';
+const AMBIENT_FLAG_OFF = '0';
+// what the state's shown field holds, in place of an effect's command, while the lights
+// hold a colour
+const AMBIENT_SHOWN_COLOR = 'color';
+// The state the menu is drawn from when the lights' own cannot be read: it cannot tell
+// what they do, so it offers Off and Pause, marks no row, and leaves the slider out.
+const AMBIENT_STATE_UNKNOWN = {
+  lit: true,
+  level: null,
+  shown: '',
+  running: true
+};
 const BEDROOM_INPUT_MENU = 'brinpmenu';
 const BEDROOM_INPUT_SPINNER = 'ampinp';
 
@@ -81,8 +113,8 @@ const BED_ICON = 'fad fa-bed-alt';
 // The room's grid, one row per device (roomgrid.js), in grid order. A row's status names
 // the device of the room's status (nodeapi/bedrm.js, bedroomStatus()) whose status icon
 // its button shows. A pick in such a button's menu has the status read again soon, but
-// for the Ambient menu's Picker, which only opens the colour picker
-// (STATUS_NO_REFRESH_CLASS), and its brightness slider (a 'slidercust' row, dropdowns.js).
+// for the Ambient menu's Picker, which only opens the colour picker (a COLOR_PICKER_ROW,
+// dropdowns.js).
 // The Relax button's status is the relax sounds' player, drawn as a play while it plays
 // and nothing while stopped (statusKind 'playback').
 const BEDROOM_DEVICES = [
@@ -95,19 +127,9 @@ const BEDROOM_DEVICES = [
       label: 'Ambient',
       ...spinnerIds(BED_LEDS_MENU),
       menuId: `${BED_LEDS_MENU}-menu`,
-      menuClass: `dd-button ${DRAWN_ROWS_FIRST_CLASS}`,
-      menuContent: `
-      <a id="bed_leds-colorprompt" class="${STATUS_NO_REFRESH_CLASS}"> Picker<i class="fad fa-palette"></i></a>
-      <a id="bed_leds-rainbow"> Rainbow</a>
-      <a id="bed_leds-aurora"> Aurora</a>
-      <a id="bed_leds-stars"> Stars</a>
-      <a id="bed_leds-comet"> Comet</a>
-      <a id="bed_leds-ripples"> Ripples</a>
-      <a id="bed_leds-colorcycle"> Cycle</a>
-      <a id="bed_leds-sweep"> Sweep</a>
-    `
+      menuClass: 'dd-button'
     },
-    press: () => showPowerMenu(BED_ROUTE, BED_LEDS_MENU)
+    press: () => showAmbientMenu()
   },
   {
     kind: 'dropdown',
@@ -195,19 +217,105 @@ function bedroomGridTemplate() {
   return roomGridTemplate(BEDROOM_CONFIG, BEDROOM_DEVICES);
 }
 registerRoomGrid(BEDROOM_CONFIG, BEDROOM_DEVICES);
-// the Ambient menu's own rows
+// the Ambient menu's Picker row, drawn with this id each time the menu opens
 registerListeners({
-  'bed_leds-colorprompt': () => openBedColors(),
-  'bed_leds-rainbow':     () => sendCmd(BED_ROUTE, 'bed_leds_rb'),
-  'bed_leds-colorcycle':  () => sendCmd(BED_ROUTE, 'bed_leds_cy'),
-  'bed_leds-sweep':       () => sendCmd(BED_ROUTE, 'bed_leds_sw'),
-  'bed_leds-stars':       () => sendCmd(BED_ROUTE, 'bed_leds_st'),
-  'bed_leds-aurora':      () => sendCmd(BED_ROUTE, 'bed_leds_au'),
-  'bed_leds-comet':       () => sendCmd(BED_ROUTE, 'bed_leds_cm'),
-  'bed_leds-ripples':     () => sendCmd(BED_ROUTE, 'bed_leds_rp')
+  [BED_LEDS_PICKER_ID]: () => openBedColors()
 });
 
-// the Ambient menu's Colors row: the colour prompt for the ambient lights
+// The ambient lights' state from bed_leds' answer, which the API has decoded and checked
+// (nodeapi/bedrm.js, decodeLightsState()), lit~level~shown~running, or null for an answer
+// that is not one (an error's text, a failed request): lit is whether any light is lit,
+// level the brightness 0-255 kept lit or off, shown the command of the effect selected
+// (AMBIENT_EFFECTS), AMBIENT_SHOWN_COLOR or "none", and running whether that effect is
+// animating rather than paused.
+// ambientState('1~233~bed_leds_au~1')
+//   -> { lit: true, level: '233', shown: 'bed_leds_au', running: true }
+function ambientState(reply) {
+  const [lit, level, shown, running] = replyFields(reply);
+  if (isNumeric(lit) !== true || isNumeric(level) !== true || isNumeric(running) !== true) {
+    return null;
+  }
+  return {
+    lit: lit === AMBIENT_FLAG_ON,
+    level: level,
+    shown: shown,
+    running: running === AMBIENT_FLAG_ON
+  };
+}
+
+// The effects as inputMenuRows() takes its choices, each selected while the lights'
+// state names its command: -> [{ code: 'bed_leds_rb', cmd: 'bed_leds_rb', label: 'Rainbow' }, ...]
+function ambientEffectChoices() {
+  return AMBIENT_EFFECTS.map(([effectCommand, effectName]) => {
+    return {
+      code: effectCommand,
+      cmd: effectCommand,
+      label: effectName
+    };
+  });
+}
+
+// The effects' rows, each starting its effect, with the indicator of what the lights do:
+// a green play on the effect that is running, a green dot on one paused with the lights
+// still lit, and a black dot on every other.
+function ambientEffectRows(state) {
+  const effectChoices = ambientEffectChoices();
+  if (state.running) {
+    return inputMenuRows(BED_ROUTE, state.shown, effectChoices, PLAYING_INDICATOR);
+  }
+  if (state.lit) {
+    return inputMenuRows(BED_ROUTE, state.shown, effectChoices, indicator(true));
+  }
+  // nothing lit: no effect is marked
+  return inputMenuRows(BED_ROUTE, '', effectChoices);
+}
+
+// The Ambient menu's rows for a state (ambientState()): Off while the lights are on
+// (lit, or an effect running through a dark frame), Pause while an effect is running,
+// the brightness slider, kept lit or off, the Picker, its palette green while the lights
+// show a colour, and the effects.
+function ambientMenuRows(state) {
+  let rows = '';
+  const isOn = state.lit || state.running;
+  if (isOn) {
+    rows += menuRow(`cmd~${BED_ROUTE}~${BED_LEDS_OFF}`, 'off', 'Off');
+  }
+  if (state.running) {
+    rows += menuRow(`cmd~${BED_ROUTE}~${BED_LEDS_PAUSE}`, 'pause', 'Pause');
+  }
+  if (state.level !== null) {
+    rows += menuRow(`${state.level}~${BED_ROUTE}~${BED_LEDS_MENU}`, 'slider', '');
+  }
+  const isColorShown = state.lit && state.shown === AMBIENT_SHOWN_COLOR;
+  let pickerFlag = AMBIENT_FLAG_OFF;
+  if (isColorShown) {
+    pickerFlag = AMBIENT_FLAG_ON;
+  }
+  rows += menuRow(`${pickerFlag}~${BED_LEDS_PICKER_ID}`, COLOR_PICKER_ROW, 'Picker');
+  rows += ambientEffectRows(state);
+  return rows;
+}
+
+// Ambient: one request reads the lights' state (bed_leds), and every row is drawn from
+// it. An answer that is no state shows Error over the rows of AMBIENT_STATE_UNKNOWN, so
+// the lights can still be turned off or given an effect.
+function showAmbientMenu() {
+  openDeviceMenu({
+    menu: `${BED_LEDS_MENU}-menu`,
+    spinner: BED_LEDS_MENU,
+    target: BED_ROUTE,
+    cmd: BED_LEDS_MENU,
+    build: (reply) => {
+      const state = ambientState(reply);
+      if (state === null) {
+        return menuErrorRow(BED_LEDS_MENU) + ambientMenuRows(AMBIENT_STATE_UNKNOWN);
+      }
+      return ambientMenuRows(state);
+    }
+  });
+}
+
+// the Ambient menu's Picker row: the colour prompt for the ambient lights
 async function openBedColors() {
   const colorPromptModule = await loadColorPrompt();
   if (colorPromptModule) {

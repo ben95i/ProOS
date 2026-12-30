@@ -3,8 +3,16 @@
 /* Bathroom Settings Window. Built from .slider-wide, .popup-ctn and
    .button_left_txtwin; rules resizing those win by loading after them. */
 
-/* #bthr__prompt is a settings window (.settings_win, main.css): centred on whole pixels,
-   as wide as its three buttons. */
+/* #bthr__prompt is a settings window (.settings_win, main.css), centred on whole pixels,
+   and 30px wider than one: its boxes, sliders and fade dots fill the width, and its three
+   buttons are each 10px wider to span it as a settings window's do. */
+#bthr__prompt {
+  width: 332px;
+}
+
+#bthr__settings .button_left_txtwin {
+  width: 85px;
+}
 
 /* the log or sensor read-out: the HVAC Setup window's width (hvac.css: its 416px of
    panels, 10px padding and 1px border each side), never wider than the screen, with that
@@ -37,14 +45,190 @@
   color: var(--alert-red);
 }
 
-/* one light's group of settings is a .settings-box, its lines .settings-box__head
-   (main.css) */
+/* the Day / Night Mode box, the Off delay box and each light's group of settings are a
+   .settings-box, their lines .settings-box__head (main.css) */
 
-/* the light a group's settings belong to, over them */
+/* a box's name (a light, Off delay), over its settings */
 .bthr__group-title {
   font-size: 18px;
   font-weight: bold;
   margin-bottom: 6px;
+}
+
+/* The Day / Night Mode box's first line: its name, and the mode's switch at its right. */
+.bthr__switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bthr__switch-row .bthr__group-title {
+  margin-bottom: 0;
+  white-space: nowrap;
+}
+
+/* Drops the switch's inline paint containment, which clips the handle's shadow (as in a
+   menu, switch.css); inline needs !important. */
+.bthr__switch .toggle-switch {
+  contain: layout !important;
+  transition: opacity .2s ease;
+}
+
+/* before the settings are read, and while the clock is being set */
+.bthr__switch .toggle-switch.is-disabled,
+.button.bthr__sync.is-disabled {
+  opacity: .4;
+  pointer-events: none;
+}
+
+/* the night's start and end, under the switch while the mode is on and the clock set;
+   bthrShowDayNight() shows it */
+.bthr__times {
+  display: none;
+  margin-top: 10px;
+}
+
+/* "Nighttime mode ... 1:20 AM": which distances are in effect, and the light's time */
+.bthr__now {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.bthr__now span {
+  font-size: 18px;
+}
+
+.bthr__now .bthr__now-clock {
+  color: var(--main-40-white);
+}
+
+/* The clock error, in the times' place while the light's clock is not set: a red-edged
+   banner of a headline, a line under it and the Set Clock button. bthrShowDayNight()
+   shows it. */
+.bthr__clock-error {
+  display: none;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--alert-red);
+  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--alert-red) 12%, #000);
+}
+
+.bthr__clock-error-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.bthr__clock-error-head span,
+.bthr__clock-error-head i {
+  font-size: 18px;
+  font-weight: bold;
+  color: var(--alert-red);
+}
+
+.bthr__clock-error-detail {
+  margin-top: 4px;
+  font-size: 16px;
+  line-height: 1.25;
+  color: #c1c1c1;
+}
+
+/* Set Clock: across the banner, less the 5px its face sits left of its place */
+.button.bthr__sync {
+  display: block;
+  width: calc(100% - 5px);
+  height: var(--window-button-height);
+  margin: 15px 0 5px 5px;
+}
+
+.bthr__sync .button__text i {
+  margin-right: 4px;
+}
+
+/* A light's folding box: its title and chevron, pressed to fold and unfold it, over its
+   summary while folded and its settings while open (.is-open, bthrToggleGroup()). */
+.bthr__fold-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.bthr__light:not(.is-open) .bthr__group-title {
+  margin-bottom: 0;
+}
+
+/* A folded light is pressed anywhere to unfold it: its title's own layer covers the whole
+   box, summary and edges included, so the press lands on the title (bthrFoldListeners()).
+   An open light folds by its title alone, as its sliders take the presses under it. */
+.bthr__light {
+  position: relative;
+}
+
+.bthr__light:not(.is-open) .bthr__fold-head::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  cursor: pointer;
+}
+
+.bthr__chevron {
+  font-size: 16px;
+  color: var(--border-color);
+}
+
+/* a folded light's settings on one line; the * rule in main.css sets the size on every
+   element, so the icons in it are sized here too */
+.bthr__summary,
+.bthr__summary * {
+  font-size: 16px;
+}
+
+.bthr__summary {
+  margin-top: 6px;
+  line-height: 1.3;
+  color: #c1c1c1;
+}
+
+.bthr__light.is-open .bthr__summary,
+.bthr__light:not(.is-open) .bthr__fold-body {
+  display: none;
+}
+
+/* The sun and the moon, in a summary and on a slider's thumb: yellow for the day, blue
+   for the night. Of the two distances in a light's summary, the one not in effect now has
+   its icon grey (.bthr--night-now on the settings, bthrShowNow()). */
+.bthr__period {
+  margin-right: 4px;
+  font-size: 18px;
+}
+
+.bthr__period--day,
+.bthr__slider--day .slider-thumb-icon {
+  color: var(--yellow-ind);
+}
+
+.bthr__period--night,
+.bthr__slider--night .slider-thumb-icon {
+  color: var(--cool-ind);
+}
+
+.bthr--night-now .bthr__light .bthr__period--day,
+#bthr__settings:not(.bthr--night-now) .bthr__light .bthr__period--night {
+  color: var(--border-color);
+}
+
+/* Shown only while each light has its day and its night distance (.bthr--paired on the
+   settings, bthrShowDayNight()): the night distance. */
+#bthr__settings:not(.bthr--paired) .bthr__paired-only {
+  display: none;
 }
 
 /* one setting inside its group; the gap goes above each after the first */
@@ -70,6 +254,17 @@
 
 .bthr__value {
   color: var(--main-40-white);
+  white-space: nowrap;
+}
+
+/* a light's labels are long ("During the day turn on within"), so its labels and values
+   are a size smaller and each label stays on one line beside the longest value */
+.bthr__light .bthr__label,
+.bthr__light .bthr__value {
+  font-size: 17px;
+}
+
+.bthr__light .bthr__label {
   white-space: nowrap;
 }
 

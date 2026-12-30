@@ -54,13 +54,16 @@ const HUB_CODES = {
     roomth:          ["01005"]
 };
 
-// Bed commands sent to the hub the same way: command -> [code]
+// Bed commands sent to the hub the same way: command -> [code]. bed_leds reads the
+// ambient lights' whole state, which is decoded before it is answered
+// (readLightsState()); bed_leds_sts answers whether they are lit alone, for the room
+// status.
 const BED_CODES = {
     bed_adj_up:      ["11041"],
     bed_adj_dwn:     ["11042"],
     bed_adj_stop:    ["11043"],
     bed_adj_sts:     ["11044"],
-    bed_leds:        ["11004"],
+    bed_leds:        ["11012"],
     bed_leds_sts:    ["11003"],
     bed_leds_rb:     ["11005"],
     bed_leds_cy:     ["11006"],
@@ -72,6 +75,29 @@ const BED_CODES = {
     bed_leds_off:    ["11001"],
     bed_leds_pause:  ["11002"]
 };
+
+// the command that reads the ambient lights' state, for the page's Ambient menu
+const BED_STATE = 'bed_leds';
+// the lights' effects, each the BED_CODES command that starts it
+const BED_EFFECT_COMMANDS = [
+    'bed_leds_rb', 'bed_leds_cy', 'bed_leds_sw', 'bed_leds_st', 'bed_leds_au', 'bed_leds_cm',
+    'bed_leds_rp'
+];
+// Every BED_CODES code is the bed board's control register, then the command's number
+// as three digits: "11009" is command 9, aurora
+const BED_CONTROL_REGISTER = '11';
+// The board answers the lights' state as this many fields, lit~level~shown~running
+const BED_STATE_FIELDS = 4;
+// what a field that is 1 or 0 (lit, running) may hold
+const BED_STATE_FLAGS = ['1', '0'];
+const BED_LEVEL_MAX = 255;
+// What the board's shown field holds in place of an effect's number, for a solid colour
+// and for nothing, and what the page is told for each
+const BOARD_SHOWN_COLOR = 'c';
+const BOARD_SHOWN_NOTHING = '0';
+const BED_SHOWN_COLOR = 'color';
+const BED_SHOWN_NOTHING = 'none';
+const INVALID_LIGHTS_STATE = "brXmit: invalid lights state";
 
 // the ambient lights' level: this prefix then the level as three digits, "16120"
 const BED_LEVEL_SET = 'bed_leds_set';
@@ -110,9 +136,77 @@ async function sendHubCode(code, digit = '') {
 const sendHubCommand = tableDevice(HUB_CODES, INVALID_COMMAND, ([code, digit]) =>
     sendHubCode(code, digit || ''));
 
+// What the ambient lights show, in the page's terms, from the board's shown field, which
+// names an effect by its own command number: the command that starts that effect,
+// "color" for a solid colour, "none" for nothing, or null for a field that names none
+// of them.
+// shownOnLights('9') -> "bed_leds_au"; shownOnLights('c') -> "color";
+// shownOnLights('0') -> "none"; shownOnLights('77') -> null
+function shownOnLights(boardShown) {
+    if (boardShown === BOARD_SHOWN_COLOR) {
+        return BED_SHOWN_COLOR;
+    }
+    if (boardShown === BOARD_SHOWN_NOTHING) {
+        return BED_SHOWN_NOTHING;
+    }
+    if (!isNumeric(boardShown)) {
+        return null;
+    }
+    const commandNumber = Number(boardShown);
+    const effectCode = BED_CONTROL_REGISTER + padOctet(commandNumber);
+    const effectCommand = BED_EFFECT_COMMANDS.find(command => BED_CODES[command][0] === effectCode);
+    if (effectCommand === undefined) {
+        return null;
+    }
+    return effectCommand;
+}
+
+// Decodes the lights' state as the bed board answers it, lit~level~shown~running, into
+// the page's: the same fields with shown as shownOnLights() names it. lit is 1 while any
+// light is lit, level the brightness 0-255 kept lit or off, and running 1 while the
+// effect shown animates, 0 paused or with none. A reply that is not four fields (the
+// board not answering, or one that does not know the command) passes through as it
+// came, and one whose fields do not check out is answered as invalid.
+// decodeLightsState('1~233~9~1') -> "1~233~bed_leds_au~1" (aurora running);
+// decodeLightsState('1~233~9~0') -> "1~233~bed_leds_au~0" (aurora paused);
+// decodeLightsState('1~120~c~0') -> "1~120~color~0";
+// decodeLightsState('0~255~0~0') -> "0~255~none~0" (off);
+// decodeLightsState('BHE: ERROR!') -> "BHE: ERROR!";
+// decodeLightsState('1~233~77~1') -> "brXmit: invalid lights state: 1~233~77~1"
+function decodeLightsState(reply) {
+    if (typeof reply !== 'string') {
+        return reply;
+    }
+    const fields = reply.split('~');
+    if (fields.length !== BED_STATE_FIELDS) {
+        return reply;
+    }
+    const [lit, level, boardShown, running] = fields;
+    const isLitValid = BED_STATE_FLAGS.includes(lit);
+    const isRunningValid = BED_STATE_FLAGS.includes(running);
+    const isLevelValid = isNumeric(level) && Number(level) >= 0 && Number(level) <= BED_LEVEL_MAX;
+    const shown = shownOnLights(boardShown);
+    if (!isLitValid || !isRunningValid || !isLevelValid || shown === null) {
+        return `${INVALID_LIGHTS_STATE}: ${reply}`;
+    }
+    return [lit, level, shown, running].join('~');
+}
+
+// Reads the ambient lights' state from the bed board, decoded for the page's Ambient
+// menu (html/rooms/bedrm.js): await readLightsState() -> "1~233~bed_leds_au~1"
+async function readLightsState() {
+    const [stateCode] = BED_CODES[BED_STATE];
+    const boardReply = await sendHubCode(stateCode);
+    return decodeLightsState(boardReply);
+}
+
 // sendBedCommand('bed_leds_rb'); sendBedCommand('bed_leds_set', '120');
-// sendBedCommand('bed_leds_hex_set', 'ff8800')
+// sendBedCommand('bed_leds_hex_set', 'ff8800'); sendBedCommand('bed_leds') ->
+// "1~233~bed_leds_au~1"
 async function sendBedCommand(command, value = '') {
+    if (command === BED_STATE) {
+        return await readLightsState();
+    }
     if (hasCommand(BED_CODES, command)) {
         const [code] = BED_CODES[command];
         return await sendHubCode(code);

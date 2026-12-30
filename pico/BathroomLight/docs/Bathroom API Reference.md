@@ -7,7 +7,7 @@ The bathroom is its own room in the Automate API, `www/nodeapi/bathrm.js`, with 
 - **accent**: the Pico's LED0, dimmable (0–255).
 - **main**: the Pico's LED1, on or off only.
 
-Each light has its own mode, trigger distance (one for the day and one for the night) and off delay; presence hold is always on (anyone within the farther of the two distances, moving or still, keeps every light that is on lit) and has no command. Every command below is a `GET` route of the Automate API and comes back as JSON. The firmware's own commands are in `BathroomLight API Command Reference.md` alongside.
+Each light has its own mode and trigger distance (one for the day and one for the night), and one off delay serves both; presence hold is always on (anyone within the farther of the two distances, moving or still, keeps every light that is on lit) and has no command. Every command below is a `GET` route of the Automate API and comes back as JSON. The firmware's own commands are in `BathroomLight API Command Reference.md` alongside.
 
 ## Calling the API
 
@@ -81,12 +81,12 @@ Each light has its own mode, saved on the light, so it survives a power cut.
 | Command | Value | What it does | Reply |
 | --- | --- | --- | --- |
 | `bthr-light1_accent_mode` · `bthr-light1_main_mode` | — | Reads the mode | `"0"`, `"1"` or `"2"` |
-| `bthr-light1_accent_mode_set` · `bthr-light1_main_mode_set` | 0, 1 or 2 | Switches the mode; the light's zone is emptied and its off delay countdown cleared, then the light goes straight to what the new mode calls for, so Automatic starts dark until the next movement within its distance | The new mode |
+| `bthr-light1_accent_mode_set` · `bthr-light1_main_mode_set` | 0, 1 or 2 | Switches the mode; the light's zone is emptied and the off delay countdown cleared for it, then the light goes straight to what the new mode calls for, so Automatic starts dark until the next movement within its distance | The new mode |
 
 | Mode | Website label | Light | What on / off commands can still do |
 | --- | --- | --- | --- |
 | `2` | Stay On | On and stays on | Off switches the light to Keep Off (saved on the light); the accent's level still changes, and a level of 0 is ignored |
-| `1` | Automatic | On when someone comes within its trigger distance, off after its off delay with nobody there | On works only while someone is within its distance (or it is already on); off works: the accent fades off, the main light switches off, and its off delay countdown is cleared, so the next movement within its distance turns it on again |
+| `1` | Automatic | On when someone comes within its trigger distance, off after the off delay with nobody there | On works only while someone is within its distance (or it is already on); off works: the accent fades off, the main light switches off, and the off delay countdown is cleared for it, so the next movement within its distance turns it on again |
 | `0` | Keep Off | Off and stays off | On is ignored; an accent level is kept for later |
 
 So in Automatic, `bthr-light1on` from across the room lights the accent (5 ft reach by default) but leaves the main light (12 in) off. The bathroom's `on` scene and `/api/scenes/all-on` set both lights to Stay On instead, so they light both wherever you are, and after either, the bathroom's `off` and `lights-off` scenes and `/api/scenes/all-off` turn the lights off by switching them to Keep Off, where motion leaves them off until a mode is changed.
@@ -96,10 +96,9 @@ So in Automatic, `bthr-light1on` from across the room lights the accent (5 ft re
 | Setting | Read | Set | Range | Default | Effect |
 | --- | --- | --- | --- | --- | --- |
 | Accent trigger distance (cm) | `bthr-light1_accent_range` | `bthr-light1_accent_range_set?value=<N>` | 1–490 | 150 | Motion this close turns the accent on |
-| Accent off delay (s) | `bthr-light1_accent_delay` | `bthr-light1_accent_delay_set?value=<N>` | 1–9999 | 30 | Time with nobody within the accent's distance before it turns off |
 | Accent fade time | `bthr-light1_accent_fade` | `bthr-light1_accent_fade_set?value=<N>` | 1–5 | 3 | How long every accent fade takes: about 1, 2, 3, 5 or 15 s from off to full (Short, Medium, Long, Very Long and Extra Long in the Settings window). Setting it (even to the time already set) shows the fade: the accent fades off if on, or in to its on level if off, holds 0.6 s, then fades back |
 | Main trigger distance (cm) | `bthr-light1_main_range` | `bthr-light1_main_range_set?value=<N>` | 1–490 | 30 | Motion this close turns the main light on |
-| Main off delay (s) | `bthr-light1_main_delay` | `bthr-light1_main_delay_set?value=<N>` | 1–9999 | 15 | Time with nobody within the main light's distance before it turns off |
+| Off delay (s), for both lights | `bthr-light1_delay` | `bthr-light1_delay_set?value=<N>` | 1–9999 | 30 | Time with nobody within the farther of the two trigger distances before the lights that are on turn off |
 | Day and night mode | `bthr-light1_daynight` | `bthr-light1_daynight_set?value=<N>` | 0 or 1 | 0 (off) | 0: each light goes by its trigger distance above (its day distance) at all hours. 1: each goes by its night trigger distance during the night. One mode and one night for both lights |
 | Night start | `bthr-light1_night_start` | `bthr-light1_night_start_set?value=<N>` | 0–2359, a clock value | 2200 (22:00) | When the night trigger distances take over |
 | Night end | `bthr-light1_night_end` | `bthr-light1_night_end_set?value=<N>` | 0–2359, a clock value | 700 (07:00) | When the day trigger distances come back |
@@ -108,11 +107,11 @@ So in Automatic, `bthr-light1on` from across the room lights the accent (5 ft re
 
 | Command | What it does | Reply |
 | --- | --- | --- |
-| `bthr-light1_config` | Reads every setting and both modes | `"accent range~accent delay~accent mode~main range~main delay~main mode~accent fade"`, e.g. `"150~30~1~30~15~1~3"` |
+| `bthr-light1_config` | Reads every setting and both modes | `"accent range~accent mode~main range~main mode~accent fade~off delay"`, e.g. `"150~1~30~1~3~30"` |
 | `bthr-light1_daynight_config` | Reads every day and night setting | `"mode~night start~night end~accent night distance~main night distance~night in effect"`, e.g. `"1~2200~700~60~20~0"`; the last field is `1` while the night distances are the ones in effect now |
 | `bthr-light1_reset` | Puts every setting back to its default (day and night mode off) and both modes to Automatic | As `bthr-light1_config` |
 
-- Fill a settings form from the one `bthr-light1_config` read: `const [accentRange, accentDelay, accentMode, mainRange, mainDelay, mainMode, accentFade] = reply.split('~');`.
+- Fill a settings form from the one `bthr-light1_config` read: `const [accentRange, accentMode, mainRange, mainMode, accentFade, offDelay] = reply.split('~');`.
 - While the fade is shown, the accent's state, brightness and the room status read as they were before it, and any other change to the accent (motion, a command, a mode) ends the preview and takes over.
 - `bthr-light1_config` is unchanged by day and night mode: its two distances are always the day distances. Fill a day and night form from the one `bthr-light1_daynight_config` read: `const [dayNightMode, nightStart, nightEnd, accentNightRange, mainNightRange, nightInEffect] = reply.split('~');`.
 - **Clock values.** The night's start and end are hours × 100 + minutes, sent and answered as a plain number with no leading zeros: `2230` is 22:30, `700` is 07:00, `5` is 00:05 and `0` is midnight. The API drops leading zeros itself, so `?value=0700` reaches the light as `700`. The minutes must be under 60, so the light refuses a value that names no time (`2400`, `1275`). A night whose end is before its start runs past midnight (22:00 to 07:00); the start minute is night and the end minute is day; a start equal to the end is never night.

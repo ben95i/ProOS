@@ -331,7 +331,7 @@ static void motionWalk() {
   run(2 * MS_PER_SECOND);
   sees(false, 0, true, 140);
   run(20 * MS_PER_SECOND);
-  seesNobody();              // gone: the off delays run out
+  seesNobody();              // gone: the off delay runs out
   run(40 * MS_PER_SECOND);
   command(18, 2);
   sees(false, 0, true, 20);  // still presence alone never turns a light on
@@ -384,7 +384,7 @@ static void motionScenario() {
   command(5, 50);
   run(2 * MS_PER_SECOND);
   command(7, 5);
-  command(16, 3);
+  command(8, 7);
   sees(true, 20, false, 0);
   run(2 * MS_PER_SECOND);
   command(2, 0);
@@ -560,7 +560,7 @@ static void eepromFirstBoot() {
   run(8 * MS_PER_MINUTE);
   note("a write that fails is tried again 7 minutes later");
   simFlash->failingCommits = 1;
-  command(16, 20);
+  command(7, 20);
   run(8 * MS_PER_MINUTE);
   run(8 * MS_PER_MINUTE);
   note("a change that is still waiting when the power goes");

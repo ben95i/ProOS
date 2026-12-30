@@ -394,6 +394,15 @@ export function splitByDelimiter(str, delimiter = '-') {
   return [before, after];
 }
 
+// A device answer's fields, split at every ~, or none when the request failed (null):
+// replyFields('180~1~0') -> ['180', '1', '0']; replyFields(null) -> []
+export function replyFields(reply) {
+  if (typeof reply !== 'string') {
+    return [];
+  }
+  return reply.split('~');
+}
+
 // true for a string holding a whole number ("" and " " are not)
 export function isNumeric(value) {
   return typeof value === 'string' && value.trim() !== '' &&
@@ -855,7 +864,8 @@ export function idleStatusIcon(icon) {
 // pick. A button with no status icon joins in when its template is given
 // statusRefresh: true: a dropdown button for the items in its menu (the scenes), a plain
 // button for its own press. An item that changes no device's on or off is left out with
-// STATUS_NO_REFRESH_CLASS on its row:
+// STATUS_NO_REFRESH_CLASS on its row, which a colour picker's row takes itself
+// (buildColorPickerRow() in dropdowns.js):
 // <a id="bed_leds-colorprompt" class="${STATUS_NO_REFRESH_CLASS}">
 const STATUS_REFRESH_CLASS = 'status-refresh';
 export const STATUS_NO_REFRESH_CLASS = 'no-status-refresh';

@@ -28,8 +28,8 @@ static void appendZoneStatus(uint32_t nowMs, uint8_t led) {
     appendBodyField(label, "vacant (on within %u cm)\n", zoneRangeCm);
     return;
   }
-  uint32_t msSinceDetection = nowMs - zoneLastDetectionMs[led];
-  uint32_t zoneHoldMs = calculateZoneHoldMs(led);
+  uint32_t msSinceDetection = nowMs - zoneLastDetectionMs;
+  uint32_t zoneHoldMs = calculateZoneHoldMs();
   uint32_t secondsSinceDetection = msSinceDetection / MS_PER_SECOND;
   uint32_t secondsUntilVacant = 0;
   bool holdRemaining = (msSinceDetection < zoneHoldMs);
@@ -60,14 +60,14 @@ static void appendOccupancyStatus(uint32_t nowMs) {
   appendBodyField("LED1:", "%s\n", led1StateName);
 }
 
-// Appends one LED's stored settings on one line: light mode, trigger distance and off delay.
+// Appends one LED's stored settings on one line: light mode and its day and night trigger distances.
 static void appendLedSettingsStatus(uint8_t led) {
   char label[STATUS_LABEL_SIZE];
   snprintf(label, sizeof(label), "  %s:", LED_NAMES[led]);
   uint8_t lightMode = settings.lightMode[led];
   const char *modeName = lightModeName(lightMode);
-  appendBodyField(label, "mode %u (%s), within %u cm (night %u cm), off delay %u s\n", lightMode, modeName,
-                  settings.triggerRangeCm[led], settings.nightTriggerRangeCm[led], settings.offDelaySeconds[led]);
+  appendBodyField(label, "mode %u (%s), within %u cm (night %u cm)\n", lightMode, modeName,
+                  settings.triggerRangeCm[led], settings.nightTriggerRangeCm[led]);
 }
 
 // Appends day and night mode on one line: whether it is on, the night's start and end, and
@@ -102,6 +102,7 @@ static void appendSettingsStatus(uint32_t nowMs) {
   appendBodyField("  LED0 fade:", "time %u, %lu.%lu s from off to full\n", settings.led0FadeTime,
                   (unsigned long)fullFadeWholeSeconds, (unsigned long)fullFadeRemainderTenths);
   appendLedSettingsStatus(LED1);
+  appendBodyField("  off delay:", "%u s, both LEDs\n", settings.offDelaySeconds);
   appendDayNightStatus();
   uint16_t sensorRangeCm = calculateSensorRangeCm();
   appendBodyField("  detect range:", "%u-%u cm (sent to the sensor)\n", RADAR_RANGE_CLOSEST_CM, sensorRangeCm);

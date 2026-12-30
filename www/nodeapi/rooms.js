@@ -353,7 +353,8 @@ async function callPiRoute(target, route, queryValues = null, delimiter = '|', a
 // request. Each device has an id, which a button on the page names to show the device's
 // status icon (a grid row's status, html/roomgrid.js): a new device is one addDevice()
 // here and its id on its button's row. A device whose reading is 0 is off, a whole
-// number on, and anything else (an error) unknown.
+// number on, and anything else (an error) unknown; an error that says the device did not
+// answer (isNoAnswer()) is marked unanswered, and any other is the device's own.
 // The first field of a player's reading (RoomManager.addPlayer()) -> its status, and
 // its change while it is on its way to playing. As a PC waking, a player still
 // starting counts as off.
@@ -363,12 +364,32 @@ const PLAYER_STATES = {
     starting: { status: false, change: 'starting' }
 };
 
+// What a reading holds when its device did not answer, wherever in it (a reading may
+// wrap it, "invalid response: commonAPIRequest exception: …"): a device call that
+// failed or timed out, and ztermcom's line for a serial device that sent no reply
+// within its wait (rpi/ztermcom.c), as a stereo does while it starts up or shuts down.
+const NO_ANSWER_TEXTS = [
+    'commonAPIRequest exception',
+    'Max response wait time exceeded'
+];
+
+// True for a reading that says its device did not answer, which the page reads again
+// before it shows a failure (a device's unanswered, html/rooms/roomstate.js):
+// isNoAnswer('commonAPIRequest exception: fetch failed') -> true
+// isNoAnswer('Command failed … Max response wait time exceeded (800 ms) …') -> true
+// isNoAnswer('lrXmit: invalid command') -> false
+function isNoAnswer(value) {
+    const text = String(value);
+    return NO_ANSWER_TEXTS.some(noAnswerText => text.includes(noAnswerText));
+}
+
 class RoomManager {
     constructor() {
         this.devices = [];
     }
 
     // addDevice('floor-lamp', 'Floor Lamp', '1')
+    //   -> { id: 'floor-lamp', name: 'Floor Lamp', value: '1', status: true, unanswered: false }
     addDevice(id, name, value) {
         let deviceStatus = null;
         // a waking PC is still off, and one going to sleep still on
@@ -377,11 +398,13 @@ class RoomManager {
         } else if (isNumeric(value) || value === PC_SLEEPING) {
             deviceStatus = true;
         }
+        const isUnanswered = deviceStatus === null && isNoAnswer(value);
         this.devices.push({
             id: id,
             name: name,
             value: value,
-            status: deviceStatus
+            status: deviceStatus,
+            unanswered: isUnanswered
         });
     }
 
@@ -391,7 +414,8 @@ class RoomManager {
     // The page draws its status icon as a play (a grid row's statusKind
     // 'playback', html/roomgrid.js).
     // addPlayer('relax', 'Relax Sounds', 'starting~rain')
-    //   -> { id: 'relax', name: 'Relax Sounds', value: 'starting~rain', status: false, change: 'starting' }
+    //   -> { id: 'relax', name: 'Relax Sounds', value: 'starting~rain', status: false,
+    //        unanswered: false, change: 'starting' }
     addPlayer(id, name, value) {
         const [playerState] = String(value).split('~');
         let playerStatus = null;
@@ -400,16 +424,18 @@ class RoomManager {
             playerStatus = PLAYER_STATES[playerState].status;
             playerChange = PLAYER_STATES[playerState].change;
         }
+        const isUnanswered = playerStatus === null && isNoAnswer(value);
         this.devices.push({
             id: id,
             name: name,
             value: value,
             status: playerStatus,
+            unanswered: isUnanswered,
             change: playerChange
         });
     }
 
-    // -> { devices: [{ id: 'floor-lamp', name: 'Floor Lamp', value: '1', status: true }] }
+    // -> { devices: [{ id: 'floor-lamp', name: 'Floor Lamp', value: '1', status: true, unanswered: false }] }
     getData() {
         return {
             devices: this.devices

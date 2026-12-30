@@ -170,6 +170,39 @@
  *                   and constants. Two effects made for a strip seen only as
  *                   its glow on the floor, wide shapes in colors far apart
  *                   on the wheel: comet (11010) and ripples (11011)
+ * v26- 12/29/2026 - the LED effects moved into effects.cpp / effects.h (their
+ *                   constants, state, frame clock and draw functions); the
+ *                   link checks and the strip write stay here, in
+ *                   serviceEffects(). No effect jumps any more: a started
+ *                   effect fades in over what the strip showed instead of
+ *                   cutting in; the loading bar has a soft front that moves in
+ *                   fractions of a pixel, and the strip eases from the full
+ *                   bar to the next background instead of resetting; a ripple
+ *                   ring eases up from nothing instead of appearing at full;
+ *                   the comet's glow eases from one pass's color to the next
+ *                   and its head starts fully off the strip. Fix: a star
+ *                   blinked off halfway up and came back at half brightness,
+ *                   as its level overflowed the board's 16-bit int; it now
+ *                   rises to full and falls smoothly. The commands and their
+ *                   replies are unchanged
+ * v27- 12/29/2026 - the strip's power limit is one of two power modes in
+ *                   place of a percentage: 1x for one 60-LED strip and 2x for
+ *                   two wired in parallel. The brightness ceiling is worked
+ *                   out from the mode, so that the LEDs draw no more than
+ *                   3.75 A when every one is full white (60 mA each): 255 in
+ *                   1x, where a whole strip draws 3.6 A, and 132 in 2x.
+ *                   Register 17 takes 001 or 002 and 11024 answers "1" or
+ *                   "2". The mode is 2x until one is saved; a percentage
+ *                   saved before is not a mode and also gives 2x
+ * v28- 12/30/2026 - new status command 11012: the strip's whole state in one
+ *                   reply, "lit~level~shown~running" ("1~233~9~1"), so a menu
+ *                   can show what the strip does from one read: whether it is
+ *                   lit, the brightness level, what it was last told to show
+ *                   (an effect's own command number, "c" for a solid color, 0
+ *                   for nothing) and whether that effect is running or
+ *                   paused. The commands that start an effect are now one
+ *                   table (EFFECT_COMMANDS), which the status answers from.
+ *                   Every other command and reply is unchanged
  *
  * Link: hardware UART at 9600 baud - pin 0 = RX (hub ExtSerial2 TX), pin 1 =
  * TX (hub ExtSerial2 RX). On an Uno this port is shared with the USB/bootloader
@@ -187,8 +220,13 @@
  *           005 rainbow               006 color cycle          007 loading bar
  *           008 stars                 009 aurora               010 comet
  *           011 ripples
- *           024 reads the strip's power limit back, in percent ("10" to
- *               "100"; register 17 sets it)
+ *           012 strip state, "lit~level~shown~running": lit 1/0 as 003,
+ *               the level as 004, shown the command number of the effect
+ *               selected (5-11), "c" for a solid color or 0 for nothing,
+ *               running 1 while that effect animates and 0 while it is
+ *               paused or there is none ("1~233~9~1", "1~120~c~0", "0~255~0~0")
+ *           024 reads the strip's power mode back ("1" is 1x, "2" is 2x;
+ *               register 17 sets it)
  *           041/042/043/044 motor fwd / rev / stop / status (0=idle,1=fwd,2=rev)
  *           050 all four inputs, one digit each in the order below ("1101")
  *           051 input port #1 tip (D2)    052 input port #1 ring (D3)
@@ -211,20 +249,23 @@
  *           retries any command it gets no reply to: a repeat simply repaints
  *           the same color instead of leaving the channels out of step.
  *   Reg 16: BRIGHTNESS level (0-255), mapped perceptually onto 1..the power
- *           limit (register 17). Level 0 is the dimmest setting, never fully
- *           off; 11004 echoes the level back linearly.
- *   Reg 17: POWER LIMIT (010-100), the most power the strip may be driven at,
- *           in percent of its full power; 100 is no limit. Saved in the
- *           EEPROM and applied at once. 50% until one is saved. A value
- *           outside 10-100 answers with the error frame and changes nothing.
+ *           mode's ceiling (register 17). Level 0 is the dimmest setting, never
+ *           fully off; 11004 echoes the level back linearly.
+ *   Reg 17: POWER MODE, how many 60-LED strips are wired in parallel on the
+ *           output: 001 is 1x (one strip), 002 is 2x (two strips showing the
+ *           same picture). The brightness ceiling is worked out from it so
+ *           the LEDs never draw more than 3.75 A, even all white. Saved in
+ *           the EEPROM and applied at once. 2x until one is saved. Any other
+ *           value answers with the error frame and changes nothing.
  *   Replies are the OK / hello text, a status digit, or the error text.
  *
- * Effects run in the background but only call strip.show() while the link is
- * idle, so an animation frame can never clip an incoming command - the idle
- * check is repeated after the frame is built and before it is written. Every
- * effect shares one frame clock (EFFECT_INTERVAL_MS, which sets smoothness
- * only) and one phase accumulator; each has its own <NAME>_STEP constant for
- * speed, metered against real elapsed time so irregular frames never change it.
+ * Effects (effects.cpp) run in the background, but a frame is only shown while
+ * the link is idle, so an animation frame can never clip an incoming command -
+ * the idle check is repeated after the frame is built and before it is
+ * written. Every effect shares one frame clock (EFFECT_INTERVAL_MS, which sets
+ * smoothness only) and one phase accumulator; each has its own <NAME>_STEP
+ * constant for speed, metered against real elapsed time so irregular frames
+ * never change it. A started effect fades in over what the strip showed.
  *
  * After link traffic, effect frames are held off: EFFECT_RESUME_DELAY_MS for a
  * frame that was decoded and answered, since no retry is coming, and the longer
@@ -234,80 +275,35 @@
 
 #include <Adafruit_NeoPixel.h>
 #include <EEPROM.h>
+#include "effects.h" // the strip's length (NUM_LEDS) and its effects
 
 // --- WS2812 LED strip ---
 #define LED_PIN 11     // WS2812 data pin
-#define NUM_LEDS 60    // number of pixels on the strip (change to match hardware)
 Adafruit_NeoPixel strip(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
 
-// --- LED power limit (saved setting) ---
-// The most power the strip may be driven at, as a percentage of its full
-// hardware brightness. A brightness level of 255 (register 16) maps to this
-// ceiling and a level of 0 to MIN_LED_BRIGHTNESS. It is set over the link
-// (register 17) to any whole percentage from MIN_POWER_LIMIT_PERCENT to
-// MAX_POWER_LIMIT_PERCENT and kept in the EEPROM, so it survives the board
-// being unplugged.
-const uint8_t MIN_POWER_LIMIT_PERCENT = 10;
-const uint8_t MAX_POWER_LIMIT_PERCENT = 100; // no limit: full power
-// The limit used until one is saved, or when the saved one cannot be read.
-const uint8_t DEFAULT_POWER_LIMIT_PERCENT = 50;
+// --- LED power mode (saved setting) ---
+// How many NUM_LEDS strips are wired in parallel on the data pin, all showing
+// the same picture: POWER_MODE_1X is one strip and POWER_MODE_2X two. The mode
+// is the number of strips. It is set over the link (register 17) and kept in
+// the EEPROM, so it survives the board being unplugged.
+const uint8_t POWER_MODE_1X = 1;
+const uint8_t POWER_MODE_2X = 2;
+// The mode used until one is saved, or when the saved one cannot be read: the
+// one with the lower ceiling, which is safe whichever way the strips are wired.
+const uint8_t DEFAULT_POWER_MODE = POWER_MODE_2X;
+// The most current all the LEDs together may draw, in milliamps.
+const uint16_t STRIP_CURRENT_LIMIT_MA = 3750;
+// What one WS2812B draws showing full white (20 mA a color), in milliamps.
+const uint8_t LED_FULL_WHITE_CURRENT_MA = 60;
 // The brightness a level of 0 maps to: never 0, which would blank the strip.
 const uint8_t MIN_LED_BRIGHTNESS = 1;
-// Where the limit is kept in the EEPROM: a marker byte that says a limit was
-// saved, the percentage, and the percentage with every bit inverted. A limit is
-// used only when all three agree, so a blank or corrupted EEPROM gives the default.
-const int POWER_LIMIT_EEPROM_ADDRESS = 0;
-const uint8_t POWER_LIMIT_EEPROM_MARKER = 0xB7;
-
-// --- effect frame rate (one shared clock for every effect) ---
-// How often any running effect redraws. Smoothness only: each effect's speed is
-// set separately below and metered against elapsed time, so changing this does
-// not change how fast anything moves. Lower draws more finely but spends more
-// time with interrupts off (a 60-pixel show() blanks them for ~1.9 ms, so 30 ms
-// spends about 6% of the time unable to receive); higher makes each frame's
-// jump coarser. To slow an effect down, lower its step constant instead -
-// raising this keeps the jump as large and only shows it less often, which is
-// what reads as stepping. Valid: 10..1000. Useful: 20..40.
-const uint16_t EFFECT_INTERVAL_MS = 30;
-
-// --- per-effect speed ---
-// Each effect advances by its own step every EFFECT_INTERVAL_MS, metered from
-// elapsed milliseconds rather than applied whole per frame, so the step is a
-// true rate: a delayed or skipped frame changes how finely the animation is
-// drawn, never how fast it travels.
-//
-// Hue steps are in hue units per frame (65536 units = full wheel):
-//   seconds per wheel = 65536 * EFFECT_INTERVAL_MS / (step * 1000)
-//   Valid 1..65535, useful 20..800 (about 98 s to 2.5 s per wheel at 30 ms).
-//   Past ~800 the per-frame color jump shows as stepping.
-const uint16_t RAINBOW_HUE_STEP  = 100; // 200 = ~9.8 s per full wheel at 30 ms
-const uint16_t CYCLE_HUE_STEP    = 65;  // 150 = ~13.1 s per full wheel at 30 ms
-
-// Pattern steps are in hundredths of a pixel per frame (100 = 1 px):
-//   pixels per second = step * 10 / EFFECT_INTERVAL_MS
-//   Valid 1..65535, useful 20..300 (6.7 to 100 px/s at 30 ms). Sub-pixel steps
-//   let a pattern crawl on the shared clock instead of needing its own longer
-//   frame interval; above 100 it skips pixels and looks choppy.
-const uint16_t BAR_PIXEL_STEP    = 80; // 100 = 1.00 px/frame = 33 px/s at 30 ms
-
-// Time steps are in hundredths of a time unit per frame, for the effects drawn
-// from a place in a loop rather than from a hue or a pixel position (stars,
-// aurora, comet, ripples). One loop is TIME_LOOP_UNITS (32768) time units, and everything
-// in such an effect repeats a whole number of times in it, so the loop closes
-// with no jump:
-//   seconds per loop = 32768 * EFFECT_INTERVAL_MS / (step * 10)
-//   Valid 1..65535, useful 100..1500 (16 minutes to 65 s per loop at 30 ms).
-//   Doubling a step doubles that effect's speed.
-const uint16_t STARS_TIME_STEP   = 273; // 273 = a 6 minute loop at 30 ms
-const uint16_t AURORA_TIME_STEP  = 273; // 273 = a 6 minute loop at 30 ms
-const uint16_t COMET_TIME_STEP   = 273; // 273 = a 6 minute loop at 30 ms
-const uint16_t RIPPLES_TIME_STEP = 273; // 273 = a 6 minute loop at 30 ms
-
-// Ceiling on the elapsed time one frame may absorb, in frame intervals. A
-// small gap is caught up smoothly; a long one - the holdoff during a command
-// burst - is clamped so the animation resumes where it paused instead of
-// jumping. Valid: 1..8 (1 = never catch up; that time is simply lost).
-const uint8_t EFFECT_CATCHUP_FRAMES = 3;
+// The brightness with no limit at all.
+const uint8_t FULL_LED_BRIGHTNESS = 255;
+// Where the mode is kept in the EEPROM: a marker byte that says a mode was
+// saved, the mode, and the mode with every bit inverted. A mode is used only
+// when all three agree, so a blank or corrupted EEPROM gives the default.
+const int POWER_MODE_EEPROM_ADDRESS = 0;
+const uint8_t POWER_MODE_EEPROM_MARKER = 0xB7;
 
 // --- stop fade ---
 // How long the strip takes to dim to black when an effect stops or the LEDs are
@@ -318,146 +314,8 @@ const uint8_t EFFECT_CATCHUP_FRAMES = 3;
 //   STOP_FADE_MS valid 0..5000 (0 disables the fade - the strip blanks at once).
 //   STOP_FADE_STEPS valid 2..255. Keep STOP_FADE_MS/steps at or above ~15 ms,
 //   or a step is shorter than the strip write itself.
-const uint16_t STOP_FADE_MS    = 600;
-const uint8_t  STOP_FADE_STEPS = 30;
-
-// Gamma correction makes mid-range colors look right, but compresses the low
-// end hard enough that a channel crossing the bottom of its range can pop on a
-// slow fade. Set to 0 for a linear ramp: flatter, but perfectly even.
-#define EFFECT_USE_GAMMA 1
-
-// Spatial hue dither for the color-cycle effect, in hue units. That effect
-// shows one color on every pixel, so when a channel's output steps by one -
-// unavoidable, since the strip takes whole 0-255 values and near red/orange the
-// green channel has few levels left after gamma and brightness scaling - all 60
-// pixels step at the same instant and the strip visibly jumps. Fanning the
-// pixels over a tiny hue range staggers those steps into a dissolve between two
-// adjacent levels. The spread wants to be roughly the hue distance between two
-// output steps: a few hundred units near the bottom of a channel.
-//   Valid 0..65535, useful 300..1200. 0 makes every pixel identical (and the
-//   strip jump); above ~2000 the spread shows as a faint gradient.
-const uint16_t CYCLE_DITHER_SPREAD = 700;
-// Step between neighboring pixels' dither ranks. Coprime with NUM_LEDS so the
-// ranks form a permutation and adjacent pixels get widely separated offsets -
-// a scattered dissolve rather than an edge wiping along the strip. Any coprime
-// value works; 23 and 60 are.
-const uint16_t CYCLE_DITHER_STRIDE = 23;
-
-// How far the loading bar's background is scaled toward black (255 = left
-// alone). Bar and background are opposite hues, which separates them by color;
-// dimming the background separates them by brightness too, so the fill edge
-// stays obvious whichever random pair comes up.
-//   Useful: 20..80. Above ~100 a bright background can rival the bar.
-const uint8_t BAR_BACK_SCALE  = 45;
-#if NUM_LEDS < 2
-#error "NUM_LEDS must be at least 2 (the loading bar needs somewhere to fill)"
-#endif
-
-// The step constants above as phase units per millisecond, in 1/4096ths fixed
-// point, rounded to nearest and folded by the compiler. The sub-unit precision
-// lets a slow animation advance a fraction of a step per frame instead of
-// rounding down to nothing. A uint16_t step can never push one clamped frame's
-// advance (rate * EFFECT_INTERVAL_MS * EFFECT_CATCHUP_FRAMES) near the 32-bit
-// accumulator's limit, so no range guard is needed.
-#define HUE_RATE(stepPerFrame) \
-  ((((uint32_t)(stepPerFrame) << 12) + (EFFECT_INTERVAL_MS / 2)) / EFFECT_INTERVAL_MS)
-#define PIXEL_RATE_(stepPerFrame) \
-  ((((uint32_t)(stepPerFrame) << 12) + (50UL * EFFECT_INTERVAL_MS)) / (100UL * EFFECT_INTERVAL_MS))
-
-// One full period of each effect's phase, in the same units. The phase is
-// wrapped to this after every advance, so the accumulator can neither drift nor
-// overflow however long an effect runs.
-#define HUE_PERIOD   (65536UL << 12)                          // one color wheel
-#define BAR_PERIOD   ((uint32_t)(2 * NUM_LEDS) << 12)         // both fill passes
-// A time step is in hundredths per frame, as a pixel step is, so it shares
-// that conversion.
-#define TIME_RATE(stepPerFrame) PIXEL_RATE_(stepPerFrame)
-#define TIME_LOOP_UNITS 32768UL                               // time units in one loop
-#define TIME_PERIOD  (TIME_LOOP_UNITS << 12)                  // one loop
-
-// --- stars effect ---
-// Each pixel twinkles on a cycle of its own: one of these many cycles per
-// loop (6, 8, 9, 10 or 12 seconds each at a 6 minute loop), started at its own
-// point. In each cycle the pixel either stays dark or fades up to STARS_COLOR
-// and back down.
-const uint8_t starsCyclesPerLoop[] = { 60, 45, 40, 36, 30 };
-const uint8_t starsCycleKinds = sizeof(starsCyclesPerLoop) / sizeof(starsCyclesPerLoop[0]);
-// A pixel is lit in a cycle when that cycle's random byte (0-255) is at or
-// above this: 184 lights about 28% of the cycles. Valid 1..255, higher = fewer stars.
-const uint8_t STARS_LIT_THRESHOLD = 184;
-#define STARS_COLOR 0xE6EBFFUL // a star at its brightest, before gamma (soft white)
-#define STARS_SKY   0x000005UL // the least each channel shows: a faint blue night sky
-
-// --- aurora effect ---
-// Two bands of smooth noise slide along the strip in opposite directions: the
-// curtain sets each pixel's brightness, leaving dark gaps where it is low, and
-// the shade picks its color from auroraPalette. Each band passes a whole number
-// of noise cells per loop and repeats after that many cells, so the loop closes.
-const uint8_t AURORA_CURTAIN_CELLS = 36; // curtain cells passing per loop
-const uint8_t AURORA_SHADE_CELLS   = 22; // shade cells passing per loop
-// Distance between neighboring pixels in 1/256ths of a noise cell: 23 gives a
-// curtain about 11 pixels across. Valid 1..255, lower = wider.
-const uint8_t AURORA_CURTAIN_SCALE = 23;
-const uint8_t AURORA_SHADE_SCALE   = 13;
-// How far round the palette the shade reaches, in 1/256ths of the whole
-// palette: 333 is 1.3 times round, so every color gets its turn.
-const uint16_t AURORA_PALETTE_REACH = 333;
-// green, teal, violet, teal - red, green, blue of each, before gamma
-const uint8_t auroraPalette[][3] = {
-  { 0, 255, 90 }, { 0, 200, 190 }, { 120, 40, 255 }, { 0, 200, 190 }
-};
-const uint8_t auroraPaletteCount = sizeof(auroraPalette) / sizeof(auroraPalette[0]);
-
-// --- soft shapes (comet, ripples) ---
-// A bell curve, exp(-x * x) * 255 for x = 0, 1/8, 2/8 ... 20/8, read by
-// effectBell(). In flash, as it is only read.
-const uint8_t effectBellCurve[] PROGMEM = {
-  255, 251, 240, 222, 199, 173, 145, 119, 94, 72, 53,
-  38, 27, 18, 12, 8, 5, 3, 2, 1, 0
-};
-const uint8_t effectBellCurveLast = (sizeof(effectBellCurve) / sizeof(effectBellCurve[0])) - 1;
-// A shape's width for effectBell(), as its reciprocal: 8192 / (width in
-// pixels). The width is the distance from the shape's center at which it has
-// dimmed to 37%.
-#define BELL_INVERSE_WIDTH(widthPixels) ((uint16_t)((8192.0 / (widthPixels)) + 0.5))
-
-// --- comet effect ---
-// One bright head with a fading tail crosses the strip, pass after pass, each
-// pass in a new color over a dim glow of the opposite color. Made to be seen
-// as light on the floor, so the head is wide and the two colors far apart.
-const uint8_t COMET_PASSES_PER_LOOP = 30; // 12 s a pass at a 6 minute loop
-// How far round the wheel each pass's color is from the last, in hue units:
-// 11/30 of the wheel, so 30 passes come back to the first color and the loop
-// closes with the same change of color as any other pass.
-const uint16_t COMET_HUE_STEP = 24030;
-// The head's path, in pixels: it starts this far before the first pixel and
-// ends this far past the last, so it and its tail come on and leave smoothly.
-const uint8_t COMET_LEAD_IN_PIXELS  = 8;
-const uint8_t COMET_LEAD_OUT_PIXELS = 26;
-const uint16_t COMET_HEAD_INVERSE_WIDTH = BELL_INVERSE_WIDTH(6); // a head 6 pixels wide
-const uint8_t COMET_TAIL_PIXELS = 40; // the tail has faded out this far behind the head
-// The glow between passes: the opposite color at this much of full (0-255),
-// added after gamma so it is not rounded away. Valid 0..255, useful 4..30.
-const uint8_t COMET_BASE_SCALE = 10;
-
-// --- ripples effect ---
-// A ring of color starts at the middle of the strip and spreads to both ends,
-// fading as it goes, one after another and each a new color. Made to be seen
-// as light on the floor, as the comet is.
-const uint8_t RIPPLES_PER_LOOP = 120; // a new ring every 3 s at a 6 minute loop
-// How far round the wheel each ring's color is from the last: 46/120 of the
-// wheel, so 120 rings come back to the first color (see COMET_HUE_STEP).
-const uint16_t RIPPLES_HUE_STEP = 25122;
-// Rings drawn at once: the newest and the ones before it still on the strip.
-const uint8_t RIPPLES_RINGS_SHOWN = 3;
-// How far a ring's radius grows in the time between two rings, in 1/16ths of
-// a pixel: 264 is 16.5 pixels, so 5.5 pixels a second.
-const uint16_t RIPPLES_GROWTH_SIXTEENTHS = 264;
-// The radius at which a ring has faded out, in 1/16ths of a pixel (44 pixels).
-// Past half the strip, so a ring is still seen as it reaches the ends.
-const uint16_t RIPPLES_FADE_SIXTEENTHS = 704;
-const uint16_t RIPPLES_INVERSE_WIDTH = BELL_INVERSE_WIDTH(6.5); // a ring 6.5 pixels wide
-#define RIPPLES_FLOOR 0x010104UL // the least each channel shows: a faint blue
+const uint16_t STOP_FADE_MS    = 800;
+const uint8_t  STOP_FADE_STEPS = 20;
 
 // --- link to the hub (hardware USART) ---
 // Pin 0 = RX, pin 1 = TX. No port object is declared; the core provides
@@ -552,7 +410,7 @@ const uint8_t regStageRed          = 12; // stage red channel
 const uint8_t regStageGreen        = 13; // stage green channel
 const uint8_t regStageBlue         = 14; // stage blue channel
 const uint8_t regBrightness        = 16; // set overall brightness
-const uint8_t regPowerLimit        = 17; // set the strip's power limit, in percent
+const uint8_t regPowerMode         = 17; // set the strip's power mode (1 = 1x, 2 = 2x)
 
 // --- control-register (11) command values ---
 const uint16_t ctrlAbout           = 0; // reply with the hello message
@@ -567,7 +425,8 @@ const uint16_t ctrlStars           = 8; // start the stars effect
 const uint16_t ctrlAurora          = 9; // start the aurora effect
 const uint16_t ctrlComet           = 10; // start the comet effect
 const uint16_t ctrlRipples         = 11; // start the ripples effect
-const uint16_t ctrlPowerLimitRead  = 24; // report the strip's power limit, in percent
+const uint16_t ctrlStripState      = 12; // report lit, level, what is shown and whether it runs
+const uint16_t ctrlPowerModeRead   = 24; // report the strip's power mode (1 = 1x, 2 = 2x)
 const uint16_t ctrlMotorFwd        = 41; // run the bed motor forward (repeat to extend)
 const uint16_t ctrlMotorRev        = 42; // run the bed motor in reverse (repeat to extend)
 const uint16_t ctrlMotorStop       = 43; // stop the bed motor immediately (always allowed)
@@ -593,45 +452,42 @@ const char motorCoolMessage[]      = "BHE: COOLDOWN"; // motor commands locked o
 const char powerStateOff[]         = "0"; // status reply: off / idle / low
 const char powerStateOn[]          = "1"; // status reply: on / forward / high
 const char motorStateRev[]         = "2"; // motor status reply: running in reverse
+const char stripStateDelimiter[]   = "~"; // between the fields of the strip state reply
+const char stripShownColor[]       = "c"; // strip state reply: a solid color is shown
+const char stripShownNothing[]     = "0"; // strip state reply: nothing is shown (off)
+// room for the longest strip state reply, "1~255~11~1", and its terminator
+const uint8_t STRIP_STATE_TEXT_SIZE = 12;
+
+// --- effect commands ---
+// The control command that starts each effect. handleControlCommand() starts
+// an effect from it, and the strip state (012) answers the selected effect as
+// its command number.
+struct EffectCommand {
+  uint16_t command; // the control-register value: ctrlAurora
+  uint8_t effect;   // the effect it starts: effectAurora
+};
+const EffectCommand EFFECT_COMMANDS[] = {
+  { ctrlRainbow, effectRainbow },
+  { ctrlCycle,   effectCycle },
+  { ctrlSweep,   effectSweep },
+  { ctrlStars,   effectStars },
+  { ctrlAurora,  effectAurora },
+  { ctrlComet,   effectComet },
+  { ctrlRipples, effectRipples }
+};
+const uint8_t EFFECT_COMMAND_COUNT = sizeof(EFFECT_COMMANDS) / sizeof(EFFECT_COMMANDS[0]);
 
 // --- staged LED state (loaded across commands, then applied) ---
 uint8_t stagedRed = 0;
 uint8_t stagedGreen = 0;
 uint8_t stagedBlue = 0;
-uint8_t powerLimitPercent = DEFAULT_POWER_LIMIT_PERCENT; // the limit in use, loaded in setup()
+uint8_t powerMode = DEFAULT_POWER_MODE;     // the mode in use, loaded in setup()
 uint8_t ledBrightness = MIN_LED_BRIGHTNESS; // scaled brightness actually sent to the strip,
-                                            // set in setup() once the limit is loaded
+                                            // set in setup() once the mode is loaded
 uint8_t ledBrightnessLevel = 255;       // last 0-255 level commanded on register 16, kept
                                         // linear so the UI slider can be read straight
                                         // back (the perceptual curve is one-way lossy)
 
-// --- effect state (background animations) ---
-const uint8_t effectNone    = 0; // no animation running
-const uint8_t effectRainbow = 1; // rainbow hues trailing up the strip
-const uint8_t effectCycle   = 2; // whole strip cycling through hues
-const uint8_t effectSweep   = 4; // loading bar filling the strip, alternating ends
-const uint8_t effectStars   = 5; // single pixels twinkling on a dark blue sky
-const uint8_t effectAurora  = 6; // green, teal and violet curtains drifting
-const uint8_t effectComet   = 7; // a bright head and tail crossing, a new color each pass
-const uint8_t effectRipples = 8; // rings of color spreading from the middle
-uint8_t effectMode = effectNone;
-bool effectPaused = false;
-// How far the running effect is through its animation, in 1/4096ths of one
-// phase unit - a hue unit for the hue effects, a pixel for the loading bar, a
-// time unit for stars, aurora, comet and ripples.
-// Only one effect is ever active, so they share this one accumulator;
-// startEffect() zeroes it and serviceEffects() wraps it to the effect's
-// period.
-uint32_t effectPhase = 0;
-unsigned long lastEffectUpdate = 0; // millis() of the last frame actually SHOWN
-// --- loading bar state ---
-// The bar re-rolls its colors on every reset, so it must notice one:
-// barLastPass holds the pass the current colors were picked for, and
-// BAR_PASS_NONE forces a fresh pick on the effect's first frame.
-const uint8_t BAR_PASS_NONE = 255;
-uint8_t barLastPass = BAR_PASS_NONE;
-uint32_t barFillColor = 0;
-uint32_t barBackColor = 0;
 // True while the strip shows the staged color (a solid fill), so a brightness
 // change can repaint it. An effect or a blank strip clears it.
 bool staticColorShown = false;
@@ -701,8 +557,8 @@ void setup() {
   pinMode(MOTOR_FWD_PIN, OUTPUT);
   pinMode(MOTOR_REV_PIN, OUTPUT);
   strip.begin();
-  // the saved power limit decides how bright the starting level (255) is
-  powerLimitPercent = loadPowerLimit();
+  // the saved power mode decides how bright the starting level (255) is
+  powerMode = loadPowerMode();
   ledBrightness = brightnessForLevel(ledBrightnessLevel);
   strip.setBrightness(ledBrightness);
   strip.clear();
@@ -776,19 +632,18 @@ void serviceSerial() {
   }
 }
 
-// Advances the active animation by at most one frame per call. Runs only when
-// an effect is active, not paused, and the link is completely idle. That is what
-// keeps effects clear of commands: strip.show() disables interrupts, stalling
-// the USART receive interrupt, so a frame is never written while a command could
-// be in flight.
+// Shows the running effect's next frame when one is due, at most one per call.
+// Runs only when an effect is active, not paused, and the link is completely
+// idle. That is what keeps effects clear of commands: strip.show() disables
+// interrupts, stalling the USART receive interrupt, so a frame is never written
+// while a command could be in flight.
 //
-// The draw<Effect>Frame() helpers only fill the pixel buffer. Everything common
-// to them - the second link check, the strip write, the frame clock and the
-// phase advance - lives here, so an effect is added by writing one draw
-// function plus one case below and one in drawEffectFrame().
+// The effects themselves are in effects.cpp, which draws the frame into the
+// pixel buffer and keeps the frame clock and the phase; the link checks and the
+// strip write stay here, so an effect never needs to know about the link.
 void serviceEffects() {
   // nothing to draw if no effect is running or it is paused (frozen)
-  if (effectMode == effectNone || effectPaused) {
+  if (effectIsActive() == false) {
     return;
   }
   // never drive the strip while a command is arriving or already queued
@@ -801,113 +656,29 @@ void serviceEffects() {
   if ((long)(now - effectHoldoffUntil) < 0) {
     return;
   }
-  // frame-rate gate (the one shared animation clock)
-  unsigned long sinceLastFrame = now - lastEffectUpdate;
-  if (sinceLastFrame < EFFECT_INTERVAL_MS) {
+  // build the frame, if one is due on the effects' frame clock
+  uint16_t frameElapsedMs = 0;
+  bool isFrameDrawn = prepareEffectFrame(now, &frameElapsedMs);
+  if (isFrameDrawn == false) {
     return;
   }
-  // How much animation time this frame may represent. Frames are never exactly
-  // one interval apart, so effects advance by measured elapsed time rather than
-  // a fixed step, which is what keeps their speed steady. The clamp stops a long
-  // suppression from being paid back as one large jump.
-  const uint16_t catchupCap = (uint16_t)EFFECT_INTERVAL_MS * EFFECT_CATCHUP_FRAMES;
-  uint16_t frameElapsedMs = (sinceLastFrame > catchupCap) ? catchupCap
-                                                          : (uint16_t)sinceLastFrame;
-  // Pick up the speed and period of the running effect, so the phase can be
-  // advanced below, then build its frame into the pixel buffer.
-  uint32_t phaseRate;
-  uint32_t phasePeriod;
-  switch (effectMode) {
-    case effectRainbow:
-      phaseRate = HUE_RATE(RAINBOW_HUE_STEP);
-      phasePeriod = HUE_PERIOD;
-      break;
-    case effectCycle:
-      phaseRate = HUE_RATE(CYCLE_HUE_STEP);
-      phasePeriod = HUE_PERIOD;
-      break;
-    case effectSweep:
-      phaseRate = PIXEL_RATE_(BAR_PIXEL_STEP);
-      phasePeriod = BAR_PERIOD;
-      break;
-    case effectStars:
-      phaseRate = TIME_RATE(STARS_TIME_STEP);
-      phasePeriod = TIME_PERIOD;
-      break;
-    case effectAurora:
-      phaseRate = TIME_RATE(AURORA_TIME_STEP);
-      phasePeriod = TIME_PERIOD;
-      break;
-    case effectComet:
-      phaseRate = TIME_RATE(COMET_TIME_STEP);
-      phasePeriod = TIME_PERIOD;
-      break;
-    case effectRipples:
-      phaseRate = TIME_RATE(RIPPLES_TIME_STEP);
-      phasePeriod = TIME_PERIOD;
-      break;
-    default:
-      return; // unknown mode: nothing drawn, nothing to show
-  }
-  drawEffectFrame();
   // Building a frame takes real time, so re-check the link: a byte that arrived
   // meanwhile would be clipped by the interrupts-off strip write. Deferring
-  // costs nothing - the clock and phase do not move, so the next idle pass shows
-  // the very same frame.
+  // costs nothing - the frame is not committed, so the clock and phase do not
+  // move and the next idle pass shows the very same frame.
   if (linkIsBusy()) {
     return;
   }
   strip.show();
-  lastEffectUpdate = now; // only a frame that was actually SHOWN moves the clock
-  // advance the phase by this frame's worth of travel, wrapped to the effect's
-  // period (the clamp above bounds this to a couple of subtractions)
-  effectPhase += phaseRate * (uint32_t)frameElapsedMs;
-  while (effectPhase >= phasePeriod) {
-    effectPhase -= phasePeriod;
-  }
+  commitEffectFrame(now, frameElapsedMs);
 }
 
-// Builds the frame the selected effect's phase sits on into the pixel buffer,
-// without showing it or advancing the phase. Returns false, drawing nothing,
-// when no effect is selected. Drawing the same phase twice gives the same
-// frame, which is what lets a brightness change repaint a paused effect.
-bool drawEffectFrame() {
-  switch (effectMode) {
-    case effectRainbow:
-      drawRainbowFrame();
-      return true;
-    case effectCycle:
-      drawColorCycleFrame();
-      return true;
-    case effectSweep:
-      drawLoadingBarFrame();
-      return true;
-    case effectStars:
-      drawStarsFrame();
-      return true;
-    case effectAurora:
-      drawAuroraFrame();
-      return true;
-    case effectComet:
-      drawCometFrame();
-      return true;
-    case effectRipples:
-      drawRipplesFrame();
-      return true;
-    default:
-      return false;
-  }
-}
-
-// Selects an effect, rewinds it to the start of its animation, un-pauses it,
-// and schedules the first frame to draw on the next idle service pass.
-void startEffect(uint8_t mode) {
-  staticColorShown = false;                      // the effect owns the strip now
-  effectMode = mode;
-  effectPaused = false;
-  effectPhase = 0;                               // begin at the effect's origin
-  barLastPass = BAR_PASS_NONE;                   // loading bar re-rolls its colors
-  lastEffectUpdate = millis() - EFFECT_INTERVAL_MS; // draw promptly
+// Starts an effect from its beginning in place of whatever the strip shows;
+// its first frame is drawn by serviceEffects() once the link is idle.
+// showEffect(effectRainbow)
+void showEffect(uint8_t mode) {
+  staticColorShown = false; // the effect owns the strip now
+  startEffect(mode);
 }
 
 // Stops any running animation and fades what it left on the strip to black,
@@ -916,9 +687,7 @@ void startEffect(uint8_t mode) {
 // was actually running, so replacing one static color with another changes over
 // immediately.
 void stopEffect() {
-  bool effectWasRunning = (effectMode != effectNone);
-  effectMode = effectNone;
-  effectPaused = false;
+  bool effectWasRunning = endEffect();
   if (effectWasRunning) {
     fadeStripOut();
   }
@@ -1008,356 +777,6 @@ void waitServicingMotor(uint16_t waitMs) {
 // frame waiting to be answered, or a byte already sitting in the RX buffer.
 bool linkIsBusy() {
   return (serialReading || serialMsgEnd || Serial.available());
-}
-
-// Converts a 16-bit hue to the packed color the effects draw with, applying
-// gamma correction unless EFFECT_USE_GAMMA is 0.
-uint32_t effectHueColor(uint16_t hue) {
-#if EFFECT_USE_GAMMA
-  return strip.gamma32(strip.ColorHSV(hue));
-#else
-  return strip.ColorHSV(hue);
-#endif
-}
-
-// Builds one frame of the rainbow effect: a full hue spread mapped across the
-// strip, scrolled by the current phase so the colors trail up the strip.
-void drawRainbowFrame() {
-  uint16_t baseHue = (uint16_t)(effectPhase >> 12); // phase wraps at one wheel
-  for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
-    uint16_t pixelHue = baseHue + (uint16_t)((uint32_t)_idx * 65536UL / NUM_LEDS);
-    strip.setPixelColor(_idx, effectHueColor(pixelHue));
-  }
-}
-
-// Builds one frame of the color-cycle effect: the whole strip shows the hue the
-// phase sits on, walking the wheel as the phase advances. Each pixel is nudged
-// by a fraction of CYCLE_DITHER_SPREAD so the strip does not cross an output
-// quantization step all at once - see that constant.
-void drawColorCycleFrame() {
-  uint16_t baseHue = (uint16_t)(effectPhase >> 12); // phase wraps at one wheel
-  for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
-    // scatter the dither ranks so neighbors are far apart in the spread
-    uint16_t ditherRank = (uint16_t)(((uint32_t)_idx * CYCLE_DITHER_STRIDE) % NUM_LEDS);
-    uint16_t hueOffset = (uint16_t)(((uint32_t)ditherRank * CYCLE_DITHER_SPREAD) / NUM_LEDS);
-    strip.setPixelColor(_idx, effectHueColor(baseHue + hueOffset));
-  }
-}
-
-// Scales a packed color toward black: 255 leaves it unchanged, 0 blacks it
-// out. The +1 makes the divisor 256 so the scaling is a shift rather than a
-// divide, and a scale of 255 still returns the color exactly.
-uint32_t scaleColor(uint32_t color, uint8_t scale) {
-  uint16_t _mul = (uint16_t)scale + 1;
-  return strip.Color((uint8_t)((((color >> 16) & 0xFF) * _mul) >> 8),
-                     (uint8_t)((((color >> 8) & 0xFF) * _mul) >> 8),
-                     (uint8_t)(((color & 0xFF) * _mul) >> 8));
-}
-
-// The running effect's place in its loop, 0 .. TIME_LOOP_UNITS-1, for the
-// effects drawn from time (stars, aurora, comet, ripples).
-uint16_t effectLoopTime() {
-  return (uint16_t)(effectPhase >> 12);
-}
-
-// A repeatable random byte for a number: the same number always gives the same
-// byte, and neighboring numbers give unrelated ones. effectHash(7) -> 0..255
-uint8_t effectHash(uint16_t number) {
-  uint16_t mixed = number * 40503u;
-  mixed ^= (mixed >> 7);
-  mixed *= 25173u;
-  mixed ^= (mixed >> 9);
-  return (uint8_t)(mixed >> 4);
-}
-
-// Mixes two channel values: amount 0 gives the first, 255 (almost) the second.
-uint8_t mixChannel(uint8_t first, uint8_t second, uint8_t amount) {
-  int16_t difference = (int16_t)second - (int16_t)first;
-  int16_t change = (difference * (int16_t)amount) / 256;
-  return (uint8_t)((int16_t)first + change);
-}
-
-// Mixes two packed colors channel by channel, as mixChannel() does.
-uint32_t mixColor(uint32_t first, uint32_t second, uint8_t amount) {
-  uint8_t red = mixChannel((uint8_t)(first >> 16), (uint8_t)(second >> 16), amount);
-  uint8_t green = mixChannel((uint8_t)(first >> 8), (uint8_t)(second >> 8), amount);
-  uint8_t blue = mixChannel((uint8_t)first, (uint8_t)second, amount);
-  return strip.Color(red, green, blue);
-}
-
-// Gamma-corrects a packed color (unless EFFECT_USE_GAMMA is 0), then raises
-// each channel to at least the floor color's. The floor is what keeps a dark
-// background color from being rounded away to black by the gamma curve.
-uint32_t effectColorWithFloor(uint32_t color, uint32_t floorColor) {
-#if EFFECT_USE_GAMMA
-  color = strip.gamma32(color);
-#endif
-  uint8_t red = max((uint8_t)(color >> 16), (uint8_t)(floorColor >> 16));
-  uint8_t green = max((uint8_t)(color >> 8), (uint8_t)(floorColor >> 8));
-  uint8_t blue = max((uint8_t)color, (uint8_t)floorColor);
-  return strip.Color(red, green, blue);
-}
-
-// Builds one frame of the stars effect: every pixel runs its own twinkle cycle
-// (see starsCyclesPerLoop), and in about a quarter of its cycles fades up to a
-// soft white and back down on the faint blue sky.
-void drawStarsFrame() {
-  uint16_t loopTime = effectLoopTime();
-  for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
-    // this pixel's cycle length and starting point, the same on every frame
-    uint8_t cycleKind = effectHash(_idx) % starsCycleKinds;
-    uint8_t cyclesPerLoop = starsCyclesPerLoop[cycleKind];
-    uint16_t cycleStart = ((uint16_t)effectHash(_idx + 256) << 8) | effectHash(_idx + 512);
-    // 16.16 fixed point: whole cycles done so far, and how far through this one
-    uint32_t cycleStep = (65536UL / TIME_LOOP_UNITS) * cyclesPerLoop;
-    uint32_t cyclePosition = ((uint32_t)loopTime * cycleStep) + cycleStart;
-    uint16_t cycleNumber = (uint16_t)(cyclePosition >> 16);
-    if (cycleNumber >= cyclesPerLoop) {
-      cycleNumber -= cyclesPerLoop; // the starting point carried it past the loop's end
-    }
-    uint8_t cycleFraction = (uint8_t)(cyclePosition >> 8);
-    // does this pixel light in this cycle?
-    uint8_t cycleRoll = effectHash((_idx * 67) + (cycleNumber * 251) + 7);
-    uint8_t starLevel = 0;
-    if (cycleRoll >= STARS_LIT_THRESHOLD) {
-      // a smooth bump, 0 at both ends of the cycle and full in the middle,
-      // then narrowed so the star spends longer dim than bright
-      uint16_t bump = strip.sine8((uint8_t)(cycleFraction + 192));
-      starLevel = (uint8_t)((bump * (bump + 256)) >> 9);
-    }
-    uint32_t starColor = scaleColor(STARS_COLOR, starLevel);
-    strip.setPixelColor(_idx, effectColorWithFloor(starColor, STARS_SKY));
-  }
-}
-
-// Smooth noise along a line of random cells that repeats after cellCount
-// cells: position is 8.8 fixed point (cell . fraction), the reply 0-255,
-// easing from each cell's random value to the next. seed picks which line.
-// auroraNoise(0x0380, 36, 0) -> halfway between cell 3's value and cell 4's
-uint8_t auroraNoise(uint16_t position, uint8_t cellCount, uint16_t seed) {
-  uint16_t cell = (position >> 8) % cellCount;
-  uint16_t nextCell = cell + 1;
-  if (nextCell >= cellCount) {
-    nextCell = 0;
-  }
-  uint8_t fraction = (uint8_t)position;
-  // smoothstep: 3f^2 - 2f^3, so the value has no kink at a cell's edge
-  uint32_t fractionSquared = (uint32_t)fraction * fraction;
-  uint8_t eased = (uint8_t)((fractionSquared * (768 - (2 * (uint16_t)fraction))) >> 16);
-  return mixChannel(effectHash(seed + cell), effectHash(seed + nextCell), eased);
-}
-
-// The aurora palette's color at a place round it, 0-65535 being once round.
-uint32_t auroraPaletteColor(uint16_t place) {
-  uint32_t scaledPlace = (uint32_t)place * auroraPaletteCount; // 16.16: stop . fraction
-  uint8_t stopIndex = (uint8_t)(scaledPlace >> 16);
-  uint8_t nextIndex = stopIndex + 1;
-  if (nextIndex >= auroraPaletteCount) {
-    nextIndex = 0;
-  }
-  uint8_t stopFraction = (uint8_t)(scaledPlace >> 8);
-  uint32_t stopColor = strip.Color(auroraPalette[stopIndex][0], auroraPalette[stopIndex][1],
-                                   auroraPalette[stopIndex][2]);
-  uint32_t nextColor = strip.Color(auroraPalette[nextIndex][0], auroraPalette[nextIndex][1],
-                                   auroraPalette[nextIndex][2]);
-  return mixColor(stopColor, nextColor, stopFraction);
-}
-
-// Builds one frame of the aurora effect: the curtain noise, sliding one way,
-// is each pixel's brightness, and the shade noise, sliding the other way, its
-// color from the palette.
-void drawAuroraFrame() {
-  uint16_t loopTime = effectLoopTime();
-  // how far each band has slid, in 8.8 cells: its whole cell count over one loop
-  uint16_t curtainSlide = (uint16_t)(((uint32_t)loopTime * AURORA_CURTAIN_CELLS * 256UL) / TIME_LOOP_UNITS);
-  uint16_t reverseTime = (uint16_t)(TIME_LOOP_UNITS - 1 - loopTime);
-  uint16_t shadeSlide = (uint16_t)(((uint32_t)reverseTime * AURORA_SHADE_CELLS * 256UL) / TIME_LOOP_UNITS);
-  for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
-    uint16_t curtainPosition = (_idx * AURORA_CURTAIN_SCALE) + curtainSlide;
-    uint16_t shadePosition = (_idx * AURORA_SHADE_SCALE) + shadeSlide;
-    uint8_t curtain = auroraNoise(curtainPosition, AURORA_CURTAIN_CELLS, 1000);
-    uint8_t shade = auroraNoise(shadePosition, AURORA_SHADE_CELLS, 2000);
-    // squared, so the low parts of the curtain open into dark gaps
-    uint8_t curtainLevel = (uint8_t)(((uint16_t)curtain * curtain) >> 8);
-    uint16_t palettePlace = (uint16_t)((uint32_t)shade * AURORA_PALETTE_REACH);
-    uint32_t pixelColor = scaleColor(auroraPaletteColor(palettePlace), curtainLevel);
-    strip.setPixelColor(_idx, effectColorWithFloor(pixelColor, 0));
-  }
-}
-
-// A bell curve, exp(-x * x), for x in 1/2048ths (8 table steps of 256 to each
-// unit): 255 at 0, 94 at 2048, 0 from the table's end on. For a shape a given
-// width, x is the distance from its center in 1/16ths of a pixel times the
-// width's BELL_INVERSE_WIDTH(), shifted right by 6.
-// effectBell(2048) -> 94, the level one width from the center
-uint8_t effectBell(uint32_t scaledDistance) {
-  uint16_t tableIndex = (uint16_t)(scaledDistance >> 8);
-  if (tableIndex >= effectBellCurveLast) {
-    return 0;
-  }
-  uint8_t tableFraction = (uint8_t)scaledDistance;
-  uint8_t nearValue = pgm_read_byte(&effectBellCurve[tableIndex]);
-  uint8_t farValue = pgm_read_byte(&effectBellCurve[tableIndex + 1]);
-  return mixChannel(nearValue, farValue, tableFraction);
-}
-
-// Adds two channel values as light, stopping at full: addChannel(200, 100) -> 255
-uint8_t addChannel(uint8_t first, uint8_t second) {
-  uint16_t sum = (uint16_t)first + (uint16_t)second;
-  if (sum > 255) {
-    return 255;
-  }
-  return (uint8_t)sum;
-}
-
-// Adds two packed colors channel by channel, as addChannel() does.
-uint32_t addColor(uint32_t first, uint32_t second) {
-  uint8_t red = addChannel((uint8_t)(first >> 16), (uint8_t)(second >> 16));
-  uint8_t green = addChannel((uint8_t)(first >> 8), (uint8_t)(second >> 8));
-  uint8_t blue = addChannel((uint8_t)first, (uint8_t)second);
-  return strip.Color(red, green, blue);
-}
-
-// Builds one frame of the comet effect: finds which pass the loop is in and
-// how far the head has come, then lights each pixel by its distance from the
-// head - a bell curve round it, and behind it a tail falling away to nothing
-// over COMET_TAIL_PIXELS - in the pass's color, on the dim opposite color.
-void drawCometFrame() {
-  uint16_t loopTime = effectLoopTime();
-  // 16.16 fixed point: the pass number, and how far through the pass
-  uint32_t passStep = (65536UL / TIME_LOOP_UNITS) * COMET_PASSES_PER_LOOP;
-  uint32_t passPosition = (uint32_t)loopTime * passStep;
-  uint16_t passNumber = (uint16_t)(passPosition >> 16);
-  uint16_t passFraction = (uint16_t)passPosition;
-  uint16_t passHue = (uint16_t)(passNumber * COMET_HUE_STEP);
-  uint32_t headColor = strip.ColorHSV(passHue);
-  uint32_t baseColor = scaleColor(strip.ColorHSV((uint16_t)(passHue + 32768u)), COMET_BASE_SCALE);
-  // the head's place, in 1/16ths of a pixel from the first pixel (negative before it)
-  const uint32_t pathSixteenths = (uint32_t)(COMET_LEAD_IN_PIXELS + NUM_LEDS + COMET_LEAD_OUT_PIXELS) * 16;
-  int16_t headTravel = (int16_t)(((uint32_t)passFraction * pathSixteenths) >> 16);
-  int16_t headPlace = headTravel - ((int16_t)COMET_LEAD_IN_PIXELS * 16);
-  const int16_t tailSixteenths = (int16_t)COMET_TAIL_PIXELS * 16;
-  for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
-    int16_t behindHead = headPlace - ((int16_t)_idx * 16); // positive: the head has passed
-    uint16_t distance;
-    if (behindHead >= 0) {
-      distance = (uint16_t)behindHead;
-    } else {
-      distance = (uint16_t)(-behindHead);
-    }
-    uint32_t scaledDistance = ((uint32_t)distance * COMET_HEAD_INVERSE_WIDTH) >> 6;
-    uint8_t level = effectBell(scaledDistance);
-    if ((behindHead > 0) && (behindHead < tailSixteenths)) {
-      // the tail: full at the head, squared so it falls away quickly at first
-      uint16_t tailLeft = (uint16_t)(tailSixteenths - behindHead);
-      uint16_t tailLinear = (uint16_t)(((uint32_t)tailLeft * 255) / (uint16_t)tailSixteenths);
-      uint8_t tailLevel = (uint8_t)((tailLinear * tailLinear) >> 8);
-      if (tailLevel > level) {
-        level = tailLevel;
-      }
-    }
-    uint32_t cometColor = effectColorWithFloor(scaleColor(headColor, level), 0);
-    strip.setPixelColor(_idx, addColor(cometColor, baseColor));
-  }
-}
-
-// Builds one frame of the ripples effect: works out the radius, fade and color
-// of the newest ring and the ones before it still on the strip, then lights
-// each pixel by its distance from each ring's edge, the rings added together.
-void drawRipplesFrame() {
-  uint16_t loopTime = effectLoopTime();
-  // 16.16 fixed point: the newest ring's number, and how far to the next ring
-  uint32_t ringStep = (65536UL / TIME_LOOP_UNITS) * RIPPLES_PER_LOOP;
-  uint32_t ringPosition = (uint32_t)loopTime * ringStep;
-  uint16_t newestRing = (uint16_t)(ringPosition >> 16);
-  uint16_t ringFraction = (uint16_t)ringPosition;
-  uint16_t ringRadius[RIPPLES_RINGS_SHOWN]; // in 1/16ths of a pixel
-  uint8_t ringFade[RIPPLES_RINGS_SHOWN];    // 255 at the middle, 0 once faded out
-  uint32_t ringColor[RIPPLES_RINGS_SHOWN];
-  for (uint8_t age = 0; age < RIPPLES_RINGS_SHOWN; age++) {
-    // rings since this one started, in 16.16: its age and the newest's fraction
-    uint32_t ringProgress = ((uint32_t)age << 16) + ringFraction;
-    uint16_t radius = (uint16_t)((ringProgress * RIPPLES_GROWTH_SIXTEENTHS) >> 16);
-    ringRadius[age] = radius;
-    ringFade[age] = 0;
-    if (radius < RIPPLES_FADE_SIXTEENTHS) {
-      uint16_t fadeLeft = RIPPLES_FADE_SIXTEENTHS - radius;
-      ringFade[age] = (uint8_t)(((uint32_t)fadeLeft * 255) / RIPPLES_FADE_SIXTEENTHS);
-    }
-    // the ring's number, wrapped: the rings before the loop's first are its last
-    uint16_t ringNumber = (uint16_t)((newestRing + RIPPLES_PER_LOOP - age) % RIPPLES_PER_LOOP);
-    ringColor[age] = strip.ColorHSV((uint16_t)(ringNumber * RIPPLES_HUE_STEP));
-  }
-  const uint16_t centerPlace = (uint16_t)(NUM_LEDS - 1) * 8; // the middle, in 1/16ths of a pixel
-  for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
-    uint16_t pixelPlace = _idx * 16;
-    uint16_t fromCenter;
-    if (pixelPlace >= centerPlace) {
-      fromCenter = pixelPlace - centerPlace;
-    } else {
-      fromCenter = centerPlace - pixelPlace;
-    }
-    uint32_t pixelColor = 0;
-    for (uint8_t age = 0; age < RIPPLES_RINGS_SHOWN; age++) {
-      uint16_t fromEdge;
-      if (fromCenter >= ringRadius[age]) {
-        fromEdge = fromCenter - ringRadius[age];
-      } else {
-        fromEdge = ringRadius[age] - fromCenter;
-      }
-      uint32_t scaledDistance = ((uint32_t)fromEdge * RIPPLES_INVERSE_WIDTH) >> 6;
-      uint16_t edgeLevel = effectBell(scaledDistance);
-      uint8_t ringLevel = (uint8_t)((edgeLevel * ringFade[age]) >> 8);
-      pixelColor = addColor(pixelColor, scaleColor(ringColor[age], ringLevel));
-    }
-    strip.setPixelColor(_idx, effectColorWithFloor(pixelColor, RIPPLES_FLOOR));
-  }
-}
-
-// Rolls a fresh color pair for the loading bar: a random background hue and its
-// opposite on the wheel for the fill, the largest hue separation available, so
-// the pair contrasts however the roll lands. The background is also dimmed by
-// BAR_BACK_SCALE, since hue alone is not enough when a roll lands on two hues
-// the eye reads as similarly dark.
-//
-// random() replays one fixed sequence unless seeded. It is seeded on first use
-// rather than in setup() because the effect is started by a hub command, so the
-// microsecond timer at that moment is unpredictable - at boot it would read
-// nearly the same value every time.
-void pickBarColors() {
-  static bool barSeeded = false;
-  if (barSeeded == false) {
-    randomSeed(micros());
-    barSeeded = true;
-  }
-  uint16_t backHue = (uint16_t)random(65536);
-  barBackColor = scaleColor(effectHueColor(backHue), BAR_BACK_SCALE);
-  barFillColor = effectHueColor((uint16_t)(backHue + 32768)); // opposite hue
-}
-
-// Builds one frame of the loading bar effect: a solid bar grows from one end of
-// the strip to the other over a dimmed background of the opposite hue, then
-// restarts from the OTHER end with a fresh random color pair.
-//
-// The phase runs 0 .. 2*NUM_LEDS-1 and its top half is the return pass, so the
-// fill direction comes from the phase alone with no direction flag. Only the
-// color re-roll needs memory, since it happens once per pass rather than once
-// per frame; barLastPass provides it.
-void drawLoadingBarFrame() {
-  uint16_t barPos = (uint16_t)(effectPhase >> 12); // 0 .. 2*NUM_LEDS-1
-  // pass 0 fills from pixel 0 upward, pass 1 fills from the far end downward
-  uint8_t barPass = (barPos < NUM_LEDS) ? 0 : 1;
-  if (barPass != barLastPass) {
-    pickBarColors(); // the bar just reset (or just started)
-    barLastPass = barPass;
-  }
-  // one pixel lit at the start of a pass, the whole strip at the end of it
-  uint16_t filledCount = (barPass == 0) ? (barPos + 1) : (barPos - NUM_LEDS + 1);
-  for (uint16_t _idx = 0; _idx < NUM_LEDS; _idx++) {
-    // _idx counts from the filling end, barIdx is the pixel that end maps to
-    uint16_t barIdx = (barPass == 0) ? _idx : (uint16_t)(NUM_LEDS - 1 - _idx);
-    strip.setPixelColor(barIdx, (_idx < filledCount) ? barFillColor : barBackColor);
-  }
 }
 
 // Character-by-character framed reader: waits for startInd, buffers characters
@@ -1513,7 +932,7 @@ void processCmdData(uint8_t messageStart) {
 
 // Dispatches a decoded register/command pair: register 11 carries every control
 // command, 12-14 the color channels, 16 the brightness and 17 the strip's
-// power limit. Unknown registers
+// power mode. Unknown registers
 // and out-of-range values reply with the error frame.
 void handleCommand(uint8_t messageRegister, uint16_t messageData) {
   switch (messageRegister) {
@@ -1551,12 +970,12 @@ void handleCommand(uint8_t messageRegister, uint16_t messageData) {
         sendResponse(errorMessage);
       }
       break;
-    case regPowerLimit:
-      if (isPowerLimitPercent(messageData)) {
+    case regPowerMode:
+      if (isPowerMode(messageData)) {
         // reply first, like the other LED commands: the EEPROM write and the
         // strip write that follow take a few milliseconds
         sendResponse(okMessage);
-        setPowerLimit((uint8_t)messageData);
+        setPowerMode((uint8_t)messageData);
       } else {
         sendResponse(errorMessage);
       }
@@ -1597,13 +1016,20 @@ void applyStagedColor(uint8_t blueValue) {
 }
 
 // Handles the register 11 command values: hello, LEDs off, the background
-// effects, pause, the strip status and brightness read-backs, and the motor
-// commands; anything else falls through to handleIoCommand(). The reply is
+// effects (EFFECT_COMMANDS), pause, the strip status, brightness and whole
+// state read-backs, and the motor commands; anything else falls through to
+// handleIoCommand(). The reply is
 // sent before any strip update, because show() disables interrupts to bit-bang
 // the strip and would stretch the gaps between the reply's bytes. Effect start
 // and pause only set state - their frames are drawn later by serviceEffects()
 // while the link is idle.
 void handleControlCommand(uint16_t messageData) {
+  uint8_t commandedEffect = effectForCommand(messageData);
+  if (commandedEffect != effectNone) {
+    sendResponse(okMessage);
+    showEffect(commandedEffect);
+    return;
+  }
   switch (messageData) {
     case ctrlAbout:
       sendResponse(aboutMessage);
@@ -1614,36 +1040,8 @@ void handleControlCommand(uint16_t messageData) {
       fadeStripOut(); // fades a static color out too; a no-op after an effect
                       // fade, which has already left the strip blank
       break;
-    case ctrlRainbow:
-      sendResponse(okMessage);
-      startEffect(effectRainbow);
-      break;
-    case ctrlCycle:
-      sendResponse(okMessage);
-      startEffect(effectCycle);
-      break;
-    case ctrlSweep:
-      sendResponse(okMessage);
-      startEffect(effectSweep);
-      break;
-    case ctrlStars:
-      sendResponse(okMessage);
-      startEffect(effectStars);
-      break;
-    case ctrlAurora:
-      sendResponse(okMessage);
-      startEffect(effectAurora);
-      break;
-    case ctrlComet:
-      sendResponse(okMessage);
-      startEffect(effectComet);
-      break;
-    case ctrlRipples:
-      sendResponse(okMessage);
-      startEffect(effectRipples);
-      break;
     case ctrlPauseLeds:
-      effectPaused = true;
+      pauseEffect();
       sendResponse(okMessage);
       break;
     case ctrlStatusLeds:
@@ -1660,6 +1058,9 @@ void handleControlCommand(uint16_t messageData) {
       sendResponse(brightnessText);
       break;
     }
+    case ctrlStripState:
+      sendStripState();
+      break;
     case ctrlMotorFwd:
       handleMotorRunCommand(motorFwd);
       break;
@@ -1689,15 +1090,15 @@ void handleControlCommand(uint16_t messageData) {
   }
 }
 
-// Handles the strip's power limit read-back (024; register 17 sets it) and
+// Handles the strip's power mode read-back (024; register 17 sets it) and
 // the general-purpose I/O commands: 050 every input, 051-054 one input,
 // 061-064 and 071-074 one output. Any other value is rejected here, which is
 // what makes unused register 11 values answer with the error frame.
 void handleIoCommand(uint16_t messageData) {
-  if (messageData == ctrlPowerLimitRead) {
-    char limitText[4];
-    itoa(powerLimitPercent, limitText, 10);
-    sendResponse(limitText);
+  if (messageData == ctrlPowerModeRead) {
+    char modeText[4];
+    itoa(powerMode, modeText, 10);
+    sendResponse(modeText);
     return;
   }
   if (messageData == ctrlInputsAll) {
@@ -1946,6 +1347,76 @@ bool isStripLit() {
   return false;
 }
 
+// The effect a control command starts, or effectNone for a command that starts
+// none: effectForCommand(ctrlAurora) -> effectAurora, effectForCommand(ctrlAbout) -> effectNone
+uint8_t effectForCommand(uint16_t command) {
+  for (uint8_t _idx = 0; _idx < EFFECT_COMMAND_COUNT; _idx++) {
+    if (EFFECT_COMMANDS[_idx].command == command) {
+      return EFFECT_COMMANDS[_idx].effect;
+    }
+  }
+  return effectNone;
+}
+
+// The control command that starts an effect, or 0 for effectNone:
+// commandForEffect(effectAurora) -> ctrlAurora (9)
+uint16_t commandForEffect(uint8_t effect) {
+  for (uint8_t _idx = 0; _idx < EFFECT_COMMAND_COUNT; _idx++) {
+    if (EFFECT_COMMANDS[_idx].effect == effect) {
+      return EFFECT_COMMANDS[_idx].command;
+    }
+  }
+  return 0;
+}
+
+// Writes what the strip was last told to show into shownText (4 chars at
+// least): the command number of the selected effect, running or paused ("9"),
+// "c" while it holds a solid color, or "0" for nothing, as after LEDs off.
+void writeStripShown(char* shownText) {
+  uint8_t effect = selectedEffect();
+  if (effect != effectNone) {
+    itoa(commandForEffect(effect), shownText, 10);
+    return;
+  }
+  if (staticColorShown == true) {
+    strcpy(shownText, stripShownColor);
+    return;
+  }
+  strcpy(shownText, stripShownNothing);
+}
+
+// Answers the strip's whole state in one reply, "lit~level~shown~running":
+//   lit      1 while any pixel is lit, 0 while the strip is blank (isStripLit())
+//   level    the brightness level last set, 0-255, lit or blank (showLedsBrightness())
+//   shown    what the strip was last told to show (writeStripShown())
+//   running  1 while the selected effect animates, 0 while it is paused or
+//            none is selected
+// "1~233~9~1" aurora running, "1~233~9~0" aurora paused, "1~120~c~0" a solid
+// color, "0~255~0~0" off. It only reads, so it shows nothing on the strip.
+void sendStripState() {
+  const char* litText = powerStateOff;
+  if (isStripLit()) {
+    litText = powerStateOn;
+  }
+  char levelText[4];
+  itoa(showLedsBrightness(), levelText, 10);
+  char shownText[4];
+  writeStripShown(shownText);
+  const char* runningText = powerStateOff;
+  if (effectIsActive()) {
+    runningText = powerStateOn;
+  }
+  char stateText[STRIP_STATE_TEXT_SIZE];
+  strcpy(stateText, litText);
+  strcat(stateText, stripStateDelimiter);
+  strcat(stateText, levelText);
+  strcat(stateText, stripStateDelimiter);
+  strcat(stateText, shownText);
+  strcat(stateText, stripStateDelimiter);
+  strcat(stateText, runningText);
+  sendResponse(stateText);
+}
+
 // Reports the linear 0-255 level last commanded on register 16 - exactly what
 // the UI slider was set to. The stored level is returned rather than
 // back-calculated, because the perceptual curve in setBrightnessLevel()
@@ -1978,65 +1449,82 @@ void fillStripWithStagedColor() {
   strip.show();
 }
 
-// Says whether a percentage is a limit the link can set: a whole number from
-// MIN_POWER_LIMIT_PERCENT to MAX_POWER_LIMIT_PERCENT.
-// isPowerLimitPercent(75) -> true, isPowerLimitPercent(5) -> false
-bool isPowerLimitPercent(uint16_t percent) {
-  bool isAtLeastMin = (percent >= MIN_POWER_LIMIT_PERCENT);
-  bool isAtMostMax = (percent <= MAX_POWER_LIMIT_PERCENT);
-  return (isAtLeastMin && isAtMostMax);
+// Says whether a value is a power mode the link can set: POWER_MODE_1X or
+// POWER_MODE_2X.
+// isPowerMode(2) -> true, isPowerMode(3) -> false
+bool isPowerMode(uint16_t mode) {
+  bool isMode1x = (mode == POWER_MODE_1X);
+  bool isMode2x = (mode == POWER_MODE_2X);
+  return (isMode1x || isMode2x);
 }
 
-// Reads the saved power limit from the EEPROM, in percent. Gives
-// DEFAULT_POWER_LIMIT_PERCENT when none was saved or what is there is not a
-// whole, valid setting: the marker missing, the percentage and its inverted
-// copy disagreeing, or a percentage the link cannot set.
-uint8_t loadPowerLimit() {
-  uint8_t savedMarker = EEPROM.read(POWER_LIMIT_EEPROM_ADDRESS);
-  uint8_t savedPercent = EEPROM.read(POWER_LIMIT_EEPROM_ADDRESS + 1);
-  uint8_t savedInverse = EEPROM.read(POWER_LIMIT_EEPROM_ADDRESS + 2);
-  uint8_t expectedInverse = (uint8_t)(~savedPercent);
-  bool isMarkerPresent = (savedMarker == POWER_LIMIT_EEPROM_MARKER);
+// Reads the saved power mode from the EEPROM. Gives DEFAULT_POWER_MODE when
+// none was saved or what is there is not a whole, valid setting: the marker
+// missing, the mode and its inverted copy disagreeing, or a value that is not
+// a mode (a percentage saved by a sketch before v27).
+uint8_t loadPowerMode() {
+  uint8_t savedMarker = EEPROM.read(POWER_MODE_EEPROM_ADDRESS);
+  uint8_t savedMode = EEPROM.read(POWER_MODE_EEPROM_ADDRESS + 1);
+  uint8_t savedInverse = EEPROM.read(POWER_MODE_EEPROM_ADDRESS + 2);
+  uint8_t expectedInverse = (uint8_t)(~savedMode);
+  bool isMarkerPresent = (savedMarker == POWER_MODE_EEPROM_MARKER);
   bool isCopyMatching = (savedInverse == expectedInverse);
-  if (isMarkerPresent && isCopyMatching && isPowerLimitPercent(savedPercent)) {
-    return savedPercent;
+  if (isMarkerPresent && isCopyMatching && isPowerMode(savedMode)) {
+    return savedMode;
   }
-  return DEFAULT_POWER_LIMIT_PERCENT;
+  return DEFAULT_POWER_MODE;
 }
 
-// Saves a power limit to the EEPROM for loadPowerLimit(). update() writes only
-// the bytes that differ, so saving the limit already there wears nothing. The
+// Saves a power mode to the EEPROM for loadPowerMode(). update() writes only
+// the bytes that differ, so saving the mode already there wears nothing. The
 // marker goes last: a save cut short by a power loss leaves a setting that does
-// not check out, and so the default, rather than a wrong limit.
-void savePowerLimit(uint8_t percent) {
-  uint8_t inversePercent = (uint8_t)(~percent);
-  EEPROM.update(POWER_LIMIT_EEPROM_ADDRESS + 1, percent);
-  EEPROM.update(POWER_LIMIT_EEPROM_ADDRESS + 2, inversePercent);
-  EEPROM.update(POWER_LIMIT_EEPROM_ADDRESS, POWER_LIMIT_EEPROM_MARKER);
+// not check out, and so the default, rather than a wrong mode.
+void savePowerMode(uint8_t mode) {
+  uint8_t inverseMode = (uint8_t)(~mode);
+  EEPROM.update(POWER_MODE_EEPROM_ADDRESS + 1, mode);
+  EEPROM.update(POWER_MODE_EEPROM_ADDRESS + 2, inverseMode);
+  EEPROM.update(POWER_MODE_EEPROM_ADDRESS, POWER_MODE_EEPROM_MARKER);
 }
 
-// Sets the strip's power limit (a percentage isPowerLimitPercent() accepts),
-// saves it, and applies it at once: the brightness level in use is mapped
-// again under the new ceiling and the strip redrawn. Called after the reply is
-// sent.
-void setPowerLimit(uint8_t percent) {
-  powerLimitPercent = percent;
-  savePowerLimit(percent);
+// Sets the strip's power mode (a value isPowerMode() accepts), saves it, and
+// applies it at once: the brightness level in use is mapped again under the
+// new ceiling and the strip redrawn. Called after the reply is sent.
+void setPowerMode(uint8_t mode) {
+  powerMode = mode;
+  savePowerMode(mode);
   setBrightnessLevel(ledBrightnessLevel);
 }
 
-// The hardware brightness (1-255) a 0-255 level maps to under the power limit
-// in use. The ceiling is the limit's share of full brightness (50% -> 128,
-// 90% -> 230, 100% -> 255) and the floor MIN_LED_BRIGHTNESS. The eye's
+// The highest hardware brightness (1-255) the power mode in use allows: the
+// one at which every LED showing full white draws STRIP_CURRENT_LIMIT_MA in
+// all, rounded down so the limit is never passed, or FULL_LED_BRIGHTNESS when
+// the LEDs cannot draw that much. An LED's current follows the brightness in
+// a straight line, and full white is the most any picture can draw.
+// 1x: 60 LEDs * 60 mA = 3600 mA, under the limit   -> 255
+// 2x: 120 LEDs * 60 mA = 7200 mA, 255 * 3750 / 7200 -> 132 (3727 mA)
+uint8_t maxBrightnessForPowerMode() {
+  uint8_t stripCount = powerMode; // the mode is the number of strips in parallel
+  uint16_t ledCount = (uint16_t)NUM_LEDS * stripCount;
+  uint32_t fullWhiteCurrentMa = (uint32_t)ledCount * LED_FULL_WHITE_CURRENT_MA;
+  if (fullWhiteCurrentMa <= STRIP_CURRENT_LIMIT_MA) {
+    return FULL_LED_BRIGHTNESS;
+  }
+  uint32_t scaledLimit = (uint32_t)FULL_LED_BRIGHTNESS * STRIP_CURRENT_LIMIT_MA;
+  uint32_t limitedBrightness = scaledLimit / fullWhiteCurrentMa;
+  return (uint8_t)limitedBrightness;
+}
+
+// The hardware brightness (1-255) a 0-255 level maps to under the power mode
+// in use. The ceiling is maxBrightnessForPowerMode() and the floor
+// MIN_LED_BRIGHTNESS. The eye's
 // response to light is roughly logarithmic, so a linear map spends most of its
 // visible change in the bottom few slider steps. Squaring the level first
 // (hw = floor + span * (level/255)^2) is the inverse shape, so equal level
 // steps read as equal brightness steps. Level 0 gives the floor and 255 the
 // ceiling; only the path between them is curved.
-// brightnessForLevel(255) -> 128 at a 50% limit
+// brightnessForLevel(255) -> 132 in 2x mode
 uint8_t brightnessForLevel(uint8_t level) {
-  // 255 * percent / 100, rounded to nearest
-  uint16_t maxBrightness = (uint16_t)(((uint16_t)255 * powerLimitPercent + 50) / 100);
+  uint16_t maxBrightness = maxBrightnessForPowerMode();
   uint16_t brightnessSpan = maxBrightness - MIN_LED_BRIGHTNESS;
   // (level^2 * span) / 255^2, rounded to nearest; peaks below 17M so it fits
   // comfortably in the uint32_t intermediate

@@ -338,7 +338,7 @@ static void readRadarTargets(uint8_t targetState, RadarTarget &motion, RadarTarg
 
 // Handles a detection report: while the sensor reports anyone at all, each LED's zone is
 // updated from the report's motion and presence targets. A report of no target changes
-// nothing (its target fields may be left over); the zones empty through their off delays.
+// nothing (its target fields may be left over); the zones empty through the off delay.
 static void handleRadarTarget(uint8_t targetState) {
   radarTargetState = targetState;
   bool motionDetected = (targetState == eMotion);

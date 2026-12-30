@@ -11,10 +11,10 @@
 // ---- defaults, limits and storage ----
 // per LED, indexed by LED number: LED0 lights the room from about 5 ft, LED1 from about 12 in
 const uint16_t TRIGGER_RANGE_DEFAULT_CM[LED_COUNT] = { 150, 30 };
-const uint16_t OFF_DELAY_DEFAULT_S[LED_COUNT] = { 30, 15 };  // LED turns off after no detection in its zone for this long
 const uint8_t LIGHT_MODE_DEFAULT[LED_COUNT] = { LIGHT_MODE_MOTION, LIGHT_MODE_MOTION };
 // day and night: until a night trigger distance is set it is the same as the day's
 const uint16_t NIGHT_TRIGGER_RANGE_DEFAULT_CM[LED_COUNT] = { 150, 30 };
+const uint16_t OFF_DELAY_DEFAULT_S = 30;          // both LEDs turn off after no detection for this long
 const uint8_t DAY_NIGHT_MODE_DEFAULT = DAY_NIGHT_MODE_OFF;
 const uint16_t MINUTES_PER_DAY = 1440;
 const uint16_t NIGHT_START_DEFAULT_MINUTE = 1320;  // 22:00, in minutes since midnight
@@ -111,14 +111,15 @@ static bool settingValuesInRange(const Settings &candidate) {
   bool valuesInRange = fadeTimeAtLeastMinimum && fadeTimeWithinLimit;
   for (uint8_t led = 0; led < LED_COUNT; led++) {
     bool rangeValid = triggerRangeValid(candidate.triggerRangeCm[led]);
-    bool delayValid = offDelayValid(candidate.offDelaySeconds[led]);
     bool nightRangeValid = triggerRangeValid(candidate.nightTriggerRangeCm[led]);
     bool lightModeKnown = (candidate.lightMode[led] <= LIGHT_MODE_ALWAYS_ON);
-    bool ledSettingsValid = rangeValid && nightRangeValid && delayValid && lightModeKnown;
+    bool ledSettingsValid = rangeValid && nightRangeValid && lightModeKnown;
     valuesInRange = valuesInRange && ledSettingsValid;
   }
   bool onLevelValid = (candidate.led0OnLevel >= LED0_ON_LEVEL_MIN);
   valuesInRange = valuesInRange && onLevelValid;
+  bool delayValid = offDelayValid(candidate.offDelaySeconds);
+  valuesInRange = valuesInRange && delayValid;
   bool nightStartValid = (candidate.nightStartMinute < MINUTES_PER_DAY);
   bool nightEndValid = (candidate.nightEndMinute < MINUTES_PER_DAY);
   bool dayNightModeKnown = (candidate.dayNightMode <= DAY_NIGHT_MODE_ON);
@@ -162,9 +163,9 @@ void applyDefaultSettings(Settings &target) {
   for (uint8_t led = 0; led < LED_COUNT; led++) {
     target.lightMode[led] = LIGHT_MODE_DEFAULT[led];
     target.triggerRangeCm[led] = TRIGGER_RANGE_DEFAULT_CM[led];
-    target.offDelaySeconds[led] = OFF_DELAY_DEFAULT_S[led];
     target.nightTriggerRangeCm[led] = NIGHT_TRIGGER_RANGE_DEFAULT_CM[led];
   }
+  target.offDelaySeconds = OFF_DELAY_DEFAULT_S;
   target.nightStartMinute = NIGHT_START_DEFAULT_MINUTE;
   target.nightEndMinute = NIGHT_END_DEFAULT_MINUTE;
   target.dayNightMode = DAY_NIGHT_MODE_DEFAULT;
@@ -192,10 +193,10 @@ void loadSettings() {
   EEPROM.get(SETTINGS_EEPROM_ADDRESS, settings);
   bool storedSettingsValid = settingsAreValid(settings);
   if (storedSettingsValid) {
-    logMessage("restored LED0 %ucm %us mode %u level %u fade %u, LED1 %ucm %us mode %u",
-               settings.triggerRangeCm[LED0], settings.offDelaySeconds[LED0], settings.lightMode[LED0],
+    logMessage("restored LED0 %ucm mode %u level %u fade %u, LED1 %ucm mode %u, off delay %us",
+               settings.triggerRangeCm[LED0], settings.lightMode[LED0],
                settings.led0OnLevel, settings.led0FadeTime,
-               settings.triggerRangeCm[LED1], settings.offDelaySeconds[LED1], settings.lightMode[LED1]);
+               settings.triggerRangeCm[LED1], settings.lightMode[LED1], settings.offDelaySeconds);
     uint16_t nightStartValue = minuteToClockValue(settings.nightStartMinute);
     uint16_t nightEndValue = minuteToClockValue(settings.nightEndMinute);
     logMessage("restored day/night mode %u, night %u-%u, LED0 %ucm, LED1 %ucm", settings.dayNightMode,

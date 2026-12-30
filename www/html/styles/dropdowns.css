@@ -161,6 +161,25 @@
   background-color: var(--red-ind);
 }
 
+/* A green play in the dot's place and at its size (a 'playind' row, PLAYING_INDICATOR in
+   dropdowns.js): what the row names is running. The play is a glyph the indicator
+   holds, with no dot behind it. */
+.ind_dot_play {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0;
+  background-color: transparent;
+}
+
+/* a glyph as tall as the dot (main.css sizes every element's text, so the size is set
+   on the glyph itself) */
+.ind_dot_play > i {
+  font-size: 25px;
+  line-height: 1;
+  color: var(--green-ind);
+}
+
 .ind-button {
   position: absolute;
   min-width: 160px;

@@ -5,8 +5,9 @@
 //   - LED1: an on/off LED
 //   - a light mode per LED: always off, motion activated (a DFRobot C4002 mmWave presence
 //     sensor switches the LED on and off) or always on
-//   - each LED has its own trigger distance and off delay, so LED0 can light the room from a
-//     few feet away while LED1 only comes on when someone is close to the sensor
+//   - each LED has its own trigger distance, so LED0 can light the room from a few feet away
+//     while LED1 only comes on when someone is close to the sensor, and one off delay turns
+//     both off once nobody has been detected for that long
 //   - day and night mode (off by default): each LED has a second trigger distance used during
 //     the night, whose start and end are settings; it needs the clock, so until the clock is
 //     set the day distances are used
@@ -25,7 +26,7 @@
 //   lights.cpp / .h    LED0's PWM, fades and fade preview, LED1, the activity LED
 //   modes.cpp / .h     the light modes
 //   radar.cpp / .h     the C4002 sensor: configuration, reports, its status sections
-//   zones.cpp / .h     each LED's zone: occupancy and the off delays
+//   zones.cpp / .h     each LED's zone: occupancy and the off delay
 //   daynight.cpp / .h  day and night mode: which trigger distance is in effect
 //   status.cpp / .h    the status reply
 //   timesync.cpp / .h  the clock and its sync with the Automate server

@@ -419,36 +419,31 @@ const BED_ROUTE_CODES = {
     'outputs/4/ring/toggle': '11074'
 };
 
-// the ambient lights' power limit: reads the limit in use
-const BED_POWER_LIMIT_READ_CODE = '11024';
+// the ambient lights' power mode: reads the mode in use
+const BED_POWER_MODE_READ_CODE = '11024';
 
-// the ambient lights' power limit: this register then the percent as three digits
-// sets it, "17075"
-const BED_POWER_LIMIT_SET_REGISTER = '17';
-const BED_POWER_LIMIT_MIN_PERCENT = 10;
-const BED_POWER_LIMIT_MAX_PERCENT = 100;
+// the ambient lights' power mode: this register then the mode as three digits
+// sets it, "17002"
+const BED_POWER_MODE_SET_REGISTER = '17';
 
-// whole numbers only, with no sign, point or leading zero: "75"
-const WHOLE_PERCENT_PATTERN = /^[1-9][0-9]*$/;
+// the modes: 1 is 1x, one 60-LED strip, and 2 is 2x, two strips wired in parallel
+const BED_POWER_MODES = ['1', '2'];
 
-// Reads the ambient lights' power limit, or with a value sets it (saved in the board's
-// EEPROM). Any value but a whole percent from 10 to 100 is refused and nothing is sent:
-// bedPowerLimit('') -> the board's limit, "10" to "100"; bedPowerLimit('75') -> its
-// "BHE: OK"; bedPowerLimit('5') -> 'power-limit: invalid value "5", use a whole percent from 10 to 100'
-async function bedPowerLimit(percent) {
-    if (percent === '') {
-        return await ztermCom(HW_SERIAL, BED_POWER_LIMIT_READ_CODE);
+// Reads the ambient lights' power mode, or with a value sets it (saved in the board's
+// EEPROM). The board works its brightness ceiling out from the mode, so the LEDs draw no
+// more than 3.75 A. Any value but 1 or 2 is refused and nothing is sent:
+// bedPowerMode('') -> the board's mode, "1" or "2"; bedPowerMode('2') -> its "BHE: OK";
+// bedPowerMode('3') -> 'power-mode: invalid value "3", use 1 (1x, one strip) or 2 (2x, two strips)'
+async function bedPowerMode(mode) {
+    if (mode === '') {
+        return await ztermCom(HW_SERIAL, BED_POWER_MODE_READ_CODE);
     }
-    const isWholeNumber = WHOLE_PERCENT_PATTERN.test(percent);
-    const percentNumber = Number(percent);
-    const isAtLeastMin = percentNumber >= BED_POWER_LIMIT_MIN_PERCENT;
-    const isAtMostMax = percentNumber <= BED_POWER_LIMIT_MAX_PERCENT;
-    const isValidPercent = isWholeNumber && isAtLeastMin && isAtMostMax;
-    if (!isValidPercent) {
-        return `power-limit: invalid value "${percent}", use a whole percent from ${BED_POWER_LIMIT_MIN_PERCENT} to ${BED_POWER_LIMIT_MAX_PERCENT}`;
+    const isValidMode = BED_POWER_MODES.includes(mode);
+    if (!isValidMode) {
+        return `power-mode: invalid value "${mode}", use 1 (1x, one strip) or 2 (2x, two strips)`;
     }
-    const percentDigits = percent.padStart(3, '0');
-    const setCode = `${BED_POWER_LIMIT_SET_REGISTER}${percentDigits}`;
+    const modeDigits = mode.padStart(3, '0');
+    const setCode = `${BED_POWER_MODE_SET_REGISTER}${modeDigits}`;
     return await ztermCom(HW_SERIAL, setCode);
 }
 
@@ -549,8 +544,8 @@ function registerBedroomPiRoute(app, routePath, answerRequest) {
  *   /api/amp/volume/<up|down|mute>       the volume after
  *   /api/bed/leds/color?value=<RRGGBB>   the ambient lights' colour, on the bedroom hub
  *   /api/bed/leds/effect/<stars|aurora|comet|ripples>   starts a strip effect
- *   /api/bed/leds/power-limit            the strip's power limit, in percent: 10 to 100
- *   /api/bed/leds/power-limit?value=<10-100>   sets it (kept in the board's EEPROM)
+ *   /api/bed/leds/power-mode             the strip's power mode: 1 (1x, one strip) or 2 (2x, two)
+ *   /api/bed/leds/power-mode?value=<1|2>   sets it (kept in the board's EEPROM)
  *   /api/bed/inputs                      the four inputs, e.g. 1101 (1 high, 0 low)
  *   /api/bed/inputs/<1|2>/<tip|ring>     one input: 1 high, 0 low
  *   /api/bed/outputs/4/<tip|ring>        one output's state: 1 high, 0 low
@@ -581,7 +576,7 @@ function registerCustomRoutes(app) {
     Object.entries(BED_ROUTE_CODES).forEach(([bedRoute, code]) => {
         registerBedroomPiRoute(app, `/api/bed/${bedRoute}`, () => ztermCom(HW_SERIAL, code));
     });
-    registerBedroomPiRoute(app, '/api/bed/leds/power-limit', request => bedPowerLimit(queryText(request, 'value')));
+    registerBedroomPiRoute(app, '/api/bed/leds/power-mode', request => bedPowerMode(queryText(request, 'value')));
     registerBedroomPiRoute(app, '/api/relax/play', request => playRelax(queryText(request, 'sound')));
     registerBedroomPiRoute(app, '/api/relax/stop', () => stopRelaxSound());
     registerBedroomPiRoute(app, '/api/relax/status', () => relaxStatus());

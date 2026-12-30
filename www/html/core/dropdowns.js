@@ -8,6 +8,7 @@ import { classDisplay, cleanString, splitMenuData, isNumeric, splitByDelimiter,
   sendCmd, makeElement, setSpinner, menuRow,
   indicator, requestThrottle, newestLevelSender, dropdownButtonTemplate, addThumbIcon,
   dropdownRefreshesStatus, buttonRefreshesStatus, rowSkipsStatusRefresh,
+  STATUS_NO_REFRESH_CLASS,
   isOfflineReply, statusIcon, statusIconState, showStatusIcon } from './utils.js';
 import { reportException, reportNotConnected, logError } from './error.js';
 import { LED_EFFECTS, RELAX_SOUNDS } from './opts.js';
@@ -160,15 +161,9 @@ export function destroyActiveSwitches() {
 
 //// drawing a menu ////
 
-// A menu with this class takes the rows drawMenu() draws above the rows its template
-// wrote out, where any other menu takes them below: the bedroom's Ambient menu, whose
-// Off, Pause and brightness come before its Picker and effects.
-// menuClass: `dd-button ${DRAWN_ROWS_FIRST_CLASS}`
-export const DRAWN_ROWS_FIRST_CLASS = 'dd-drawn-first';
-
 // Draws a menu from HOST|TYPE|NAME rows, or HOST|TYPE|NAME|ICON for a row with an icon
-// before its label, under the menu's own rows (or above them, DRAWN_ROWS_FIRST_CLASS),
-// then brings the menu into view (scrollMenuIntoView()).
+// before its label, under the menu's own rows, then brings the menu into view
+// (scrollMenuIntoView()).
 // drawMenu('lr-inputs-usb|grnind|USB', 'lr-inputs')
 export function drawMenu(data, menuId) {
   removeDynMenus();
@@ -208,12 +203,7 @@ export function drawMenu(data, menuId) {
     App.dynMenuNodes.push(rowElement);
     fragment.appendChild(rowElement);
   }
-  const drawnRowsGoFirst = menuElement.classList.contains(DRAWN_ROWS_FIRST_CLASS);
-  if (drawnRowsGoFirst) {
-    menuElement.prepend(fragment);
-  } else {
-    menuElement.appendChild(fragment);
-  }
+  menuElement.appendChild(fragment);
   scrollMenuIntoView(menuElement);
 }
 
@@ -249,13 +239,23 @@ export function removeDynMenus() {
 
 //// menu rows ////
 
+// The indicator type of a row whose item is running: a green play in the dot's place
+// and at its size. The Ambient menu's running effect has it (rooms/bedrm.js).
+export const PLAYING_INDICATOR = 'playind';
+
 // the dot class each indicator type draws
 const INDICATOR_CLASSES = {
   'noind': '',
   'blkind': '',
   'grnind': 'ind_dot_green',
   'ylwind': 'ind_dot_yellow',
-  'redind': 'ind_dot_red'
+  'redind': 'ind_dot_red',
+  [PLAYING_INDICATOR]: 'ind_dot_play'
+};
+
+// the glyph an indicator type holds, which its class draws in the dot's place (dropdowns.css)
+const INDICATOR_GLYPHS = {
+  [PLAYING_INDICATOR]: 'fas fa-play'
 };
 
 // the icon an 'on', 'off' or 'pause' row carries
@@ -339,6 +339,10 @@ const RELAX_STOP_ROW = 'relaxstop';
 // The relax sounds' player in the bedroom's status (nodeapi/bedrm.js): the device whose
 // status icon the Relax button shows, which the Relax menu reads and its rows paint
 export const RELAX_STATUS_ID = 'relax';
+// the row that opens a colour picker (buildColorPickerRow)
+export const COLOR_PICKER_ROW = 'colorpicker';
+// a colour picker row's first field while a colour is what its device shows
+const COLOR_PICKER_ACTIVE = '1';
 
 // Row type -> the function that fills the row in; any other type is a status row.
 const ROW_BUILDERS = {
@@ -350,6 +354,7 @@ const ROW_BUILDERS = {
   [RELAX_MENU]: buildRelaxRow,
   [RELAX_STOP_ROW]: buildRelaxStopRow,
   'link': buildLinkRow,
+  [COLOR_PICKER_ROW]: buildColorPickerRow,
   'chk': buildSettingRow,
   'chkslider': buildSettingSliderRow,
   'slider': buildSliderRow,
@@ -519,6 +524,21 @@ function buildRelaxStopRow(row) {
     sendRelax('stop');
   });
   row.element.appendChild(makeElement('i', 'fad fa-stop icon-red'));
+}
+
+// Colour picker row: a palette after its label, green while a colour is what the device
+// shows (the first field 1, else 0). The row takes its second field as its element id,
+// so the listener its module registered for that id (registerListeners()) opens the
+// picker, and it is left out of the status refresh, as it only opens a window.
+// menuRow('1~bed_leds-colorprompt', COLOR_PICKER_ROW, 'Picker')
+function buildColorPickerRow(row) {
+  row.element.id = row.host;
+  row.element.classList.add(STATUS_NO_REFRESH_CLASS);
+  const paletteIcon = makeElement('i', 'fad fa-palette');
+  if (row.value === COLOR_PICKER_ACTIVE) {
+    paletteIcon.classList.add('icon-green');
+  }
+  row.element.appendChild(paletteIcon);
 }
 
 // URL row: a plain link to its first field
@@ -694,8 +714,9 @@ function buildActionRow(row) {
   });
 }
 
-// Status row with a dot in the type's colour; any other type is a bare label. A 'cmd'
-// row sends its command, with its value if it has one, when pressed.
+// Status row with a dot in the type's colour, or the type's glyph in the dot's place
+// (PLAYING_INDICATOR); any other type is a bare label. A 'cmd' row sends its command,
+// with its value if it has one, when pressed.
 function buildStatusRow(row) {
   if (!Object.prototype.hasOwnProperty.call(INDICATOR_CLASSES, row.type)) {
     return;
@@ -712,6 +733,9 @@ function buildStatusRow(row) {
   const dotColorClass = INDICATOR_CLASSES[row.type];
   if (dotColorClass !== '') {
     indicatorDot.classList.add(dotColorClass);
+  }
+  if (Object.prototype.hasOwnProperty.call(INDICATOR_GLYPHS, row.type)) {
+    indicatorDot.appendChild(makeElement('i', INDICATOR_GLYPHS[row.type]));
   }
   indicatorDot.id = "ind-" + row.label;
   row.element.appendChild(indicatorDot);
@@ -744,7 +768,7 @@ export const INPUT_ICONS = {
 // code is what the device answers while that choice is live, plus value when the
 // command is sent with one, and icon when the row shows one before its label
 // ('fad fa-turntable'). selectedIndicator is the selected row's indicator type when
-// it is not green ('ylwind' for yellow).
+// it is not green ('ylwind' for yellow, PLAYING_INDICATOR for a play).
 export function inputMenuRows(target, selectedCode, choices, selectedIndicator = indicator(true)) {
   let rows = '';
   choices.forEach(choice => {
@@ -859,15 +883,6 @@ const POWER_CHANGE_ROWS = {
   'sleeping': { label: 'Sleeping...', icon: 'fad fa-moon' }
 };
 
-// LED strips whose level is read and set lit or off: Off and Pause rows
-const NON_PIXEL_LEDS = {
-  'bed_leds': {
-    hostDevice: 'bedrm/bed',
-    pauseCmd: 'bed_leds_pause',
-    offCmd: 'bed_leds_off'
-  }
-};
-
 // Dual menus whose slider is there only while the device is on: the bedroom PC's, whose
 // switch is the PC and whose slider its display, 0 turning only the display off. They
 // answer no level while off, or while it is not known.
@@ -935,12 +950,7 @@ function powerMenuRows(menu, target, state, level) {
   if (!isLedSlider) {
     return rows;
   }
-  const nonPixelLEDs = NON_PIXEL_LEDS[menu];
   // a standard slider-only LED, 0-255
-  if (nonPixelLEDs) {
-    rows += menuRow(`cmd~${nonPixelLEDs.hostDevice}~${nonPixelLEDs.offCmd}`, 'off', 'Off');
-    rows += menuRow(`cmd~${nonPixelLEDs.hostDevice}~${nonPixelLEDs.pauseCmd}`, 'pause', 'Pause');
-  }
   rows += menuRow(`${state}~${target}~${menu}`, 'slider', '');
   return rows;
 }

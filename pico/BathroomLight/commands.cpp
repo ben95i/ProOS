@@ -19,7 +19,7 @@
 const uint16_t COMMAND_LIGHT = 2;               // LED0, value: light action below
 const uint16_t COMMAND_SET_LEVEL = 3;           // LED0, value: level 0-255
 const uint16_t COMMAND_SET_LED0_RANGE = 5;      // LED0, value: trigger distance in cm
-const uint16_t COMMAND_SET_LED0_OFF_DELAY = 7;  // LED0, value: seconds
+const uint16_t COMMAND_SET_OFF_DELAY = 7;       // both LEDs, value: seconds
 const uint16_t COMMAND_READ_SETTINGS = 8;       // value: 0 = all, or a setting command number
 const uint16_t COMMAND_READ_LOG = 9;            // value: 0 = all entries, N = newest N
 const uint16_t COMMAND_RADAR_STATUS = 10;       // value: 0 = live status, 1 = also read the sensor back
@@ -27,7 +27,6 @@ const uint16_t COMMAND_RESET_SETTINGS = 12;     // value: 1 to confirm
 const uint16_t COMMAND_SET_LED0_MODE = 13;      // LED0, value: light mode below
 const uint16_t COMMAND_LED1 = 14;               // LED1, value: LED1 action below
 const uint16_t COMMAND_SET_LED1_RANGE = 15;     // LED1, value: trigger distance in cm
-const uint16_t COMMAND_SET_LED1_OFF_DELAY = 16; // LED1, value: seconds
 const uint16_t COMMAND_SET_LED1_MODE = 17;      // LED1, value: light mode below
 const uint16_t COMMAND_ALL_LEDS = 18;           // both LEDs, value: all-LEDs action below
 const uint16_t COMMAND_SET_LED0_FADE_TIME = 19; // LED0, value: fade time 1-5, shown with a fade preview
@@ -284,7 +283,7 @@ static void completeSettingChange(const char *settingName, uint16_t newValue, co
   replyWithNumber(replyValue);
 }
 
-// As completeSettingChange, for one LED's setting, logged as "LED1 offDelay".
+// As completeSettingChange, for one LED's setting, logged as "LED1 triggerRange".
 static void completeLedSettingChange(uint8_t led, const char *settingName, uint16_t newValue, const char *unit) {
   char ledSettingName[LOG_TEXT_LENGTH];
   snprintf(ledSettingName, sizeof(ledSettingName), "%s %s", LED_NAMES[led], settingName);
@@ -350,15 +349,15 @@ static void setDayNightMode(uint16_t requestedMode) {
   applyDayNightPeriod();
 }
 
-// Sets an LED's off delay in seconds (command 7 for LED0, 16 for LED1): 1-9999 s. An occupied
-// zone uses the new delay straight away.
-static void setLedOffDelay(uint8_t led, uint16_t requestedSeconds) {
+// Sets the off delay in seconds (command 7), one for both LEDs: 1-9999 s. An occupied zone uses
+// the new delay straight away. Other values are rejected (400 ERR).
+static void setOffDelay(uint16_t requestedSeconds) {
   bool valid = offDelayValid(requestedSeconds);
   if (!valid) {
     return;
   }
-  settings.offDelaySeconds[led] = requestedSeconds;
-  completeLedSettingChange(led, "offDelay", settings.offDelaySeconds[led], "s");
+  settings.offDelaySeconds = requestedSeconds;
+  completeSettingChange("offDelay", settings.offDelaySeconds, "s");
 }
 
 // Sets LED0's fade time (command 19): 1 (about 1 s from off to full) to 5 (about 15 s), used by
@@ -389,34 +388,31 @@ static void setLedLightMode(uint8_t led, uint16_t requestedMode) {
 }
 
 // Reads settings (command 8): 0 replies
-// "LED0 range~LED0 delay~LED0 mode~LED1 range~LED1 delay~LED1 mode~LED0 fade time"
-// ("150~30~1~30~15~1~3"), 1 replies the day and night settings,
+// "LED0 range~LED0 mode~LED1 range~LED1 mode~LED0 fade time~off delay"
+// ("150~1~30~1~3~30"), 1 replies the day and night settings,
 // "mode~night start~night end~LED0 night range~LED1 night range~night ranges in effect"
 // ("1~2200~700~60~20~0", the times as clock values and the last 1 while the night distances
-// are the ones in effect), and a setting's command number (5, 7, 13, 15, 16, 17, 19 or 21-25)
+// are the ones in effect), and a setting's command number (5, 7, 13, 15, 17, 19 or 21-25)
 // replies with that setting. Unknown selectors leave the reply empty (400 ERR).
 static void replyWithSettings(uint16_t selector) {
   switch (selector) {
     case READ_ALL_SETTINGS:
-      snprintf(commandReplyOut, sizeof(commandReplyOut), "%d~%d~%d~%d~%d~%d~%d",
-               settings.triggerRangeCm[LED0], settings.offDelaySeconds[LED0], settings.lightMode[LED0],
-               settings.triggerRangeCm[LED1], settings.offDelaySeconds[LED1], settings.lightMode[LED1],
-               settings.led0FadeTime);
+      snprintf(commandReplyOut, sizeof(commandReplyOut), "%d~%d~%d~%d~%d~%d",
+               settings.triggerRangeCm[LED0], settings.lightMode[LED0],
+               settings.triggerRangeCm[LED1], settings.lightMode[LED1],
+               settings.led0FadeTime, settings.offDelaySeconds);
       break;
     case COMMAND_SET_LED0_RANGE:
       replyWithNumber(settings.triggerRangeCm[LED0]);
       break;
-    case COMMAND_SET_LED0_OFF_DELAY:
-      replyWithNumber(settings.offDelaySeconds[LED0]);
+    case COMMAND_SET_OFF_DELAY:
+      replyWithNumber(settings.offDelaySeconds);
       break;
     case COMMAND_SET_LED0_MODE:
       replyWithNumber(settings.lightMode[LED0]);
       break;
     case COMMAND_SET_LED1_RANGE:
       replyWithNumber(settings.triggerRangeCm[LED1]);
-      break;
-    case COMMAND_SET_LED1_OFF_DELAY:
-      replyWithNumber(settings.offDelaySeconds[LED1]);
       break;
     case COMMAND_SET_LED1_MODE:
       replyWithNumber(settings.lightMode[LED1]);
@@ -538,8 +534,8 @@ void runCommand(uint16_t command, uint16_t value) {
     case COMMAND_SET_LED0_RANGE:
       setLedTriggerRange(LED0, RANGE_PERIOD_DAY, value);
       break;
-    case COMMAND_SET_LED0_OFF_DELAY:
-      setLedOffDelay(LED0, value);
+    case COMMAND_SET_OFF_DELAY:
+      setOffDelay(value);
       break;
     case COMMAND_READ_SETTINGS:
       replyWithSettings(value);
@@ -561,9 +557,6 @@ void runCommand(uint16_t command, uint16_t value) {
       break;
     case COMMAND_SET_LED1_RANGE:
       setLedTriggerRange(LED1, RANGE_PERIOD_DAY, value);
-      break;
-    case COMMAND_SET_LED1_OFF_DELAY:
-      setLedOffDelay(LED1, value);
       break;
     case COMMAND_SET_LED1_MODE:
       setLedLightMode(LED1, value);

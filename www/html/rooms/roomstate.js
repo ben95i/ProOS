@@ -13,11 +13,14 @@
 // reported.
 
 import { sendCmd, REFRESH_INTERVAL, statusIcon, allStatusIcons, showStatusIcon,
-  idleStatusIcon, isOfflineReply } from '../core/utils.js';
+  idleStatusIcon } from '../core/utils.js';
 import { reportNotConnected, reportException } from '../core/error.js';
 
-// What a status icon shows for a device of the room's status, { id, name, value, status }:
-// status true is on, false off, and null a reading that is neither (the device's error).
+// What a status icon shows for a device of the room's status, { id, name, value, status,
+// unanswered }: status true is on, false off, and null a reading that is neither (the
+// device's error). unanswered is true for an error that says the device did not answer
+// (not reachable, timed out, or a serial device silent while it starts up or shuts
+// down, nodeapi/rooms.js), which is read again before it is shown (deviceAwaitsRetry()).
 // A player also has a change, 'starting' while it is on its way to playing, which is
 // shown ahead of its status.
 // deviceIconState({ id: 'floor-lamp', name: 'Floor Lamp', value: '1', status: true }) -> 'on'
@@ -44,7 +47,7 @@ const DEVICE_CHANGES = ['starting'];
 // last, the reads are REFRESH_INTERVAL seconds apart again.
 const QUICK_REFRESH_DELAYS = [1, 2, 5];
 
-// How many reads in a row must go unanswered (a device timed out or not reachable, or
+// How many reads in a row must go unanswered (a device the API marks unanswered, or
 // the whole request) before the failure is shown: the first ones are quiet, the icons
 // keeping their last state, and the last turns them red and shows the popup.
 const READ_ATTEMPTS = 3;
@@ -148,10 +151,10 @@ export default class RoomStateManager {
   }
 
   // Paints the status icons on the page from the room's devices, the reply's array:
-  // [{ id: 'floor-lamp', name: 'Floor Lamp', value: '1', status: true }]. A device with
-  // no icon on the page paints nothing, and an icon no device answered for turns red,
-  // as its button names a device the room's status does not have. A device that did
-  // not answer (timed out, not reachable) keeps its icon as it was until it has gone
+  // [{ id: 'floor-lamp', name: 'Floor Lamp', value: '1', status: true, unanswered: false }].
+  // A device with no icon on the page paints nothing, and an icon no device answered for
+  // turns red, as its button names a device the room's status does not have. A device
+  // that did not answer (its unanswered) keeps its icon as it was until it has gone
   // unanswered READ_ATTEMPTS reads in a row (deviceAwaitsRetry()). Every failure of
   // the read is then reported together (reportFailures()).
   showDevices(roomRoute, devices) {
@@ -171,7 +174,11 @@ export default class RoomStateManager {
         return;
       }
       if (iconState === 'error') {
-        failedDevices.push({ name: device.name, reason: String(device.value) });
+        failedDevices.push({
+          name: device.name,
+          reason: String(device.value),
+          unanswered: device.unanswered === true
+        });
       }
       if (icon) {
         showStatusIcon(icon, iconState);
@@ -180,7 +187,11 @@ export default class RoomStateManager {
     });
     unansweredIcons.forEach(icon => {
       showStatusIcon(icon, 'error');
-      failedDevices.push({ name: icon.id, reason: 'no such device in the room\'s status' });
+      failedDevices.push({
+        name: icon.id,
+        reason: 'no such device in the room\'s status',
+        unanswered: false
+      });
     });
     this.retryPending = retryPending;
     this.reportFailures(roomRoute, failedDevices, retryPending);
@@ -189,10 +200,10 @@ export default class RoomStateManager {
   // Counts a device's read and answers true while one that did not answer is still to
   // be tried again, so its icon is left alone and nothing is reported for it; a device
   // that answered, or failed some other way, starts its count over.
-  // deviceAwaitsRetry({ id: 'floor-lamp', value: 'commonAPIRequest exception: …' }, 'error')
+  // deviceAwaitsRetry({ id: 'stereo', value: 'Command failed …', unanswered: true }, 'error')
   // -> true on its 1st and 2nd read in a row, false on its 3rd
   deviceAwaitsRetry(device, iconState) {
-    const unanswered = iconState === 'error' && isOfflineReply(device.value);
+    const unanswered = iconState === 'error' && device.unanswered === true;
     if (!unanswered) {
       this.unansweredDevices.delete(device.id);
       return false;
@@ -206,8 +217,8 @@ export default class RoomStateManager {
   }
 
   // Reports a read's failed devices, [{ name: 'Floor Lamp', reason: 'commonAPIRequest
-  // exception: …' }], in one popup: Not connected when none of them answered the API,
-  // otherwise an exception with each device's reason. A run of reads with failures
+  // exception: …', unanswered: true }], in one popup: Not connected when none of them
+  // answered, otherwise an exception with each device's reason. A run of reads with failures
   // shows the popup once, for the first, and the rest only keep their icons red; a
   // read with no failure, and no device still to be tried again (retryPending), ends
   // the run.
@@ -223,8 +234,8 @@ export default class RoomStateManager {
     }
     this.failureShown = true;
     const what = `reading the ${roomRoute} status`;
-    const allOffline = failedDevices.every(device => isOfflineReply(device.reason));
-    if (allOffline) {
+    const allUnanswered = failedDevices.every(device => device.unanswered);
+    if (allUnanswered) {
       const deviceNames = failedDevices.map(device => device.name);
       reportNotConnected(what, `No answer from ${deviceNames.join(', ')}`);
       return;
