@@ -50,10 +50,6 @@ using SteadyClock = std::chrono::steady_clock;
 
 constexpr int INITIAL_BRIGHTNESS = 175;
 
-// The slider never takes the output to zero: at 0 it still gives about 0.3% of
-// the light, as the output through fcserver did.
-constexpr float MIN_LUMINANCE_FLOOR = 0.003f;
-
 // Range 30-120 Hz. How often a fade below real speed is drawn.
 constexpr double FADE_FRAMES_PER_SECOND = 60.0;
 // Range 10-100 ms. How soon a config, LUT or frame the board did not take is
@@ -82,11 +78,11 @@ float sliderToPerceptualScale(int sliderValue) {
 }
 
 // Luminance scale 0-1 for a brightness slider level 0-255, floored so the
-// output never goes fully dark: sliderToLuminanceScale(255) == 1.0
+// output never goes fully dark (MIN_LUMINANCE_FLOOR, pixeloutput.h):
+// sliderToLuminanceScale(255) == 1.0
 double sliderToLuminanceScale(int sliderValue) {
     const float perceptualScale = sliderToPerceptualScale(sliderValue);
-    const float floorShare = 1.0f - MIN_LUMINANCE_FLOOR;
-    const float flooredScale = MIN_LUMINANCE_FLOOR + (perceptualScale * floorShare);
+    const float flooredScale = flooredLuminanceScale(perceptualScale);
     return static_cast<double>(flooredScale);
 }
 

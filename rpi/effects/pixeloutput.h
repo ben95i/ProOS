@@ -2,7 +2,8 @@
 //
 // The output thread takes the newest frame from the FrameStore (framestore.h),
 // fades changes of picture in below real speed (FrameBlender, frameblender.h),
-// applies the brightness and sends it on:
+// applies the brightness, which never goes below MIN_LUMINANCE_FLOOR on either
+// output, and sends it on:
 //
 //   fadecandy  to a Fadecandy board over USB (fcoutput.cpp, fcdevice.h),
 //              whose firmware applies the brightness LUT and dithers
@@ -18,6 +19,20 @@
 #include "framestore.h"
 #include "ledlayout.h"
 #include "outputsettings.h"
+
+// Range 0.0-0.05 as a fraction of full luminance. The least light either output
+// gives: the brightness slider spans MIN_LUMINANCE_FLOOR to 1.0 instead of 0.0 to
+// 1.0, so a picture at brightness 0 is dim and never dark, and whatever the status
+// says is shown (an effect, a colour) is lit. Above ~0.02 the bottom of the slider
+// stops feeling dim at all.
+constexpr float MIN_LUMINANCE_FLOOR = 0.008f;
+
+// A slider's share of full light (0-1) raised onto the floor:
+// flooredLuminanceScale(0.0f) -> 0.008, flooredLuminanceScale(1.0f) -> 1.0
+inline float flooredLuminanceScale(float sliderScale) {
+    const float shareAboveFloor = 1.0f - MIN_LUMINANCE_FLOOR;
+    return MIN_LUMINANCE_FLOOR + (sliderScale * shareAboveFloor);
+}
 
 // One output stage. run() drives the LEDs until a shutdown is asked for.
 class PixelOutput {

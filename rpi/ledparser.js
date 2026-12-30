@@ -16,9 +16,15 @@
 //                                      real speed and 0 the slowest
 //   /api/leds/levels                   "<brightness>~<speed>": "175~255"
 //   /api/leds/status                   { effect, state, color, brightness, speed }
+//   /api/leds/hosts/status             what the pixels show, for this Pi's own page's
+//                                      Pixels buttons (ledstatus.js), in the form the
+//                                      server answers every host in, this Pi the one
+//                                      host: { hosts: [{ name, value, unanswered }] }
 // The effects Shuffle picks from are the same list the server picks from.
+const os = require('os');
 const { LED_SHUFFLE } = require('./options');
 const { registerCommandRoute, queryText } = require('./apiroutes');
+const { checkedHostStatus, answeredHostRow, failedHostRow } = require('./ledstatus');
 
 const PIXELSERVER_URL = "http://127.0.0.1:7892";
 // Long enough for a switch, which waits for the effect before to stop.
@@ -105,6 +111,18 @@ async function readLedStatus() {
     }
 }
 
+// This Pi's row of the hosts' status, as the one host: its LED state, or that
+// pixelserver does not answer, which the page reads again before it shows a failure.
+// readHostsStatus() -> { hosts: [{ name: 'ledwall', value: '1~128~maze~1', unanswered: false }] }
+async function readHostsStatus() {
+    const hostName = os.hostname();
+    const hostStatus = checkedHostStatus(await readLedStatus());
+    if (hostStatus === null) {
+        return { hosts: [failedHostRow(hostName, PIXELSERVER_DOWN, true)] };
+    }
+    return { hosts: [answeredHostRow(hostName, hostStatus)] };
+}
+
 // The Control menu's levels, brightness then speed, as text: "175~255", or "~"
 // while pixelserver does not answer.
 async function readControlLevels() {
@@ -182,6 +200,7 @@ function registerLedRoutes(app) {
     });
     registerCommandRoute(app, '/api/leds/levels', () => readControlLevels());
     registerCommandRoute(app, '/api/leds/status', () => readLedStatus());
+    registerCommandRoute(app, '/api/leds/hosts/status', () => readHostsStatus());
 }
 
 module.exports = { registerLedRoutes, shuffleLeds };

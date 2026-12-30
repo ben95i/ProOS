@@ -753,32 +753,54 @@ export function showSpinner(text, spinner, on, spinnerClass = 'btn-spinner') {
 // A status icon is a small dot in a button's upper right corner that shows a device's
 // state (roomstate.css). A button template given statusIds draws one per id, and
 // whoever reads the devices paints them: showStatusIcon() with each reading, and
-// idleStatusIcon() once the readings are no longer kept current.
+// idleStatusIcon() once the readings are no longer kept current. Each status kept
+// current (the room's, the Pixels', core/statusrefresh.js) has the icons of its own
+// status scope: the part of the page drawn with statusScopeAttribute().
 const STATUS_ICON_CLASS = 'status-icon';
 const STATUS_ICONS_CLASS = 'status-icons';
 // a button with this many devices shows them as one circle split down the middle
 const STATUS_ICONS_SPLIT_COUNT = 2;
 const STATUS_ICONS_SPLIT_CLASS = 'status-icons--split';
 // What a status icon shows, each state its class: on green, off black, error red, and
-// for a device that says it is on its way to on (a player), starting, which only a
-// kind draws (STATUS_ICON_KINDS)
+// for a player, starting while it is on its way to on, which only a kind draws
+// (STATUS_ICON_KINDS), and for a set of LEDs, paused while it is lit with no effect
+// running, the green dot. blank is a reading with nothing to show, as another button's
+// icon already shows it: no dot is drawn (roomstate.css has no rule for it)
 const STATUS_ICON_STATES = {
   on: 'status-on',
   off: 'status-off',
   error: 'status-error',
-  starting: 'status-starting'
+  starting: 'status-starting',
+  paused: 'status-paused',
+  blank: 'status-blank'
 };
 // with a state: a reading that is no longer current, its dot mostly transparent
 const STATUS_ICON_IDLE_CLASS = 'status-idle';
 // A status icon's kind draws its states its own way, in the dot's place and at its
-// size (roomstate.css); with no kind an icon is the dot. Each kind is the class its
-// icons take and the glyph they hold, shown by state:
-// playback, a player's: a solid green play while on (playing), pulsing while starting,
-// and nothing while off (stopped); an error is the red dot, as any icon's.
+// size (roomstate.css); with no kind an icon is the dot. A kind is made of two parts,
+// each a class its icons take: plays, a solid green play while on, pulsing while
+// starting, and blank while off, nothing while off. Each kind is its classes and the
+// glyph its icons hold:
+// playback, a player's: plays and is blank while off (stopped);
+// leds, a set of LEDs': plays while an effect runs, the green dot while lit with none
+// running (paused), and the black dot while off;
+// marker, a mark that is there only while on: the green dot, and blank while off.
+// An error is the red dot, as any icon's.
+const STATUS_ICON_PLAYS_CLASS = 'status-icon--plays';
+const STATUS_ICON_BLANK_OFF_CLASS = 'status-icon--blank-off';
+const STATUS_ICON_PLAY_GLYPH = '<i class="fas fa-play status-icon__play"></i>';
 const STATUS_ICON_KINDS = {
   playback: {
-    kindClass: 'status-icon--playback',
-    glyphs: '<i class="fas fa-play status-icon__play"></i>'
+    kindClass: `${STATUS_ICON_PLAYS_CLASS} ${STATUS_ICON_BLANK_OFF_CLASS}`,
+    glyphs: STATUS_ICON_PLAY_GLYPH
+  },
+  leds: {
+    kindClass: STATUS_ICON_PLAYS_CLASS,
+    glyphs: STATUS_ICON_PLAY_GLYPH
+  },
+  marker: {
+    kindClass: STATUS_ICON_BLANK_OFF_CLASS,
+    glyphs: ''
   }
 };
 
@@ -791,7 +813,8 @@ export function statusIconId(statusId) {
 // is a dot. Two are one dot split down the middle, the first device its left half and
 // the second its right, each half an icon of its own to paint. More stand side by
 // side. Each starts with no state, drawn only once it is given one. statusKind, one of
-// STATUS_ICON_KINDS ('playback'), draws a button's one icon that kind's way.
+// STATUS_ICON_KINDS ('playback', 'leds', 'marker'), draws a button's one icon that
+// kind's way.
 // statusIconsTemplate(['desk-lamp']); statusIconsTemplate(['floor-lamp', 'floor-accent']);
 // statusIconsTemplate(['relax'], 'playback')
 export function statusIconsTemplate(statusIds, statusKind) {
@@ -821,9 +844,30 @@ export function statusIcon(statusId) {
   return document.getElementById(statusIconId(statusId));
 }
 
-// every status icon on the page, as an array
-export function allStatusIcons() {
-  const icons = document.querySelectorAll(`.${STATUS_ICON_CLASS}`);
+// the attribute that names the status scope a part of the page belongs to
+const STATUS_SCOPE_ATTRIBUTE = 'data-status-scope';
+
+// The attribute, for a template, that makes an element and all in it one status scope:
+// its status icons are that status's to paint (statusIconsIn()), and a pick in it has
+// that status alone read again (statusScopeOf()).
+// `<fieldset class="btn-group" ${statusScopeAttribute('pixels')}>` -> data-status-scope="pixels"
+export function statusScopeAttribute(scope) {
+  return `${STATUS_SCOPE_ATTRIBUTE}="${scope}"`;
+}
+
+// The status scope an element is in, or null outside every scope:
+// statusScopeOf(document.getElementById('btn-cmd-leds-off')) -> 'pixels'
+export function statusScopeOf(element) {
+  const scopeElement = element.closest(`[${STATUS_SCOPE_ATTRIBUTE}]`);
+  if (scopeElement === null) {
+    return null;
+  }
+  return scopeElement.getAttribute(STATUS_SCOPE_ATTRIBUTE);
+}
+
+// every status icon drawn in a status scope, as an array: statusIconsIn('room')
+export function statusIconsIn(scope) {
+  const icons = document.querySelectorAll(`[${STATUS_SCOPE_ATTRIBUTE}="${scope}"] .${STATUS_ICON_CLASS}`);
   return Array.from(icons);
 }
 
@@ -839,7 +883,8 @@ export function statusIconState(icon) {
 }
 
 // Shows a reading on a status icon as current, in place of what it showed: 'on', 'off'
-// or 'error', and for a player 'starting'.
+// or 'error', and for a player 'starting', for a set of LEDs 'paused', and 'blank' for
+// a reading with nothing to show.
 // showStatusIcon(statusIcon('floor-lamp'), 'on')
 export function showStatusIcon(icon, state) {
   const stateClasses = Object.values(STATUS_ICON_STATES);
@@ -858,14 +903,15 @@ export function idleStatusIcon(icon) {
 
 //// status refresh ////
 
-// A pick that changes a device has the room's status read again soon after, so the status
+// A pick that changes a device has its status read again soon after, so the status
 // icons show what it did (reportStatusPick() in dropdowns.js, refreshSoon() in
-// roomstate.js). Every item in the menu of a button that shows status icons is such a
-// pick. A button with no status icon joins in when its template is given
-// statusRefresh: true: a dropdown button for the items in its menu (the scenes), a plain
-// button for its own press. An item that changes no device's on or off is left out with
-// STATUS_NO_REFRESH_CLASS on its row, which a colour picker's row takes itself
-// (buildColorPickerRow() in dropdowns.js):
+// statusrefresh.js): the status of the scope the pick is in (statusScopeOf()), or every
+// status for a pick outside them all, as a scene's. Every item in the menu of a button
+// that shows status icons is such a pick. A button with no status icon joins in when
+// its template is given statusRefresh: true: a dropdown button for the items in its
+// menu (the scenes), a plain button for its own press. An item that changes no
+// device's on or off is left out with STATUS_NO_REFRESH_CLASS on its row, which a
+// colour picker's row takes itself (buildColorPickerRow() in dropdowns.js):
 // <a id="bed_leds-colorprompt" class="${STATUS_NO_REFRESH_CLASS}">
 const STATUS_REFRESH_CLASS = 'status-refresh';
 export const STATUS_NO_REFRESH_CLASS = 'no-status-refresh';
@@ -873,7 +919,7 @@ export const STATUS_NO_REFRESH_CLASS = 'no-status-refresh';
 // the box dropdownButtonTemplate() draws a button and its menu in
 const DROPDOWN_CLASS = 'dropdown';
 
-// Do the items of the menu this element is in have the room's status read again: is its
+// Do the items of the menu this element is in have their status read again: is its
 // dropdown's button one that shows status icons, or one drawn with statusRefresh? The
 // element is the menu or anything in it (a row); false outside a dropdown.
 // dropdownRefreshesStatus(document.getElementById('menu-0'))
@@ -890,7 +936,7 @@ export function dropdownRefreshesStatus(element) {
 }
 
 // Is this element, or what it is in, a plain button drawn with statusRefresh, whose
-// press has the room's status read again?
+// press has its status read again?
 // buttonRefreshesStatus(event.target)
 export function buttonRefreshesStatus(element) {
   const button = element.closest(`.button.${STATUS_REFRESH_CLASS}`);
@@ -959,8 +1005,8 @@ function buttonClassNames(extraClass) {
 // config: buttonId, optional icon, iconId, label, buttonClass,
 // textId + spinnerId (the label and its spinner), iconSpinner (the spinner the icon's size),
 // statusIds (the devices whose status icons it shows, statusIconsTemplate()), statusKind
-// (how its status icon is drawn, when not as the dot: 'playback'),
-// statusRefresh (true: its press has the room's status read again soon)
+// (how its status icon is drawn, when not as the dot: 'playback', 'leds', 'marker'),
+// statusRefresh (true: its press has its status read again soon)
 export function gridButtonTemplate(config) {
   const labelMarkup = buttonLabelMarkup(config.icon, config.label, config.iconId);
   let buttonClass = buttonClassNames(config.buttonClass);
@@ -1050,8 +1096,9 @@ export function textBoxTemplate(config) {
 // config: buttonId, menuId, optional icon, iconId, label, buttonClass,
 // textId + spinnerId (the label and its spinner), iconSpinner (the spinner the icon's
 // size), statusIds (the devices whose status icons it shows, statusIconsTemplate()),
-// statusKind (how its status icon is drawn, when not as the dot: 'playback'),
-// statusRefresh (true: a pick in its menu has the room's status read again soon, as one
+// statusKind (how its status icon is drawn, when not as the dot: 'playback', 'leds',
+// 'marker'),
+// statusRefresh (true: a pick in its menu has its status read again soon, as one
 // in the menu of a button with status icons always does), menuClass ("ind-button" by
 // default or "dd-button"), menuContent (rows held from the start)
 export function dropdownButtonTemplate(config) {

@@ -21,7 +21,9 @@
 // middle: the first its left half, the second its right. A button or dropdown row with
 // one status may also name a statusKind, which draws its icon that kind's way in the
 // dot's place (STATUS_ICON_KINDS in utils.js): status: 'relax', statusKind: 'playback'
-// is a player's, a green play while it plays and a red stop while stopped.
+// is a player's, a green play while it plays and nothing while stopped, and
+// status: 'ambient', statusKind: 'leds' a set of LEDs', a green play while an effect
+// runs, the green dot while lit with none running and the black dot while off.
 //
 // A pick in the menu of a button with a status has the room's status read again soon
 // after (reportStatusPick() in dropdowns.js). A row with no status joins in with

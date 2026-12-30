@@ -3,7 +3,9 @@
 
 import { registerListeners, sendCmd, requestThrottle, promptWindow,
   onButtons, gridButtonTemplate, closeButtonTemplate, windowTitleTemplate,
-  onDemandModule, menuRow, indicator, isNumeric, replyFields } from '../core/utils.js';
+  onDemandModule, menuRow, indicator } from '../core/utils.js';
+import { ledState, ledsAreOn, ledEffectMark, ledsShowColor,
+  LED_EFFECT_PLAYING, LED_EFFECT_PAUSED, LED_EFFECT_NONE } from '../core/ledstate.js';
 import { spinnerIds, showRelaxMenu, RELAX_STATUS_ID, openDeviceMenu, inputMenuRows,
   menuErrorRow, showInputMenu, removeDropdowns, INPUT_ICONS, PLAYING_INDICATOR,
   COLOR_PICKER_ROW } from '../core/dropdowns.js';
@@ -90,12 +92,15 @@ const AMBIENT_EFFECTS = [
   ['bed_leds_sw', 'Sweep']
 ];
 
-// a field of the lights' state that is 1 or 0 (lit, running) while it is 1
-const AMBIENT_FLAG_ON = '1';
-const AMBIENT_FLAG_OFF = '0';
-// what the state's shown field holds, in place of an effect's command, while the lights
-// hold a colour, as the bed board itself gives it
-const AMBIENT_SHOWN_COLOR = 'c';
+// the Picker row's first field, 1 while the lights show a colour (COLOR_PICKER_ROW)
+const AMBIENT_PICKER_ACTIVE = '1';
+const AMBIENT_PICKER_IDLE = '0';
+// The indicator of the effect the lights show, by its mark (ledEffectMark()): a green
+// play while it runs, a green dot while it is paused with the lights still lit
+const AMBIENT_EFFECT_INDICATORS = {
+  [LED_EFFECT_PLAYING]: PLAYING_INDICATOR,
+  [LED_EFFECT_PAUSED]: indicator(true)
+};
 // The state the menu is drawn from when the lights' own cannot be read: it cannot tell
 // what they do, so it offers Off and Pause, marks no row, and leaves the slider out.
 const AMBIENT_STATE_UNKNOWN = {
@@ -115,12 +120,15 @@ const BED_ICON = 'fad fa-bed-alt';
 // its button shows. A pick in such a button's menu has the status read again soon, but
 // for the Ambient menu's Picker, which only opens the colour picker (a COLOR_PICKER_ROW,
 // dropdowns.js).
-// The Relax button's status is the relax sounds' player, drawn as a play while it plays
-// and nothing while stopped (statusKind 'playback').
+// The Ambient button's status is the ambient lights' LED state, drawn as a play while
+// an effect runs, the green dot while lit with none running and the black dot while off
+// (statusKind 'leds'). The Relax button's is the relax sounds' player, drawn as a play
+// while it plays and nothing while stopped (statusKind 'playback').
 const BEDROOM_DEVICES = [
   {
     kind: 'dropdown',
     status: 'ambient',
+    statusKind: 'leds',
     template: {
       buttonId: 'btn-menu-br-ambient',
       icon: 'fad fa-lightbulb-on',
@@ -222,27 +230,6 @@ registerListeners({
   [BED_LEDS_PICKER_ID]: () => openBedColors()
 });
 
-// The ambient lights' state from bed_leds' answer, which the API has decoded and checked
-// (nodeapi/bedrm.js, decodeLightsState()), lit~level~shown~running, or null for an answer
-// that is not one (an error's text, a failed request): lit is whether any light is lit,
-// level the brightness 0-255 kept lit or off, shown the command of the effect selected
-// (AMBIENT_EFFECTS), AMBIENT_SHOWN_COLOR or "0" for nothing, and running whether that effect is
-// animating rather than paused.
-// ambientState('1~233~bed_leds_au~1')
-//   -> { lit: true, level: '233', shown: 'bed_leds_au', running: true }
-function ambientState(reply) {
-  const [lit, level, shown, running] = replyFields(reply);
-  if (isNumeric(lit) !== true || isNumeric(level) !== true || isNumeric(running) !== true) {
-    return null;
-  }
-  return {
-    lit: lit === AMBIENT_FLAG_ON,
-    level: level,
-    shown: shown,
-    running: running === AMBIENT_FLAG_ON
-  };
-}
-
 // The effects as inputMenuRows() takes its choices, each selected while the lights'
 // state names its command: -> [{ code: 'bed_leds_rb', cmd: 'bed_leds_rb', label: 'Rainbow' }, ...]
 function ambientEffectChoices() {
@@ -255,29 +242,27 @@ function ambientEffectChoices() {
   });
 }
 
-// The effects' rows, each starting its effect, with the indicator of what the lights do:
-// a green play on the effect that is running, a green dot on one paused with the lights
-// still lit, and a black dot on every other.
+// The effects' rows, each starting its effect, with the indicator of what the lights do
+// (ledEffectMark()): a green play on the effect that is running, a green dot on one
+// paused with the lights still lit, and a black dot on every other.
 function ambientEffectRows(state) {
   const effectChoices = ambientEffectChoices();
-  if (state.running) {
-    return inputMenuRows(BED_ROUTE, state.shown, effectChoices, PLAYING_INDICATOR);
+  const effectMark = ledEffectMark(state);
+  if (effectMark === LED_EFFECT_NONE) {
+    // no effect shown, or nothing lit: no effect is marked
+    return inputMenuRows(BED_ROUTE, '', effectChoices);
   }
-  if (state.lit) {
-    return inputMenuRows(BED_ROUTE, state.shown, effectChoices, indicator(true));
-  }
-  // nothing lit: no effect is marked
-  return inputMenuRows(BED_ROUTE, '', effectChoices);
+  const shownIndicator = AMBIENT_EFFECT_INDICATORS[effectMark];
+  return inputMenuRows(BED_ROUTE, state.shown, effectChoices, shownIndicator);
 }
 
-// The Ambient menu's rows for a state (ambientState()): Off while the lights are on
-// (lit, or an effect running through a dark frame), Pause while an effect is running,
-// the brightness slider, kept lit or off, the Picker, its palette green while the lights
-// show a colour, and the effects.
+// The Ambient menu's rows for an LED state (ledState() in ledstate.js): Off while
+// the lights are on (lit, or an effect running through a dark frame), Pause while an
+// effect is running, the brightness slider, kept lit or off, the Picker, its palette
+// green while the lights show a colour, and the effects.
 function ambientMenuRows(state) {
   let rows = '';
-  const isOn = state.lit || state.running;
-  if (isOn) {
+  if (ledsAreOn(state)) {
     rows += menuRow(`cmd~${BED_ROUTE}~${BED_LEDS_OFF}`, 'off', 'Off');
   }
   if (state.running) {
@@ -286,19 +271,20 @@ function ambientMenuRows(state) {
   if (state.level !== null) {
     rows += menuRow(`${state.level}~${BED_ROUTE}~${BED_LEDS_MENU}`, 'slider', '');
   }
-  const isColorShown = state.lit && state.shown === AMBIENT_SHOWN_COLOR;
-  let pickerFlag = AMBIENT_FLAG_OFF;
-  if (isColorShown) {
-    pickerFlag = AMBIENT_FLAG_ON;
+  let pickerFlag = AMBIENT_PICKER_IDLE;
+  if (ledsShowColor(state)) {
+    pickerFlag = AMBIENT_PICKER_ACTIVE;
   }
   rows += menuRow(`${pickerFlag}~${BED_LEDS_PICKER_ID}`, COLOR_PICKER_ROW, 'Picker');
   rows += ambientEffectRows(state);
   return rows;
 }
 
-// Ambient: one request reads the lights' state (bed_leds), and every row is drawn from
-// it. An answer that is no state shows Error over the rows of AMBIENT_STATE_UNKNOWN, so
-// the lights can still be turned off or given an effect.
+// Ambient: one request reads the lights' state (bed_leds), which the API has decoded
+// and checked (nodeapi/bedrm.js, decodeLightsState()), and every row is drawn from it;
+// shown is the command of the effect selected (AMBIENT_EFFECTS), or the field for a
+// colour or for nothing. An answer that is no state shows Error over the rows of
+// AMBIENT_STATE_UNKNOWN, so the lights can still be turned off or given an effect.
 function showAmbientMenu() {
   openDeviceMenu({
     menu: `${BED_LEDS_MENU}-menu`,
@@ -306,7 +292,7 @@ function showAmbientMenu() {
     target: BED_ROUTE,
     cmd: BED_LEDS_MENU,
     build: (reply) => {
-      const state = ambientState(reply);
+      const state = ledState(reply);
       if (state === null) {
         return menuErrorRow(BED_LEDS_MENU) + ambientMenuRows(AMBIENT_STATE_UNKNOWN);
       }

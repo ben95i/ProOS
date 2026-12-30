@@ -5,7 +5,7 @@
 import { sendCmd, isNumeric,
   TIMEOUT_INTERVAL, setDisplayById, menuRow, registerListeners,
   dispatchRegisteredListener, gridButtonTemplate, closeButtonTemplate, dropdownButtonTemplate,
-  GoToExtPage, onDemandModule, singleFlight } from './core/utils.js';
+  statusScopeAttribute, GoToExtPage, onDemandModule, singleFlight } from './core/utils.js';
 import { clearVolumePopupTimer } from './core/volctrl.js';
 import { clearPopupTimer, installErrorHandlers } from './core/error.js';
 import { installWindowStack } from './core/windows.js';
@@ -20,7 +20,9 @@ import { BATHROOM_CONFIG, closeBathroomSettings } from './rooms/bathrm.js';
 import { serverOptionsTemplate, openServerOptions, closeServerWindows,
   loadLanScanner, loadBackupWizard, loadVmsWindow, loadDisksWindow, loadUpsWindow,
   loadPveStatusWindow } from './apps/server.js';
-import RoomStateManager from './rooms/roomstate.js';
+import RoomStateManager, { ROOM_STATUS_SCOPE } from './rooms/roomstate.js';
+import PixelsStateManager, { PIXELS_STATUS_SCOPE,
+  PIXELS_STATUS_IDS } from './apps/pixelstatus.js';
 import RoomSwipe, { roomCubeTemplate } from './rooms/roomswipe.js';
 import AnimatedBackground from './core/stars.js';
 import MainMenu from './core/mainmenu.js';
@@ -31,7 +33,7 @@ import { WiFiNavIcon } from './apps/wifistatus.js';
 // (preloadFeatureWindows()), so a press does not wait on the network; a Pi loads only what
 // it opens.
 const loadHvac = onDemandModule(() => import('./rooms/hvac.js'), 'the temperature window');
-const loadPixels = onDemandModule(() => import('./apps/pixels.js'), 'the Pixels window');
+const loadPixels = onDemandModule(() => import('./apps/pixelsctrl.js'), 'the Pixels window');
 const loadColorPrompt = onDemandModule(() => import('./core/colorprompt.js'), 'the colour picker');
 const loadLists = onDemandModule(() => import('./apps/lists.js'), 'the lists window');
 const loadBookmarks = onDemandModule(() => import('./apps/bookmarks.js'), 'the bookmarks menu');
@@ -71,9 +73,12 @@ function sendRoomScene(scene) {
 }
 
 let serverMode = false;
+// true on a page that draws the Pixels group: the server's and a LED Pi's
+let ledCapable = false;
 window.App = {
   starBackground: null,
   roomStateManager: null,
+  pixelsStateManager: null,
   roomSwipe: null,
   weatherWidget: null,
   uploader: null,
@@ -198,12 +203,15 @@ function loadPage() {
   document.body.insertAdjacentHTML('afterbegin', buildPageHTML(App.sysModel));
 }
 
-// starts what the page runs: the server's services, stars and timers
+// starts what the page runs: the server's services, the Pixels' status, stars and timers
 function loadFeatures() {
   if (serverMode) {
     serverFeatures();
   } else {
     piFeatures();
+  }
+  if (ledCapable) {
+    pixelsFeatures();
   }
   App.starBackground = new AnimatedBackground('star-field', starsTwinkleLevel());
   App.starBackground.activate();
@@ -224,10 +232,27 @@ function serverFeatures() {
   App.roomStateManager = new RoomStateManager(onRoomStatusHvac, currentRoomRoute);
   App.weatherWidget = new WeatherWidget();
   App.weatherWidget.activate();
-  // the Pixels window reaches every LED host through the server's API, and a pick that
-  // changes a device reads the room again soon
-  configureMenus({ openPixels: openPixelsWindow, onStatusPick: onStatusPick });
+  // the Pixels window reaches every LED host through the server's API
+  configureMenus({ openPixels: openPixelsWindow });
   preloadFeatureWindows();
+}
+
+// starts the status of the Pixels buttons, on a page that draws them (the server's and
+// a LED Pi's); the activity timer starts its reads, beside the room's
+function pixelsFeatures() {
+  App.pixelsStateManager = new PixelsStateManager();
+}
+
+// The statuses this page keeps current on its buttons' status icons, each read on its
+// own: the room's (server only) and the Pixels' (server and LED Pi); none on a plain Pi.
+function statusManagers() {
+  const managers = [App.roomStateManager, App.pixelsStateManager];
+  return managers.filter(manager => manager !== null);
+}
+
+// has the Pixels' status read again soon: something changed what the pixels show
+function refreshPixelsStatus() {
+  onStatusPick(PIXELS_STATUS_SCOPE);
 }
 
 // starts a Pi page's own service: the network icon in the top bar, which reads the Pi's
@@ -273,9 +298,10 @@ function buildPageHTML(model) {
   const modelName = model.trim();
   serverMode = modelName === SITE_NAME;
   const ledPi = !serverMode && LED_PI;
+  ledCapable = serverMode || ledPi;
   const select = {
     isServer: serverMode,
-    isLedCapable: serverMode || ledPi
+    isLedCapable: ledCapable
   };
   return [
     '<div id="star-field"></div>',
@@ -293,14 +319,19 @@ function buildPageHTML(model) {
 
 // Something was picked that changes a device (reportStatusPick() in dropdowns.js: an
 // item in the menu of a button that shows status icons, or of a button drawn with
-// statusRefresh, as the scenes' are): the room status is read again soon, so the icons
-// show what the pick did, and the pick counts as activity, as a menu's switch keeps its
-// click from the page. The reads are booked first, so that the activity beginning after
-// idleness does not read at once as well.
-function onStatusPick() {
-  if (App.roomStateManager) {
-    App.roomStateManager.refreshSoon();
-  }
+// statusRefresh, as the scenes' are): its status is read again soon, so the icons show
+// what the pick did, and the pick counts as activity, as a menu's switch keeps its click
+// from the page. scope is the status scope the pick was in, whose status alone is read
+// ('room', 'pixels'), or null for a pick outside every scope, which has them all read:
+// a scene changes the room's devices and can stop the pixels. The reads are booked
+// first, so that the activity beginning after idleness does not read at once as well.
+// onStatusPick('pixels'); onStatusPick(null)
+function onStatusPick(scope) {
+  statusManagers().forEach(manager => {
+    if (scope === null || manager.scope === scope) {
+      manager.refreshSoon();
+    }
+  });
   resetActivityTimer();
 }
 
@@ -364,13 +395,12 @@ function resetActivityTimer() {
   App.activityTimeout = setTimeout(activityStop, TIMEOUT_INTERVAL * 1000);
 }
 
-// Resumes the services on activity: the room status and the open thermostat and VMs
+// Resumes the services on activity: the room's and the Pixels' status, each with a
+// request of its own so neither waits for the other, and the open thermostat and VMs
 // windows' reads (a window not loaded is not open). The stars run on through idleness:
 // their animations are the compositor's alone, so they cost nothing to leave running.
 function activityBegin() {
-  if (App.roomStateManager) {
-    App.roomStateManager.showRoomState();
-  }
+  statusManagers().forEach(manager => manager.showStatus());
   const hvacModule = loadHvac.loaded();
   if (hvacModule) {
     hvacModule.resumeHvacRefresh();
@@ -383,9 +413,7 @@ function activityBegin() {
 
 // pauses the services when idle
 function activityStop() {
-  if (App.roomStateManager) {
-    App.roomStateManager.hideRoomState();
-  }
+  statusManagers().forEach(manager => manager.hideStatus());
   const hvacModule = loadHvac.loaded();
   if (hvacModule) {
     hvacModule.pauseHvacRefresh();
@@ -416,7 +444,7 @@ function pickRoom(roomKey) {
     App.roomSwipe.cancelRest();
   }
   if (App.roomStateManager) {
-    App.roomStateManager.restartRoomState();
+    App.roomStateManager.restartStatus();
   }
 }
 
@@ -444,7 +472,7 @@ function turnRoom(step) {
 // The read goes first, so the activity timer's own read finds one running.
 function restOnRoom() {
   if (App.roomStateManager) {
-    App.roomStateManager.restartRoomState();
+    App.roomStateManager.restartStatus();
   }
   resetActivityTimer();
 }
@@ -455,7 +483,8 @@ configureMenus({
   roomConfig: (roomKey) => ROOM_CONFIGS[roomKey],
   onRoomPicked: pickRoom,
   openTextScroll: openTextScroll,
-  browserSetting: (settingName) => WWW_SETTINGS[settingName]
+  browserSetting: (settingName) => WWW_SETTINGS[settingName],
+  onStatusPick: onStatusPick
 });
 
 // the room selector: a menu of the other rooms
@@ -567,19 +596,26 @@ registerListeners({
 });
 
 // the main grid (server + LED Pi): the server-only APT group, Pixels, then the
-// server-only room group
+// server-only room group. The Pixels group and the room group are a status scope each,
+// so each status paints its own buttons' status icons (pixelstatus.js, roomstate.js).
+// The Pixels buttons show what every LED host's pixels show: Picker a green dot while
+// any shows a colour, Controls a dot green while any shows an effect (running or
+// paused), black while every host is off and red when a host cannot be read, Effects
+// a play while any runs an effect.
 function mainGridTemplate(f) {
   if (!f.isLedCapable) return '';
   return `
 <div>
   <div class="grid">
     ${f.isServer ? roomControlsTemplate() : ''}
-    <fieldset class="btn-group">
+    <fieldset class="btn-group" ${statusScopeAttribute(PIXELS_STATUS_SCOPE)}>
       <div class="btn-group-label"><i class="fad fa-stars"></i><span>Pixels</span></div>
       ${gridButtonTemplate({
         buttonId: 'btn-ledcolorprompt',
         icon: 'fad fa-palette',
-        label: 'Picker'
+        label: 'Picker',
+        statusIds: [PIXELS_STATUS_IDS.color],
+        statusKind: 'marker'
       })}
       ${dropdownButtonTemplate({
         buttonId: 'btn-power-fc_leds',
@@ -588,6 +624,7 @@ function mainGridTemplate(f) {
         textId: 'fc_leds-text',
         spinnerId: 'fc_leds-spinner',
         menuId: 'fc_leds-menu',
+        statusIds: [PIXELS_STATUS_IDS.lit],
         menuContent: `
           <a id="btn-cmd-leds-off"> Off<i class="fad fa-toggle-off"></i></a>
           <a id="btn-cmd-leds-pause"> Pause<i class="fad fa-pause"></i></a>`
@@ -597,11 +634,13 @@ function mainGridTemplate(f) {
         icon: 'fad fa-film',
         label: 'Effects',
         menuId: 'ledeffectmenu',
-        menuClass: 'dd-button'
+        menuClass: 'dd-button',
+        statusIds: [PIXELS_STATUS_IDS.effects],
+        statusKind: 'playback'
       })}
     </fieldset>
     ${f.isServer ? `
-    <fieldset class="btn-group" id="room-group">
+    <fieldset class="btn-group" id="room-group" ${statusScopeAttribute(ROOM_STATUS_SCOPE)}>
       <div class="btn-group-label"><i id="room-group-icon"></i><span id="room-group-label"></span></div>
       <div id="room-grid-container"></div>
     </fieldset>` : ''}
@@ -616,11 +655,12 @@ registerListeners({
   'btn-cmd-leds-pause':    () => sendLeds('pause')
 });
 
-// the Colors button: the colour prompt for the LED pixels
+// the Picker button: the colour prompt for the LED pixels; each colour sent has the
+// Pixels' status read again soon
 async function openPixelColors() {
   const colorPromptModule = await loadColorPrompt();
   if (colorPromptModule) {
-    colorPromptModule.openColorPrompt('leds', 'color', 'set pixels color');
+    colorPromptModule.openColorPrompt('leds', 'color', 'set pixels color', refreshPixelsStatus);
   }
 }
 
@@ -939,6 +979,7 @@ App.destroyAll = function() {
   destroyActiveSwitches();
   endService('roomSwipe', 'destroy');
   endService('roomStateManager', 'destroy');
+  endService('pixelsStateManager', 'destroy');
   endService('starBackground', 'destroy');
   endService('lists', 'dispose');
   endService('uploader', 'destroy');

@@ -100,11 +100,6 @@ constexpr float TEMPORAL_CROSSOVER_LEVEL = 4.0f;
 // CIE lightness curve) a 20% setting is only 3% of full, leaving 7 levels,
 // which is where dim colours break into dots.
 constexpr float SLIDER_RESPONSE_GAMMA = 1.5f;
-// Range 0.0-0.05 as a fraction of full luminance. Floors the master scale so
-// the panel never goes completely dark at the bottom of the slider: the slider
-// then spans MIN_LUMINANCE_FLOOR to 1.0 instead of 0.0 to 1.0. Above ~0.02 the
-// bottom of the slider stops feeling dim at all.
-constexpr float MIN_LUMINANCE_FLOOR = 0.008f;
 
 // The slider's share of full output: a level 0-255 raised to `responseGamma`.
 // sliderToScale(255, 1.5f) -> 1.0, sliderToScale(51, 1.0f) -> 0.2
@@ -343,11 +338,11 @@ private:
         }
     }
 
-    // Perceptual slider position, floored so the output need not reach full
-    // black, then scaled by the power limit.
+    // Perceptual slider position, floored so the output never reaches full
+    // black (MIN_LUMINANCE_FLOOR, pixeloutput.h), then scaled by the power limit.
     float masterScaleForSlider(int sliderValue) const {
         const float response = sliderToScale(sliderValue, SLIDER_RESPONSE_GAMMA);
-        const float floored = MIN_LUMINANCE_FLOOR + (response * (1.0f - MIN_LUMINANCE_FLOOR));
+        const float floored = flooredLuminanceScale(response);
         return floored * powerLimitScale;
     }
 

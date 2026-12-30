@@ -1,5 +1,6 @@
 /* Automate: device status icons, the small dots in a button's upper right corner
-   (statusIconsTemplate() in utils.js, painted by roomstate.js). An icon changes at once
+   (statusIconsTemplate() in utils.js, painted by a status refresher, statusrefresh.js:
+   the room's, roomstate.js, and the Pixels', pixelstatus.js). An icon changes at once
    as its reading lands, and only a player's pulses, while it is starting. */
 
 /* A button's icons, in its upper right corner; a .button is the box they are placed
@@ -22,7 +23,8 @@
   pointer-events: none;
 }
 
-/* One device's dot. With no state (nothing read yet) it is not drawn. */
+/* One device's dot. With no state (nothing read yet), or blank (a reading another
+   button's icon already shows, status-blank), it is not drawn. */
 .status-icon {
   width: var(--status-icon-size);
   height: var(--status-icon-size);
@@ -33,6 +35,7 @@
 /* a dot with a state has the rim */
 .status-icon.status-on,
 .status-icon.status-off,
+.status-icon.status-paused,
 .status-icon.status-error {
   box-shadow: var(--status-icon-rim);
 }
@@ -51,6 +54,7 @@
 
 .status-icons--split:has(.status-on),
 .status-icons--split:has(.status-off),
+.status-icons--split:has(.status-paused),
 .status-icons--split:has(.status-error) {
   box-shadow: var(--status-icon-rim);
 }
@@ -68,6 +72,11 @@
   background-color: var(--green-ind);
 }
 
+/* LEDs lit with no effect running (paused): the green dot, for an icon that plays too */
+.status-icon.status-paused {
+  background-color: var(--green-ind);
+}
+
 .status-icon.status-off {
   background-color: #000;
 }
@@ -76,11 +85,27 @@
   background-color: var(--red-ind);
 }
 
-/* A player's icon (statusKind 'playback', STATUS_ICON_KINDS in utils.js): in the dot's
-   place and at its size, a solid green play while on (playing), the play pulsing while
-   starting, and nothing while off (stopped). The play is a glyph the icon holds. An
-   error is the red dot, as any icon's, and with nothing read yet no glyph is drawn. */
-.status-icon--playback {
+/* An icon's kind (statusKind, STATUS_ICON_KINDS in utils.js) is made of the two parts
+   below, each a class:
+     playback  plays, blank while off   a player's (the Relax sounds), and the Pixels'
+                                        Effects, a play only while an effect runs
+     leds      plays                    a set of LEDs' (the bedroom's Ambient): the play
+                                        while an effect runs, the green dot while lit
+                                        with none running, the black dot while off
+     marker    blank while off          a mark there only while on (the Pixels' Picker)
+   An error is the red dot, as any icon's. */
+
+/* Blank while off: nothing is drawn, for an icon that shows only that something is so. */
+.status-icon--blank-off.status-off {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+/* Plays: in the dot's place and at its size, a solid green play while on (playing) and
+   the play pulsing while starting. Its other states are the dot's: the green dot while
+   paused, and the black dot while off unless the icon is also blank while off. The
+   play is a glyph the icon holds, and with nothing read yet no glyph is drawn. */
+.status-icon--plays {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -88,7 +113,7 @@
 
 /* a glyph as tall as the dot is wide (main.css sizes every element's text, so the size
    is set on the glyph itself) */
-.status-icon--playback > i {
+.status-icon--plays > i {
   display: none;
   font-size: var(--status-icon-size);
   line-height: 1;
@@ -98,24 +123,23 @@
     0 0 2px rgba(0, 0, 0, 0.4);
 }
 
-/* but for an error, the glyph is the icon: no dot behind it and no rim */
-.status-icon--playback.status-on,
-.status-icon--playback.status-off,
-.status-icon--playback.status-starting {
+/* while it plays the glyph is the icon: no dot behind it and no rim */
+.status-icon--plays.status-on,
+.status-icon--plays.status-starting {
   border-radius: 0;
   background-color: transparent;
   box-shadow: none;
 }
 
-.status-icon--playback.status-on > .status-icon__play,
-.status-icon--playback.status-starting > .status-icon__play {
+.status-icon--plays.status-on > .status-icon__play,
+.status-icon--plays.status-starting > .status-icon__play {
   display: block;
   color: var(--green-ind);
 }
 
 /* Starting, the glyph pulses until the player plays. The glyph fades, not the icon,
    so an idle icon's own fade still shows through it. */
-.status-icon--playback.status-starting > .status-icon__play {
+.status-icon--plays.status-starting > .status-icon__play {
   animation: status-icon-pulse 1s ease-in-out infinite;
 }
 

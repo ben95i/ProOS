@@ -32,11 +32,16 @@ export function showColorPrompt(startHex, onColorChange, options) {
 
 // Opens the prompt for a device and sends each colour picked, RRGGBB as the value of
 // the command on the device's route (/api/<route>/<command>?value=<RRGGBB>).
+// onColorSent, when given, is called as each colour is sent (the Pixels have their
+// status read again soon after).
 // openColorPrompt('bedrm/bed', 'bed_leds_hex_set', 'Bed Lights')
-// openColorPrompt('leds', 'color', 'Pixels')
-export function openColorPrompt(route, command, title) {
+// openColorPrompt('leds', 'color', 'Pixels', () => refreshPixelsStatus())
+export function openColorPrompt(route, command, title, onColorSent) {
   showColorPrompt('#000000', (strippedHex) => {
     sendCmd(route, command, strippedHex);
+    if (typeof onColorSent === 'function') {
+      onColorSent();
+    }
   }, {
     name: title
   });

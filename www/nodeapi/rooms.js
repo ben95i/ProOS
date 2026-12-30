@@ -5,8 +5,9 @@
 // status, and the routes a room's devices are reached on. Imports go downwards only:
 // controller.js -> livingrm.js, bedrm.js, bathrm.js -> rooms.js.
 
-const { registerCommandRoute, queryText } = require('./apiroutes');
+const { registerCommandRoute, queryText, heldReads } = require('./apiroutes');
 const { localPing } = require('./ping');
+const { ledStateFields } = require('./ledstate');
 
 // every device call gives up after this long
 const PROCESS_TIMEOUT = 3000; // in (ms)
@@ -364,6 +365,10 @@ const PLAYER_STATES = {
     starting: { status: false, change: 'starting' }
 };
 
+// What a set of LEDs' device says as its change while it is lit with no effect running
+// (RoomManager.addLeds()): it holds a still picture, a colour or an effect paused
+const LEDS_CHANGE_PAUSED = 'paused';
+
 // What a reading holds when its device did not answer, wherever in it (a reading may
 // wrap it, "invalid response: commonAPIRequest exception: …"): a device call that
 // failed or timed out, and ztermcom's line for a serial device that sent no reply
@@ -435,6 +440,39 @@ class RoomManager {
         });
     }
 
+    // Adds a set of LEDs that plays effects and shows colours, whose reading is its LED
+    // state (ledstate.js, "lit~level~shown~running"): on while an effect runs or any
+    // LED is lit, off otherwise, and any other reading (an error) unknown. Lit with no
+    // effect running (a colour, or an effect paused) its change says paused.
+    // The page draws its status icon as LEDs' (a grid row's statusKind 'leds',
+    // html/roomgrid.js): a play while an effect runs, the green dot while only lit,
+    // the black dot while off.
+    // addLeds('ambient', 'Ambient Light', '1~233~bed_leds_au~1')
+    //   -> { id: 'ambient', name: 'Ambient Light', value: '1~233~bed_leds_au~1',
+    //        status: true, unanswered: false, change: null }
+    // a colour, '1~120~c~0' -> status: true, change: 'paused'
+    // off, '0~255~0~0'      -> status: false, change: null
+    addLeds(id, name, value) {
+        const state = ledStateFields(value);
+        let ledsStatus = null;
+        let ledsChange = null;
+        if (state !== null) {
+            ledsStatus = state.lit || state.running;
+            if (state.lit && !state.running) {
+                ledsChange = LEDS_CHANGE_PAUSED;
+            }
+        }
+        const isUnanswered = ledsStatus === null && isNoAnswer(value);
+        this.devices.push({
+            id: id,
+            name: name,
+            value: value,
+            status: ledsStatus,
+            unanswered: isUnanswered,
+            change: ledsChange
+        });
+    }
+
     // -> { devices: [{ id: 'floor-lamp', name: 'Floor Lamp', value: '1', status: true, unanswered: false }] }
     getData() {
         return {
@@ -446,8 +484,8 @@ class RoomManager {
 // A room status is shared by every page asking for it while it is read and for
 // this long after, so several pages polling one room read its devices once.
 const ROOM_STATUS_REUSE_MS = 2000;
-// room route -> { reading: its promise, settledAt: epoch ms, or null in flight }
-const sharedRoomReads = new Map();
+// the room statuses held, by room route
+const sharedRoomReads = heldReads(ROOM_STATUS_REUSE_MS);
 
 // Reads a room's devices and the thermostat at once and answers the room's status
 // with the thermostat's added as HVAC: { devices, HVAC }. The thermostat is never one
@@ -465,35 +503,15 @@ async function roomStatusWithThermostat(readRoomStatus, readThermostat) {
 // or starts a new one. A failed read is not kept.
 // sharedRoomStatus('bedrm', bedroomStatus, thermostatState)
 function sharedRoomStatus(roomRoute, readRoomStatus, readThermostat) {
-    const heldRead = sharedRoomReads.get(roomRoute);
-    if (heldRead) {
-        if (heldRead.settledAt === null) {
-            return heldRead.reading;
-        }
-        const heldAgeMs = Date.now() - heldRead.settledAt;
-        if (heldAgeMs < ROOM_STATUS_REUSE_MS) {
-            return heldRead.reading;
-        }
-    }
-    const newRead = {
-        reading: roomStatusWithThermostat(readRoomStatus, readThermostat),
-        settledAt: null
-    };
-    sharedRoomReads.set(roomRoute, newRead);
-    newRead.reading.then(() => {
-        newRead.settledAt = Date.now();
-    }, () => {
-        if (sharedRoomReads.get(roomRoute) === newRead) {
-            sharedRoomReads.delete(roomRoute);
-        }
+    return sharedRoomReads.read(roomRoute, () => {
+        return roomStatusWithThermostat(readRoomStatus, readThermostat);
     });
-    return newRead.reading;
 }
 
 // Drops every shared room status, so the next read sees what a command changed.
 // Every command route but the status routes calls it.
 function forgetRoomStatus() {
-    sharedRoomReads.clear();
+    sharedRoomReads.forget();
 }
 
 //// routes ////

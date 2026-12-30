@@ -1,8 +1,8 @@
 //// Automate API - Command Routes ////
 //
 // The route plumbing every module shares: registerCommandRoute, the API text check,
-// badRequest for express-validator routes, and singleFlight, one read shared by
-// every caller while it runs.
+// badRequest for express-validator routes, singleFlight, one read shared by
+// every caller while it runs, and heldReads, reads also shared for a while after.
 // The one way a command route is added, on the server, on every Pi (rpi/controller.js
 // and each module's custom.js) and for the LED routes (ledparser.js):
 //   registerCommandRoute(app, '/api/livingrm/stereo/:command', request => …)
@@ -74,6 +74,53 @@ function singleFlight(read) {
     };
 }
 
+// Reads shared by key: every caller asking for a key while its read runs, and for
+// reuseMs after it has settled, gets that one read's promise, so several pages polling
+// one status read its devices once. A failed read is not kept. forget() drops every
+// read held, so the next call reads afresh; a command that changes what a read
+// answers calls it.
+// const statusReads = heldReads(2000);
+// statusReads.read('bedrm', () => readBedroomStatus()) -> the status's promise
+// statusReads.forget()
+function heldReads(reuseMs) {
+    // key -> { reading: its promise, settledAt: epoch ms, or null in flight }
+    const reads = new Map();
+
+    // the read held for the key while it is in flight or still fresh, or a new one
+    function read(key, startRead) {
+        const heldRead = reads.get(key);
+        if (heldRead) {
+            if (heldRead.settledAt === null) {
+                return heldRead.reading;
+            }
+            const heldAgeMs = Date.now() - heldRead.settledAt;
+            if (heldAgeMs < reuseMs) {
+                return heldRead.reading;
+            }
+        }
+        const newRead = {
+            reading: startRead(),
+            settledAt: null
+        };
+        reads.set(key, newRead);
+        newRead.reading.then(() => {
+            newRead.settledAt = Date.now();
+        }, () => {
+            if (reads.get(key) === newRead) {
+                reads.delete(key);
+            }
+        });
+        return newRead.reading;
+    }
+
+    // drops every read held
+    function forget() {
+        reads.clear();
+    }
+
+    return { read, forget };
+}
+
 /**
  * Adds GET routePath to the app, answered by answerRequest(request) (a value or a
  * promise of one), sent as JSON.
@@ -109,6 +156,7 @@ module.exports = {
     queryText,
     badRequest,
     singleFlight,
+    heldReads,
     UnknownCommandError,
     API_TEXT_PATTERN
 };

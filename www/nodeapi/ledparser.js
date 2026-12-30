@@ -12,6 +12,9 @@
 //   /api/leds/brightness?value=<0-255> the brightness; answers "OK" at once
 //   /api/leds/speed?value=<0-255>      the effect speed, 255 real speed; "OK" at once
 //   /api/leds/levels                   the first host's "<brightness>~<speed>": "175~255"
+//   /api/leds/hosts/status             what every host shows, for the Pixels buttons'
+//                                      status icons (ledstatus.js), on one request:
+//                                      { hosts: [{ name, value, unanswered }] }
 // and, for the Pixels window, the hosts one at a time:
 //   /api/leds/hosts                    [{ url: 'http://192.168.1.12:80', name: 'LEDwall' }]
 //   /api/leds/hosts/<name>/status      { effect, state, color, brightness, speed }, or
@@ -20,7 +23,8 @@
 // The Pis install rpi/ledparser.js over this file, with the same routes for their own
 // pixels. The Shuffle list is the same one the Pis pick from.
 const { LED_HOSTS, LED_SHUFFLE } = require('./options');
-const { registerCommandRoute, queryText } = require('./apiroutes');
+const { registerCommandRoute, queryText, heldReads } = require('./apiroutes');
+const { checkedHostStatus, answeredHostRow, failedHostRow } = require('./ledstatus');
 
 // Every other device call in the API gives up after 3 s as well.
 const SEND_TIMEOUT = 3000; // in (ms)
@@ -44,11 +48,6 @@ const SPEED_ROUTE = "speed";
 // the route that shows a colour, which is answered at once like the levels
 const COLOR_ROUTE = "color";
 
-// what a host's /api/leds/status (rpi/ledparser.js) may answer
-const HOST_STATES = ["off", "active", "paused", "color"];
-const HOST_EFFECT_PATTERN = /^[A-Za-z0-9_-]+$/; // an effect name, as in LED_EFFECTS in html/core/opts.js
-const HOST_COLOR_PATTERN = /^[0-9A-F]{6}$/;
-const LEVEL_MAX = 255;
 const LEVEL_PATTERN = /^\d+$/;
 // the Control menu's levels from one host: "175~255" (brightness~speed), or "175"
 // from a Pi that gives no speed
@@ -56,6 +55,14 @@ const CONTROL_LEVELS_PATTERN = /^\d+(~\d*)?$/;
 
 // One send queue per host, kept for the life of the API, by host URL.
 const hostLanes = new Map();
+
+// The hosts' status (/api/leds/hosts/status) is shared by every page asking for it
+// while it is read and for this long after, as a room's status is (rooms.js), so
+// several pages polling the pixels read each host once.
+const HOSTS_STATUS_REUSE_MS = 2000;
+// the one read the hosts' status is held under
+const HOSTS_STATUS_KEY = "hosts";
+const sharedHostsStatus = heldReads(HOSTS_STATUS_REUSE_MS);
 
 // The address of one of a host's LED routes:
 // hostRouteURL(host, 'brightness', '120') -> "http://192.168.1.12:80/api/leds/brightness?value=120"
@@ -160,6 +167,17 @@ function routeKind(route) {
     return "scene";
 }
 
+// Drops the hosts' status held, as a command changes what the hosts show: now, and
+// again once the command's sends have ended, so a status read while the command was
+// on its way to a host is not kept either. sends: the promises of the command's sends.
+// forgetHostsStatus([laneFor(host).send('scene', 'stop', '')])
+function forgetHostsStatus(sends) {
+    sharedHostsStatus.forget();
+    Promise.allSettled(sends).then(() => {
+        sharedHostsStatus.forget();
+    });
+}
+
 // Sends one route to every host at once. The brightness, the speed and colours are
 // sent many times a second while they are dragged, so the page is answered at once
 // for those; anything else waits up to ANSWER_WAIT and names the hosts that did not
@@ -167,6 +185,7 @@ function routeKind(route) {
 async function sendToAllHosts(hosts, route, value) {
     const kind = routeKind(route);
     const sends = hosts.map(host => laneFor(host).send(kind, route, value));
+    forgetHostsStatus(sends);
     const answeredAtOnce = kind !== "scene" || route === COLOR_ROUTE;
     if (answeredAtOnce) {
         return "OK";
@@ -198,17 +217,9 @@ async function readHostLevel(host) {
     return levels;
 }
 
-// a level a host answered, 0-255, or null for none: hostLevel(128) -> 128
-function hostLevel(level) {
-    const isLevel = Number.isInteger(level) && level >= 0 && level <= LEVEL_MAX;
-    if (isLevel) {
-        return level;
-    }
-    return null;
-}
-
 // Asks one host what it is showing, how bright and how fast, and answers it
-// checked, so only these values ever reach the page:
+// checked (checkedHostStatus() in ledstatus.js), so only these values ever reach the
+// page:
 //   { effect: "maze", state: "active", color: null, brightness: 128, speed: 255 }
 // effect and color are null where they do not apply, and speed is null from a Pi
 // that gives none. Throws when the host does not answer with a status and a
@@ -217,23 +228,39 @@ async function readHostStatus(host) {
     const url = hostRouteURL(host, 'status');
     const response = await fetch(url, { signal: AbortSignal.timeout(LEVEL_READ_TIMEOUT) });
     const status = await response.json();
-    if (!response.ok || status === null || typeof status !== 'object') {
+    const hostStatus = checkedHostStatus(status);
+    if (!response.ok || hostStatus === null) {
         throw new Error(`${host.name} answered no status`);
     }
-    const brightness = hostLevel(status.brightness);
-    const speed = hostLevel(status.speed);
-    if (brightness === null || !HOST_STATES.includes(status.state)) {
-        throw new Error(`${host.name} answered an unreadable status`);
+    return hostStatus;
+}
+
+// Reads one host's row of the hosts' status (ledstatus.js): its LED state, or, when
+// it does not answer with a status, that it did not, which the page reads again
+// before it shows a failure.
+// readHostRow(host) -> { name: 'LEDwall', value: '1~128~maze~1', unanswered: false }
+async function readHostRow(host) {
+    try {
+        const hostStatus = await readHostStatus(host);
+        return answeredHostRow(host.name, hostStatus);
+    } catch (error) {
+        return failedHostRow(host.name, `${NO_ANSWER_PREFIX} ${host.name}`, true);
     }
-    let effect = null;
-    if (typeof status.effect === 'string' && HOST_EFFECT_PATTERN.test(status.effect)) {
-        effect = status.effect;
-    }
-    let color = null;
-    if (typeof status.color === 'string' && HOST_COLOR_PATTERN.test(status.color)) {
-        color = status.color;
-    }
-    return { effect, state: status.state, color, brightness, speed };
+}
+
+// Asks every host at once what it shows and answers a row per host, in list order,
+// once the last has answered or timed out; with no hosts listed, no rows.
+// readHostsStatus() -> { hosts: [{ name: 'LEDwall', value: '1~128~maze~1', unanswered: false }] }
+async function readHostsStatus() {
+    const rowReads = LED_HOSTS.map(host => readHostRow(host));
+    const hostRows = await Promise.all(rowReads);
+    return { hosts: hostRows };
+}
+
+// The hosts' status read in flight or settled within HOSTS_STATUS_REUSE_MS, or a new
+// one; any LED command drops the one held (forgetHostsStatus()).
+function sharedHostsStatusRead() {
+    return sharedHostsStatus.read(HOSTS_STATUS_KEY, readHostsStatus);
 }
 
 // Asks every host for the brightness and speed at once and answers with the first
@@ -284,7 +311,9 @@ async function setNamedHostLevel(hosts, hostName, levelRoute, level) {
         return `invalid level ${level}`;
     }
     const kind = routeKind(levelRoute);
-    const answered = await laneFor(host).send(kind, levelRoute, level);
+    const levelSend = laneFor(host).send(kind, levelRoute, level);
+    forgetHostsStatus([levelSend]);
+    const answered = await levelSend;
     if (answered) {
         return "OK";
     }
@@ -355,8 +384,9 @@ function registerLedRoutes(app) {
         });
     });
     registerHostsRoute(app, 'levels', hosts => readLevel(hosts));
-    // the host list is answered even when it is empty
+    // the host list is answered even when it is empty, and so is the hosts' status
     registerCommandRoute(app, '/api/leds/hosts', () => LED_HOSTS);
+    registerCommandRoute(app, '/api/leds/hosts/status', () => sharedHostsStatusRead());
     registerHostsRoute(app, 'hosts/:name/status', (hosts, request) => {
         return readNamedHostStatus(hosts, request.params.name);
     });

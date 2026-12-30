@@ -8,7 +8,7 @@ import { classDisplay, cleanString, splitMenuData, isNumeric, splitByDelimiter,
   sendCmd, makeElement, setSpinner, menuRow,
   indicator, requestThrottle, newestLevelSender, dropdownButtonTemplate, addThumbIcon,
   dropdownRefreshesStatus, buttonRefreshesStatus, rowSkipsStatusRefresh,
-  STATUS_NO_REFRESH_CLASS,
+  STATUS_NO_REFRESH_CLASS, statusScopeOf,
   isOfflineReply, statusIcon, statusIconState, showStatusIcon } from './utils.js';
 import { reportException, reportNotConnected, logError } from './error.js';
 import { LED_EFFECTS, RELAX_SOUNDS } from './opts.js';
@@ -33,7 +33,8 @@ const MENU_HOOKS = {
   openPixels: null,
   // (settingName) => { get(), set(on) } for a 'chk' row, or undefined
   browserSetting: null,
-  // () => void: something was picked that has the room's status read again soon
+  // (scope) => void: something was picked that has a status read again soon: the
+  // status of that status scope ('room', 'pixels'), or every status for a null scope
   onStatusPick: null
 };
 
@@ -71,17 +72,19 @@ function pickRefreshesStatus(element) {
   return dropdownRefreshesStatus(rowElement);
 }
 
-// Tells the page (the onStatusPick hook) of a pick that has the room's status read again
-// soon: pickRefreshesStatus() says which. element is what was picked or anything in it.
-// The page calls it with every click's target, before the click closes the menus, and
-// the rows that act on something other than a click call it themselves (a switch
-// flipped, a slider let go).
+// Tells the page (the onStatusPick hook) of a pick that has a status read again soon:
+// pickRefreshesStatus() says which picks, and the status scope the pick is in
+// (statusScopeOf()) which status, a pick outside every scope (a scene's) having them all
+// read. element is what was picked or anything in it. The page calls it with every
+// click's target, before the click closes the menus, and the rows that act on something
+// other than a click call it themselves (a switch flipped, a slider let go).
 // reportStatusPick(event.target)
 export function reportStatusPick(element) {
   if (!pickRefreshesStatus(element)) {
     return;
   }
-  callMenuHook('onStatusPick');
+  const pickScope = statusScopeOf(element);
+  callMenuHook('onStatusPick', pickScope);
 }
 
 //// menu request token ////
@@ -294,7 +297,7 @@ export const SLIDER_ICONS = {
   }
 };
 
-// The Pixels sliders, in the Control menu and in the Pixels window (pixels.js): their
+// The Pixels sliders, in the Control menu and in the Pixels window (pixelsctrl.js): their
 // label for screen readers, the LED route their level is sent to (/api/leds/<command>?value=<0-255>),
 // and their thumb's icons. The speed runs from the slowest at its left end up to real speed at its right
 // end, where it starts (SPEED_LEVEL_REAL in rpi/effects/effectspeed.h).
@@ -427,10 +430,14 @@ export async function sendLeds(command, value = '') {
   return reply;
 }
 
-// LED effects menu: a row plays its effect; TextScroll opens the scroller
+// LED effects menu: a row plays its effect; TextScroll opens the scroller, so its row
+// is left out of the status refresh (the scroller's Send plays it)
 function buildLedEffectRow(row) {
   if (row.value == 'shuffle') {
     row.element.appendChild(makeElement('i', 'fad fa-random'));
+  }
+  if (row.value == 'textscroll') {
+    row.element.classList.add(STATUS_NO_REFRESH_CLASS);
   }
   row.element.addEventListener("click", function() {
     if (row.value == 'textscroll') {
@@ -441,8 +448,10 @@ function buildLedEffectRow(row) {
   });
 }
 
-// Pixels Control menu's More... row, which opens the Pixels window
+// Pixels Control menu's More... row, which opens the Pixels window and so is left out of
+// the status refresh
 function buildPixelsMoreRow(row) {
+  row.element.classList.add(STATUS_NO_REFRESH_CLASS);
   row.element.appendChild(makeElement('i', 'fad fa-cog'));
   row.element.addEventListener("click", function() {
     callMenuHook('openPixels');
@@ -614,6 +623,8 @@ const SLIDER_WHILE_ON_CLASS = 'slider-while-on';
 // Slider row, at the first field's level, its thumb showing the bulbs, or a Pixels
 // slider's own icons. Sends while dragged, throttled, and once more on release so the
 // last one lands. A 'slideron' row is taken out when its menu's switch is turned off.
+// The Pixels' sliders are left out of the status refresh, as no brightness or speed
+// turns the pixels on or off: a brightness of 0 is the pixels' least light.
 function buildSliderRow(row) {
   const slider = document.createElement('input');
   slider.classList.add("slider-wide");
@@ -633,6 +644,9 @@ function buildSliderRow(row) {
   const pixelsSlider = PIXELS_SLIDER_ROWS[row.type];
   if (pixelsSlider) {
     thumbIcons = pixelsSlider.icons;
+  }
+  if (pixelsSlider) {
+    row.element.classList.add(STATUS_NO_REFRESH_CLASS);
   }
   addThumbIcon(row.element, slider, thumbIcons);
 }

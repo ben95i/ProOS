@@ -45,7 +45,7 @@ const PIXELS_NOT_ACTIVE = 'Not active';
 // an effect missing from the effects file
 const PIXELS_EFFECT_FALLBACK = 'Effect';
 const PIXELS_LINK_ICON = 'fad fa-external-link-alt';
-// the window's two buttons (widened in pixels.css)
+// the window's two buttons (widened in pixelsctrl.css)
 const PIXELS_BUTTON_CLASS = 'button_left_txtwin';
 
 // a host's box while its status is read, and once it did not answer
