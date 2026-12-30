@@ -12,7 +12,7 @@ import { installWindowStack } from './core/windows.js';
 import { LED_PI, SITE_NAME, PAGE_NAME, HOME_PAGE_URL, EXT_PAGES } from './core/opts.js';
 import { configureMenus, removeDropdowns, openDropdown, drawMenu,
   destroyActiveSwitches, beginMenuRequest, menuRequestCurrent,
-  showLedEffectMenu, showPowerMenu, sendLeds, SLIDER_ICONS, reportStatusPick } from './core/dropdowns.js';
+  showLedEffectMenu, showPixelsControlMenu, SLIDER_ICONS, reportStatusPick } from './core/dropdowns.js';
 import { textScrollTemplate, openTextScroll } from './apps/txtscroll.js';
 import { LIVING_ROOM_CONFIG } from './rooms/livingrm.js';
 import { BEDROOM_CONFIG } from './rooms/bedrm.js';
@@ -283,7 +283,7 @@ function preloadFeatureWindows() {
   }
 }
 
-// opens the Pixels window: the More... row of the Control menu
+// opens the Pixels window: the More... row of the Controls menu
 async function openPixelsWindow() {
   const pixelsModule = await loadPixels();
   if (pixelsModule) {
@@ -599,9 +599,10 @@ registerListeners({
 // server-only room group. The Pixels group and the room group are a status scope each,
 // so each status paints its own buttons' status icons (pixelstatus.js, roomstate.js).
 // The Pixels buttons show what every LED host's pixels show: Picker a green dot while
-// any shows a colour, Controls a dot green while any shows an effect (running or
-// paused), black while every host is off and red when a host cannot be read, Effects
-// a play while any runs an effect.
+// any shows a colour, Controls a dot black while every host is off and red when a
+// host cannot be read, Effects a play while any runs an effect and a green dot while
+// any shows a paused one. The Controls' and the Effects' menus are drawn as they
+// open, from what the hosts do then (dropdowns.js).
 function mainGridTemplate(f) {
   if (!f.isLedCapable) return '';
   return `
@@ -624,15 +625,14 @@ function mainGridTemplate(f) {
         textId: 'fc_leds-text',
         spinnerId: 'fc_leds-spinner',
         menuId: 'fc_leds-menu',
-        statusIds: [PIXELS_STATUS_IDS.lit],
-        menuContent: `
-          <a id="btn-cmd-leds-off"> Off<i class="fad fa-toggle-off"></i></a>
-          <a id="btn-cmd-leds-pause"> Pause<i class="fad fa-pause"></i></a>`
+        statusIds: [PIXELS_STATUS_IDS.lit]
       })}
       ${dropdownButtonTemplate({
         buttonId: 'btn-ledeffectmenu',
         icon: 'fad fa-film',
         label: 'Effects',
+        textId: 'ledeffectmenu-text',
+        spinnerId: 'ledeffectmenu-spinner',
         menuId: 'ledeffectmenu',
         menuClass: 'dd-button',
         statusIds: [PIXELS_STATUS_IDS.effects],
@@ -650,9 +650,7 @@ function mainGridTemplate(f) {
 registerListeners({
   'btn-ledeffectmenu':     () => showLedEffectMenu(),
   'btn-ledcolorprompt':    () => openPixelColors(),
-  'btn-power-fc_leds':     () => showPowerMenu('leds', 'fc_leds'),
-  'btn-cmd-leds-off':      () => sendLeds('stop'),
-  'btn-cmd-leds-pause':    () => sendLeds('pause')
+  'btn-power-fc_leds':     () => showPixelsControlMenu()
 });
 
 // the Picker button: the colour prompt for the LED pixels; each colour sent has the

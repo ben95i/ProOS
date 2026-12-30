@@ -26,7 +26,7 @@ export const EXT_PAGES = {
   youtube: 'youtube.com'
 };
 
-// The Pixels group's Animated menu, in menu order, one [command, name] per effect: the
+// The Pixels group's Effects menu, in menu order, one [command, name] per effect: the
 // command sent to the LED hosts and the name shown in the menu and the Pixels window.
 // Every command is a video in rpi/effects/videos or an effect program run by
 // rpi/ledparser.js; shuffle is picked on the server and textscroll opens the scroller.

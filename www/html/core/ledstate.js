@@ -1,13 +1,18 @@
 // Automate - LED state: what a set of LEDs that plays effects and shows colours is
 // doing, and the marks it earns. The API answers it in one form for the bedroom's
 // ambient lights and for each LED host (nodeapi/ledstate.js), lit~level~shown~running,
-// so the bedroom's Ambient menu (rooms/bedrm.js) and the Pixels buttons' status icons
-// (apps/pixelstatus.js) read it here and mark what it shows by the same rules:
+// so the bedroom's Ambient menu (rooms/bedrm.js), the Pixels' menus (core/dropdowns.js)
+// and the Pixels buttons' status icons (apps/pixelstatus.js) read it here and mark
+// what it shows by the same rules:
 //   an effect running            -> playing (a green play)
 //   an effect paused, still lit  -> paused (a green dot)
 //   a colour shown, lit          -> the colour picker's mark
 // ledState('1~233~bed_leds_au~1')
 //   -> { lit: true, level: '233', shown: 'bed_leds_au', running: true }
+// The Pixels are several sets of LEDs, one per LED host, read together with one
+// request (LED_HOSTS_ROUTE): ledHostRows() and ledHostReadings() read its answer,
+// ledStatesTogether() says what the hosts do between them, and ledStateInSync()
+// whether they all do the same.
 
 import { replyFields, isNumeric } from './utils.js';
 
@@ -22,6 +27,23 @@ const LED_SHOWN_NOTHING = '0';
 export const LED_EFFECT_PLAYING = 'playing';
 export const LED_EFFECT_PAUSED = 'paused';
 export const LED_EFFECT_NONE = 'none';
+
+// The state a menu is drawn from when the LEDs' own cannot be read: it cannot tell
+// what they do, so they count as lit with an effect running (Off and Pause are both
+// offered), with no effect named (no row is marked) and no brightness (no slider).
+export const LED_STATE_UNKNOWN = {
+  lit: true,
+  level: null,
+  shown: '',
+  running: true
+};
+
+// The LED hosts' status, what every host's pixels show, on one request
+// (nodeapi/ledstatus.js): /api/leds/hosts/status
+//   -> { hosts: [{ name: 'LEDwall', value: '1~128~maze~1', speed: 255, unanswered: false },
+//                { name: 'Kitchen', value: 'No answer from Kitchen', unanswered: true }] }
+export const LED_HOSTS_ROUTE = 'leds/hosts';
+export const LED_HOSTS_STATUS_COMMAND = 'status';
 
 // The LED state from the API's answer, or null for an answer that is not one (an
 // error's text, a failed request): lit is whether any LED is lit, level the
@@ -80,4 +102,94 @@ export function ledEffectMark(state) {
 // ledsShowColor({ lit: true, level: '120', shown: 'c', running: false }) -> true
 export function ledsShowColor(state) {
   return state.lit && state.shown === LED_SHOWN_COLOR;
+}
+
+// The host rows of the LED hosts' status as the API answered it, or null for an
+// answer that holds no host list (a failed request, an error's text).
+// ledHostRows({ hosts: [{ name: 'LEDwall', value: '1~128~maze~1', … }] }) -> [{ name: 'LEDwall', … }]
+// ledHostRows(null) -> null
+export function ledHostRows(reply) {
+  const holdsHostList = reply !== null && typeof reply === 'object' && Array.isArray(reply.hosts);
+  if (!holdsHostList) {
+    return null;
+  }
+  return reply.hosts;
+}
+
+// The LED hosts' rows told apart: the hosts that gave an LED state, each with its
+// state and its speed (0-255, or null from a host that gives none), and the rows of
+// the hosts that gave none, as they came.
+// ledHostReadings([{ name: 'LEDwall', value: '1~128~maze~1', speed: 255, unanswered: false },
+//                  { name: 'Kitchen', value: 'No answer from Kitchen', unanswered: true }])
+//   -> { answeredHosts: [{ name: 'LEDwall', state: { lit: true, level: '128', shown: 'maze', running: true }, speed: 255 }],
+//        failedHosts: [{ name: 'Kitchen', value: 'No answer from Kitchen', unanswered: true }] }
+export function ledHostReadings(hostRows) {
+  const answeredHosts = [];
+  const failedHosts = [];
+  hostRows.forEach(hostRow => {
+    const state = ledState(hostRow.value);
+    if (state === null) {
+      failedHosts.push(hostRow);
+      return;
+    }
+    let speed = null;
+    if (Number.isInteger(hostRow.speed)) {
+      speed = hostRow.speed;
+    }
+    answeredHosts.push({
+      name: hostRow.name,
+      state: state,
+      speed: speed
+    });
+  });
+  return {
+    answeredHosts: answeredHosts,
+    failedHosts: failedHosts
+  };
+}
+
+// Several sets of LEDs as one, for what is offered for them all at once (Off, Pause):
+// lit while any of them is lit and running while any runs an effect, with no
+// brightness and no effect named, as each has its own.
+// ledStatesTogether([{ lit: true, shown: 'maze', running: true, … }, { lit: false, shown: '0', running: false, … }])
+//   -> { lit: true, level: null, shown: '', running: true }
+export function ledStatesTogether(states) {
+  const anyLit = states.some(state => state.lit);
+  const anyRunning = states.some(state => state.running);
+  return {
+    lit: anyLit,
+    level: null,
+    shown: '',
+    running: anyRunning
+  };
+}
+
+// The one state that stands for several sets of LEDs while they are in sync: all
+// running the same effect, all paused on the same effect, or none showing an effect
+// (off, or a colour). Null while they differ, or with no state at all, so nothing is
+// marked that only some of them do.
+// ledStateInSync([{ lit: true, shown: 'maze', running: true, … }, { lit: true, shown: 'maze', running: true, … }])
+//   -> the first state
+// ledStateInSync([{ lit: true, shown: 'maze', running: true, … }, { lit: true, shown: 'c', running: false, … }])
+//   -> null
+export function ledStateInSync(states) {
+  if (states.length === 0) {
+    return null;
+  }
+  const firstState = states[0];
+  const firstMark = ledEffectMark(firstState);
+  const allAlike = states.every(state => {
+    const effectMark = ledEffectMark(state);
+    if (effectMark !== firstMark) {
+      return false;
+    }
+    if (effectMark === LED_EFFECT_NONE) {
+      return true;
+    }
+    return state.shown === firstState.shown;
+  });
+  if (!allAlike) {
+    return null;
+  }
+  return firstState;
 }

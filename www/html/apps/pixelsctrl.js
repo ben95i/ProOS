@@ -15,7 +15,7 @@ import { LED_EFFECTS } from '../core/opts.js';
 //   /api/leds/hosts -> [{ url: 'http://192.168.1.12:80', name: 'LEDwall' }]
 const PIXELS_ROUTE = 'leds';
 const PIXELS_LIST_CMD = 'hosts';
-// effect -> its name in the Animated menu: 'maze' => 'Maze'
+// effect -> its name in the Effects menu: 'maze' => 'Maze'
 const PIXELS_EFFECT_NAMES = new Map(LED_EFFECTS);
 
 // One host's routes, below /api/leds/hosts/<name>/:
@@ -65,7 +65,7 @@ const PIXELS_LEVEL_STEP = 1;
 
 // Each host's sliders, in box order: the status field it shows, the host's route that
 // sets it (<setCommand>?value=<level>), and where it rests while the host gives no level. Labels and
-// thumb icons are the Control menu's (PIXELS_SLIDERS in dropdowns.js).
+// thumb icons are the Controls menu's (PIXELS_SLIDERS in dropdowns.js).
 const PIXELS_LEVELS = [
   {
     key: 'brightness',

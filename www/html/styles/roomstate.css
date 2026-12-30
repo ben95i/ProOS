@@ -88,7 +88,8 @@
 /* An icon's kind (statusKind, STATUS_ICON_KINDS in utils.js) is made of the two parts
    below, each a class:
      playback  plays, blank while off   a player's (the Relax sounds), and the Pixels'
-                                        Effects, a play only while an effect runs
+                                        Effects: the play while an effect runs and
+                                        the green dot while one is paused
      leds      plays                    a set of LEDs' (the bedroom's Ambient): the play
                                         while an effect runs, the green dot while lit
                                         with none running, the black dot while off

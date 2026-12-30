@@ -3,11 +3,10 @@
 
 import { registerListeners, sendCmd, requestThrottle, promptWindow,
   onButtons, gridButtonTemplate, closeButtonTemplate, windowTitleTemplate,
-  onDemandModule, menuRow, indicator } from '../core/utils.js';
-import { ledState, ledsAreOn, ledEffectMark, ledsShowColor,
-  LED_EFFECT_PLAYING, LED_EFFECT_PAUSED, LED_EFFECT_NONE } from '../core/ledstate.js';
-import { spinnerIds, showRelaxMenu, RELAX_STATUS_ID, openDeviceMenu, inputMenuRows,
-  menuErrorRow, showInputMenu, removeDropdowns, INPUT_ICONS, PLAYING_INDICATOR,
+  onDemandModule, menuRow } from '../core/utils.js';
+import { ledState, ledsShowColor, LED_STATE_UNKNOWN } from '../core/ledstate.js';
+import { spinnerIds, showRelaxMenu, RELAX_STATUS_ID, openDeviceMenu, ledPowerRows,
+  ledEffectIndicator, menuErrorRow, showInputMenu, removeDropdowns, INPUT_ICONS,
   COLOR_PICKER_ROW } from '../core/dropdowns.js';
 import { roomGridTemplate, registerRoomGrid } from './roomgrid.js';
 
@@ -75,8 +74,12 @@ const BEDROOM_AMP_OFF_CODE = 0;
 // The ambient lights: bed_leds is the command that reads their state and, with _set,
 // sets their brightness, and names their menu and its button's spinner
 const BED_LEDS_MENU = 'bed_leds';
-const BED_LEDS_OFF = 'bed_leds_off';
-const BED_LEDS_PAUSE = 'bed_leds_pause';
+// the commands the Ambient menu's Off and Pause rows send (ledPowerRows())
+const BED_LEDS_POWER_COMMANDS = {
+  route: BED_ROUTE,
+  off: 'bed_leds_off',
+  pause: 'bed_leds_pause'
+};
 // the Ambient menu's Picker row, which openBedColors() is registered for
 const BED_LEDS_PICKER_ID = 'bed_leds-colorprompt';
 
@@ -95,20 +98,6 @@ const AMBIENT_EFFECTS = [
 // the Picker row's first field, 1 while the lights show a colour (COLOR_PICKER_ROW)
 const AMBIENT_PICKER_ACTIVE = '1';
 const AMBIENT_PICKER_IDLE = '0';
-// The indicator of the effect the lights show, by its mark (ledEffectMark()): a green
-// play while it runs, a green dot while it is paused with the lights still lit
-const AMBIENT_EFFECT_INDICATORS = {
-  [LED_EFFECT_PLAYING]: PLAYING_INDICATOR,
-  [LED_EFFECT_PAUSED]: indicator(true)
-};
-// The state the menu is drawn from when the lights' own cannot be read: it cannot tell
-// what they do, so it offers Off and Pause, marks no row, and leaves the slider out.
-const AMBIENT_STATE_UNKNOWN = {
-  lit: true,
-  level: null,
-  shown: '',
-  running: true
-};
 const BEDROOM_INPUT_MENU = 'brinpmenu';
 const BEDROOM_INPUT_SPINNER = 'ampinp';
 
@@ -230,44 +219,26 @@ registerListeners({
   [BED_LEDS_PICKER_ID]: () => openBedColors()
 });
 
-// The effects as inputMenuRows() takes its choices, each selected while the lights'
-// state names its command: -> [{ code: 'bed_leds_rb', cmd: 'bed_leds_rb', label: 'Rainbow' }, ...]
-function ambientEffectChoices() {
-  return AMBIENT_EFFECTS.map(([effectCommand, effectName]) => {
-    return {
-      code: effectCommand,
-      cmd: effectCommand,
-      label: effectName
-    };
-  });
-}
-
 // The effects' rows, each starting its effect, with the indicator of what the lights do
-// (ledEffectMark()): a green play on the effect that is running, a green dot on one
-// paused with the lights still lit, and a black dot on every other.
+// (ledEffectIndicator() in dropdowns.js, shared with the Pixels' Effects menu): a
+// green play on the effect that is running, a green dot on one paused with the lights
+// still lit, and a black dot on every other.
 function ambientEffectRows(state) {
-  const effectChoices = ambientEffectChoices();
-  const effectMark = ledEffectMark(state);
-  if (effectMark === LED_EFFECT_NONE) {
-    // no effect shown, or nothing lit: no effect is marked
-    return inputMenuRows(BED_ROUTE, '', effectChoices);
-  }
-  const shownIndicator = AMBIENT_EFFECT_INDICATORS[effectMark];
-  return inputMenuRows(BED_ROUTE, state.shown, effectChoices, shownIndicator);
+  let rows = '';
+  AMBIENT_EFFECTS.forEach(([effectCommand, effectName]) => {
+    const rowIndicator = ledEffectIndicator(state, effectCommand);
+    rows += menuRow(`cmd~${BED_ROUTE}~${effectCommand}`, rowIndicator, effectName);
+  });
+  return rows;
 }
 
 // The Ambient menu's rows for an LED state (ledState() in ledstate.js): Off while
-// the lights are on (lit, or an effect running through a dark frame), Pause while an
-// effect is running, the brightness slider, kept lit or off, the Picker, its palette
-// green while the lights show a colour, and the effects.
+// the lights are on and Pause while an effect is running (ledPowerRows() in
+// dropdowns.js, shared with the Pixels' Controls menu), the brightness slider, kept
+// lit or off, the Picker, its palette green while the lights show a colour, and the
+// effects.
 function ambientMenuRows(state) {
-  let rows = '';
-  if (ledsAreOn(state)) {
-    rows += menuRow(`cmd~${BED_ROUTE}~${BED_LEDS_OFF}`, 'off', 'Off');
-  }
-  if (state.running) {
-    rows += menuRow(`cmd~${BED_ROUTE}~${BED_LEDS_PAUSE}`, 'pause', 'Pause');
-  }
+  let rows = ledPowerRows(state, BED_LEDS_POWER_COMMANDS);
   if (state.level !== null) {
     rows += menuRow(`${state.level}~${BED_ROUTE}~${BED_LEDS_MENU}`, 'slider', '');
   }
@@ -284,7 +255,8 @@ function ambientMenuRows(state) {
 // and checked (nodeapi/bedrm.js, decodeLightsState()), and every row is drawn from it;
 // shown is the command of the effect selected (AMBIENT_EFFECTS), or the field for a
 // colour or for nothing. An answer that is no state shows Error over the rows of
-// AMBIENT_STATE_UNKNOWN, so the lights can still be turned off or given an effect.
+// LED_STATE_UNKNOWN (Off, Pause, the Picker and the effects, unmarked, with no slider),
+// so the lights can still be turned off or given an effect.
 function showAmbientMenu() {
   openDeviceMenu({
     menu: `${BED_LEDS_MENU}-menu`,
@@ -294,7 +266,7 @@ function showAmbientMenu() {
     build: (reply) => {
       const state = ledState(reply);
       if (state === null) {
-        return menuErrorRow(BED_LEDS_MENU) + ambientMenuRows(AMBIENT_STATE_UNKNOWN);
+        return menuErrorRow(BED_LEDS_MENU) + ambientMenuRows(LED_STATE_UNKNOWN);
       }
       return ambientMenuRows(state);
     }

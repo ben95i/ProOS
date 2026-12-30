@@ -11,10 +11,10 @@
 //   /api/leds/color?value=<RRGGBB>     shows a colour; answers "OK" at once
 //   /api/leds/brightness?value=<0-255> the brightness; answers "OK" at once
 //   /api/leds/speed?value=<0-255>      the effect speed, 255 real speed; "OK" at once
-//   /api/leds/levels                   the first host's "<brightness>~<speed>": "175~255"
-//   /api/leds/hosts/status             what every host shows, for the Pixels buttons'
-//                                      status icons (ledstatus.js), on one request:
-//                                      { hosts: [{ name, value, unanswered }] }
+//   /api/leds/hosts/status             what every host shows, with its brightness and
+//                                      speed, for the Pixels buttons' status icons and
+//                                      the Pixels menus (ledstatus.js), on one request:
+//                                      { hosts: [{ name, value, speed, unanswered }] }
 // and, for the Pixels window, the hosts one at a time:
 //   /api/leds/hosts                    [{ url: 'http://192.168.1.12:80', name: 'LEDwall' }]
 //   /api/leds/hosts/<name>/status      { effect, state, color, brightness, speed }, or
@@ -28,8 +28,8 @@ const { checkedHostStatus, answeredHostRow, failedHostRow } = require('./ledstat
 
 // Every other device call in the API gives up after 3 s as well.
 const SEND_TIMEOUT = 3000; // in (ms)
-// How long the Control menu waits for the first host to report its level.
-const LEVEL_READ_TIMEOUT = 1500; // in (ms)
+// How long a host has to answer with its status.
+const STATUS_READ_TIMEOUT = 1500; // in (ms)
 // How long a command waits on the hosts before the page is answered. A host still
 // busy after it is reported as not answering, and its command carries on in the
 // background.
@@ -49,9 +49,6 @@ const SPEED_ROUTE = "speed";
 const COLOR_ROUTE = "color";
 
 const LEVEL_PATTERN = /^\d+$/;
-// the Control menu's levels from one host: "175~255" (brightness~speed), or "175"
-// from a Pi that gives no speed
-const CONTROL_LEVELS_PATTERN = /^\d+(~\d*)?$/;
 
 // One send queue per host, kept for the life of the API, by host URL.
 const hostLanes = new Map();
@@ -204,29 +201,16 @@ async function sendToAllHosts(hosts, route, value) {
     return `${NO_ANSWER_PREFIX} ${silentNames}`;
 }
 
-// Asks one host for its brightness and speed and answers them as text,
-// "<brightness>~<speed>", each "0" to "255": "175~255". Throws when the host does
-// not answer with a brightness within LEVEL_READ_TIMEOUT.
-async function readHostLevel(host) {
-    const url = hostRouteURL(host, 'levels');
-    const response = await fetch(url, { signal: AbortSignal.timeout(LEVEL_READ_TIMEOUT) });
-    const levels = (await response.text()).replace(/[\\"]/g, "").trim();
-    if (!response.ok || !CONTROL_LEVELS_PATTERN.test(levels)) {
-        throw new Error(`${host.name} answered ${levels}`);
-    }
-    return levels;
-}
-
 // Asks one host what it is showing, how bright and how fast, and answers it
 // checked (checkedHostStatus() in ledstatus.js), so only these values ever reach the
 // page:
 //   { effect: "maze", state: "active", color: null, brightness: 128, speed: 255 }
 // effect and color are null where they do not apply, and speed is null from a Pi
 // that gives none. Throws when the host does not answer with a status and a
-// brightness within LEVEL_READ_TIMEOUT.
+// brightness within STATUS_READ_TIMEOUT.
 async function readHostStatus(host) {
     const url = hostRouteURL(host, 'status');
-    const response = await fetch(url, { signal: AbortSignal.timeout(LEVEL_READ_TIMEOUT) });
+    const response = await fetch(url, { signal: AbortSignal.timeout(STATUS_READ_TIMEOUT) });
     const status = await response.json();
     const hostStatus = checkedHostStatus(status);
     if (!response.ok || hostStatus === null) {
@@ -235,10 +219,10 @@ async function readHostStatus(host) {
     return hostStatus;
 }
 
-// Reads one host's row of the hosts' status (ledstatus.js): its LED state, or, when
-// it does not answer with a status, that it did not, which the page reads again
-// before it shows a failure.
-// readHostRow(host) -> { name: 'LEDwall', value: '1~128~maze~1', unanswered: false }
+// Reads one host's row of the hosts' status (ledstatus.js): its LED state and its
+// speed, or, when it does not answer with a status, that it did not, which the page
+// reads again before it shows a failure.
+// readHostRow(host) -> { name: 'LEDwall', value: '1~128~maze~1', speed: 255, unanswered: false }
 async function readHostRow(host) {
     try {
         const hostStatus = await readHostStatus(host);
@@ -250,7 +234,7 @@ async function readHostRow(host) {
 
 // Asks every host at once what it shows and answers a row per host, in list order,
 // once the last has answered or timed out; with no hosts listed, no rows.
-// readHostsStatus() -> { hosts: [{ name: 'LEDwall', value: '1~128~maze~1', unanswered: false }] }
+// readHostsStatus() -> { hosts: [{ name: 'LEDwall', value: '1~128~maze~1', speed: 255, unanswered: false }] }
 async function readHostsStatus() {
     const rowReads = LED_HOSTS.map(host => readHostRow(host));
     const hostRows = await Promise.all(rowReads);
@@ -261,17 +245,6 @@ async function readHostsStatus() {
 // one; any LED command drops the one held (forgetHostsStatus()).
 function sharedHostsStatusRead() {
     return sharedHostsStatus.read(HOSTS_STATUS_KEY, readHostsStatus);
-}
-
-// Asks every host for the brightness and speed at once and answers with the first
-// levels that come back, "175~255", so one host that is off does not hold up the menu.
-async function readLevel(hosts) {
-    const reads = hosts.map(host => readHostLevel(host));
-    try {
-        return await Promise.any(reads);
-    } catch (error) {
-        return "no LED host answered";
-    }
 }
 
 // The host named hostName, or null: findHost(hosts, 'LEDwall')
@@ -299,7 +272,7 @@ async function readNamedHostStatus(hosts, hostName) {
 }
 
 // Sets the brightness or the speed of the one host named hostName, through the
-// host's own queue as the same kind the Control menu's slider sends, so the two
+// host's own queue as the same kind the Controls menu's slider sends, so the two
 // never race on one host.
 // setNamedHostLevel(hosts, 'LEDwall', 'brightness', '120') -> "OK" once LEDwall has taken it
 async function setNamedHostLevel(hosts, hostName, levelRoute, level) {
@@ -333,7 +306,7 @@ function pickShuffleRoute() {
 
 // Runs useHosts(hosts) with the LED hosts, answering when there are none, and any
 // failure, as text:
-// withLedHosts(hosts => readLevel(hosts)) -> "175~255", or "no LED hosts in opts.json"
+// withLedHosts(hosts => sendToAllHosts(hosts, 'stop', '')) -> "OK", or "no LED hosts in opts.json"
 async function withLedHosts(useHosts) {
     try {
         const hosts = LED_HOSTS;
@@ -383,7 +356,6 @@ function registerLedRoutes(app) {
             return sendToAllHosts(hosts, route, queryText(request, 'value'));
         });
     });
-    registerHostsRoute(app, 'levels', hosts => readLevel(hosts));
     // the host list is answered even when it is empty, and so is the hosts' status
     registerCommandRoute(app, '/api/leds/hosts', () => LED_HOSTS);
     registerCommandRoute(app, '/api/leds/hosts/status', () => sharedHostsStatusRead());

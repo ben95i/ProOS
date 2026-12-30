@@ -52,9 +52,11 @@ function deviceIconState(device) {
 
 // the change of a device whose reading its icon leaves out: no dot is drawn
 export const DEVICE_CHANGE_BLANK = 'blank';
+// the change of LEDs lit with no effect running: the green dot on an icon that plays
+export const DEVICE_CHANGE_PAUSED = 'paused';
 
 // a device's change that has an icon state of its own, by the same name
-const DEVICE_CHANGES = ['starting', 'paused', DEVICE_CHANGE_BLANK];
+const DEVICE_CHANGES = ['starting', DEVICE_CHANGE_PAUSED, DEVICE_CHANGE_BLANK];
 
 // The quick reads after an item is picked in the menu of a button with a status icon,
 // so the icon shows what the pick did as soon as the device has done it: the seconds

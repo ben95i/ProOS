@@ -12,6 +12,9 @@ import { classDisplay, cleanString, splitMenuData, isNumeric, splitByDelimiter,
   isOfflineReply, statusIcon, statusIconState, showStatusIcon } from './utils.js';
 import { reportException, reportNotConnected, logError } from './error.js';
 import { LED_EFFECTS, RELAX_SOUNDS } from './opts.js';
+import { ledsAreOn, ledEffectMark, ledHostRows, ledHostReadings, ledStatesTogether,
+  ledStateInSync, LED_EFFECT_PLAYING, LED_EFFECT_PAUSED, LED_EFFECT_NONE,
+  LED_STATE_UNKNOWN, LED_HOSTS_ROUTE, LED_HOSTS_STATUS_COMMAND } from './ledstate.js';
 import { subwooferVolumeEnabled, subwooferVolumeMode,
   SUBWOOFER_CLASS } from './volctrl.js';
 import ToggleSwitch, { toggleSwitchCallback } from './switch.js';
@@ -28,7 +31,7 @@ const MENU_HOOKS = {
   onRoomPicked: null,
   // () => void: the TextScroll row of the LED effects menu was picked
   openTextScroll: null,
-  // () => void: the More... row of the Pixels Control menu was picked; server page
+  // () => void: the More... row of the Pixels Controls menu was picked; server page
   // only, and without it the row is left off
   openPixels: null,
   // (settingName) => { get(), set(on) } for a 'chk' row, or undefined
@@ -243,12 +246,14 @@ export function removeDynMenus() {
 //// menu rows ////
 
 // The indicator type of a row whose item is running: a green play in the dot's place
-// and at its size. The Ambient menu's running effect has it (rooms/bedrm.js).
+// and at its size. An LED menu's running effect has it (ledEffectIndicator()).
 export const PLAYING_INDICATOR = 'playind';
+// the indicator type of a row that shows no indicator
+const NO_INDICATOR = 'noind';
 
 // the dot class each indicator type draws
 const INDICATOR_CLASSES = {
-  'noind': '',
+  [NO_INDICATOR]: '',
   'blkind': '',
   'grnind': 'ind_dot_green',
   'ylwind': 'ind_dot_yellow',
@@ -274,7 +279,7 @@ const SLIDER_MAX = 255;
 const SLIDER_STEP = 1;
 
 // A dragged slider sends at most this often; one throttle serves every slider.
-export const SLIDER_MS = 120;
+export const SLIDER_MS = 80;
 
 // The icons a slider's thumb shows (addThumbIcon() in utils.js), the low one on the
 // bottom half of its range and the high one from halfway up, and the off one, if given, at
@@ -297,7 +302,7 @@ export const SLIDER_ICONS = {
   }
 };
 
-// The Pixels sliders, in the Control menu and in the Pixels window (pixelsctrl.js): their
+// The Pixels sliders, in the Controls menu and in the Pixels window (pixelsctrl.js): their
 // label for screen readers, the LED route their level is sent to (/api/leds/<command>?value=<0-255>),
 // and their thumb's icons. The speed runs from the slowest at its left end up to real speed at its right
 // end, where it starts (SPEED_LEVEL_REAL in rpi/effects/effectspeed.h).
@@ -314,7 +319,7 @@ export const PIXELS_SLIDERS = {
     icons: SLIDER_ICONS.speed
   }
 };
-// the Control menu's row type for each Pixels slider
+// the Controls menu's row type for each Pixels slider
 const PIXELS_SLIDER_ROWS = {
   'pixelsbrightness': PIXELS_SLIDERS.brightness,
   'pixelsspeed': PIXELS_SLIDERS.speed
@@ -333,8 +338,12 @@ const throttledSettingSet = requestThrottle((setting, level) => {
 const SETTING_SWITCH_WIDTH = '54px';
 const SETTING_SWITCH_HEIGHT = '26px';
 
-// the Animated menu's id, and the row type of its effects
+// the Pixels' Effects menu's id, and the row type of its effects
 const LED_EFFECT_MENU = 'ledeffectmenu';
+// the effect of LED_EFFECTS that has the server pick one, which no host names as its own
+const LED_SHUFFLE_EFFECT = 'shuffle';
+// the effect of LED_EFFECTS whose row opens the text scroller
+const LED_TEXT_SCROLL_EFFECT = 'textscroll';
 // the bedroom's Relax menu's id, and the row type of its sounds
 const RELAX_MENU = 'relaxmenu';
 // the row type of the Relax menu's Stop row
@@ -430,17 +439,20 @@ export async function sendLeds(command, value = '') {
   return reply;
 }
 
-// LED effects menu: a row plays its effect; TextScroll opens the scroller, so its row
-// is left out of the status refresh (the scroller's Send plays it)
+// LED effects menu: a row plays its effect, and shows the indicator named in its second
+// field (ledEffectMenuRows()); TextScroll opens the scroller, so its row is left out of
+// the status refresh (the scroller's Send plays it).
+// menuRow('maze~playind', LED_EFFECT_MENU, 'Maze')
 function buildLedEffectRow(row) {
-  if (row.value == 'shuffle') {
+  if (row.value == LED_SHUFFLE_EFFECT) {
     row.element.appendChild(makeElement('i', 'fad fa-random'));
   }
-  if (row.value == 'textscroll') {
+  if (row.value == LED_TEXT_SCROLL_EFFECT) {
     row.element.classList.add(STATUS_NO_REFRESH_CLASS);
   }
+  appendIndicator(row.element, row.host, row.label);
   row.element.addEventListener("click", function() {
-    if (row.value == 'textscroll') {
+    if (row.value == LED_TEXT_SCROLL_EFFECT) {
       callMenuHook('openTextScroll');
     } else {
       sendLeds(row.value);
@@ -448,7 +460,7 @@ function buildLedEffectRow(row) {
   });
 }
 
-// Pixels Control menu's More... row, which opens the Pixels window and so is left out of
+// Pixels Controls menu's More... row, which opens the Pixels window and so is left out of
 // the status refresh
 function buildPixelsMoreRow(row) {
   row.element.classList.add(STATUS_NO_REFRESH_CLASS);
@@ -720,17 +732,45 @@ function buildToggleRow(row) {
   App.activeSwitches.push(toggleSwitch);
 }
 
-// 'on', 'off' and 'pause' rows: an icon, and the row's command sent to its host's route on press
+// 'on', 'off' and 'pause' rows: an icon, and the row's command sent to its host's route on
+// press. A command for the Pixels goes to every LED host (sendLeds()), so a host that
+// did not take it is reported.
 function buildActionRow(row) {
   row.element.appendChild(makeElement('i', ACTION_ROW_ICONS[row.type]));
   row.element.addEventListener("click", function() {
+    if (row.host === LED_ROUTE) {
+      sendLeds(row.command);
+      return;
+    }
     sendCmd(row.host, row.command);
   });
 }
 
-// Status row with a dot in the type's colour, or the type's glyph in the dot's place
-// (PLAYING_INDICATOR); any other type is a bare label. A 'cmd' row sends its command,
-// with its value if it has one, when pressed.
+// Draws an indicator at the end of a row: a dot in the type's colour, or the type's
+// glyph in the dot's place (PLAYING_INDICATOR). A type with no indicator (NO_INDICATOR),
+// or one that is no indicator type, draws nothing.
+// appendIndicator(rowElement, 'grnind', 'Maze')
+function appendIndicator(rowElement, indicatorType, rowLabel) {
+  if (!Object.prototype.hasOwnProperty.call(INDICATOR_CLASSES, indicatorType)) {
+    return;
+  }
+  if (indicatorType === NO_INDICATOR) {
+    return;
+  }
+  const indicatorDot = makeElement('span', 'ind_dot');
+  const dotColorClass = INDICATOR_CLASSES[indicatorType];
+  if (dotColorClass !== '') {
+    indicatorDot.classList.add(dotColorClass);
+  }
+  if (Object.prototype.hasOwnProperty.call(INDICATOR_GLYPHS, indicatorType)) {
+    indicatorDot.appendChild(makeElement('i', INDICATOR_GLYPHS[indicatorType]));
+  }
+  indicatorDot.id = "ind-" + rowLabel;
+  rowElement.appendChild(indicatorDot);
+}
+
+// Status row with its type's indicator (appendIndicator()); any other type is a bare
+// label. A 'cmd' row sends its command, with its value if it has one, when pressed.
 function buildStatusRow(row) {
   if (!Object.prototype.hasOwnProperty.call(INDICATOR_CLASSES, row.type)) {
     return;
@@ -740,19 +780,7 @@ function buildStatusRow(row) {
       sendCmd(row.host, row.command, row.commandValue);
     });
   }
-  if (row.type === 'noind') {
-    return;
-  }
-  const indicatorDot = makeElement('span', 'ind_dot');
-  const dotColorClass = INDICATOR_CLASSES[row.type];
-  if (dotColorClass !== '') {
-    indicatorDot.classList.add(dotColorClass);
-  }
-  if (Object.prototype.hasOwnProperty.call(INDICATOR_GLYPHS, row.type)) {
-    indicatorDot.appendChild(makeElement('i', INDICATOR_GLYPHS[row.type]));
-  }
-  indicatorDot.id = "ind-" + row.label;
-  row.element.appendChild(indicatorDot);
+  appendIndicator(row.element, row.type, row.label);
 }
 
 //// rows the device menus share ////
@@ -799,19 +827,166 @@ export function inputMenuRows(target, selectedCode, choices, selectedIndicator =
   return rows;
 }
 
+//// rows the LED menus share ////
+
+// The indicator of the effect an LED state shows, by its mark (ledEffectMark() in
+// ledstate.js): a green play while it runs, a green dot while it is paused with the
+// LEDs still lit
+const LED_EFFECT_INDICATORS = {
+  [LED_EFFECT_PLAYING]: PLAYING_INDICATOR,
+  [LED_EFFECT_PAUSED]: indicator(true)
+};
+
+// The Off and Pause rows every LED menu opens with (the bedroom's Ambient, the Pixels'
+// Controls), from an LED state (ledstate.js): Off only while the LEDs are on (lit, or
+// an effect running through a dark frame) and Pause only while an effect is running.
+// commands names the LEDs' route and the commands the two rows send.
+// ledPowerRows(state, { route: 'bedrm/bed', off: 'bed_leds_off', pause: 'bed_leds_pause' })
+export function ledPowerRows(state, commands) {
+  let rows = '';
+  if (ledsAreOn(state)) {
+    rows += menuRow(`cmd~${commands.route}~${commands.off}`, 'off', 'Off');
+  }
+  if (state.running) {
+    rows += menuRow(`cmd~${commands.route}~${commands.pause}`, 'pause', 'Pause');
+  }
+  return rows;
+}
+
+// The indicator type of an effect's row in an LED menu, from the LED state: a green
+// play on the effect that is running, a green dot on one paused with the LEDs still
+// lit, and a black dot on every other. effect is the name the LEDs' state knows the
+// row's effect by (shown): a command, 'bed_leds_au', or an effect's name, 'maze'.
+// ledEffectIndicator({ lit: true, level: '128', shown: 'maze', running: true }, 'maze') -> 'playind'
+// ledEffectIndicator({ lit: true, level: '128', shown: 'maze', running: true }, 'noise') -> 'blkind'
+export function ledEffectIndicator(state, effect) {
+  const effectMark = ledEffectMark(state);
+  if (effectMark === LED_EFFECT_NONE) {
+    return indicator(false);
+  }
+  if (state.shown !== effect) {
+    return indicator(false);
+  }
+  return LED_EFFECT_INDICATORS[effectMark];
+}
+
 //// device menus ////
 
-// The Pixels group's Animated menu: one row per effect in LED_EFFECTS (opts.js), which
-// plays it, or opens the scroller for TextScroll (buildLedEffectRow).
-export function showLedEffectMenu() {
-  if (!openDropdown(LED_EFFECT_MENU)) {
-    return;
+// What every LED host's pixels do, from the LED hosts' status as the API answered it
+// (ledHostReadings() in ledstate.js), or null for an answer that holds no host list.
+// pixelsReadings({ hosts: [{ name: 'LEDwall', value: '1~128~maze~1', speed: 255, unanswered: false }] })
+//   -> { answeredHosts: [{ name: 'LEDwall', state: {…}, speed: 255 }], failedHosts: [] }
+function pixelsReadings(reply) {
+  const hostRows = ledHostRows(reply);
+  if (hostRows === null) {
+    return null;
   }
-  let menuData = '';
+  return ledHostReadings(hostRows);
+}
+
+// The one LED state the Effects menu marks its rows from: the hosts' own while they
+// are in sync (ledStateInSync()), and null while they differ or any host's state is
+// not known (it gave none, or the read failed), so no row is marked for what only
+// some of the pixels do.
+function pixelsStateInSync(reply) {
+  const readings = pixelsReadings(reply);
+  if (readings === null) {
+    return null;
+  }
+  if (readings.failedHosts.length > 0) {
+    return null;
+  }
+  const ledStates = readings.answeredHosts.map(host => host.state);
+  return ledStateInSync(ledStates);
+}
+
+// The Effects menu's rows, one per effect in LED_EFFECTS (opts.js), each with its
+// indicator from the state the hosts share (ledEffectIndicator()), as the bedroom's
+// Ambient menu marks its effects: a green play on the one running, a green dot on
+// one paused, a black dot on every other. With no shared state (null) no row has an
+// indicator, and Shuffle never has one, as it is no effect of its own.
+function ledEffectMenuRows(syncedState) {
+  let rows = '';
   LED_EFFECTS.forEach(([effectCommand, effectName]) => {
-    menuData += menuRow(effectCommand, LED_EFFECT_MENU, effectName);
+    let rowIndicator = NO_INDICATOR;
+    if (syncedState !== null && effectCommand !== LED_SHUFFLE_EFFECT) {
+      rowIndicator = ledEffectIndicator(syncedState, effectCommand);
+    }
+    rows += menuRow(`${effectCommand}~${rowIndicator}`, LED_EFFECT_MENU, effectName);
   });
-  drawMenu(menuData, LED_EFFECT_MENU);
+  return rows;
+}
+
+// The Pixels group's Effects menu: one row per effect in LED_EFFECTS, which plays it,
+// or opens the scroller for TextScroll (buildLedEffectRow). One request reads what
+// every LED host's pixels do (the LED hosts' status), and the rows are marked from it
+// while the hosts are in sync.
+export function showLedEffectMenu() {
+  openDeviceMenu({
+    menu: LED_EFFECT_MENU,
+    target: LED_HOSTS_ROUTE,
+    cmd: LED_HOSTS_STATUS_COMMAND,
+    build: (reply) => ledEffectMenuRows(pixelsStateInSync(reply))
+  });
+}
+
+// The Pixels' Controls menu: its id's name, the commands its Off and Pause rows send
+// (ledPowerRows()), and its last row's label
+const PIXELS_CONTROL_MENU = 'fc_leds';
+const PIXELS_POWER_COMMANDS = {
+  route: LED_ROUTE,
+  off: 'stop',
+  pause: 'pause'
+};
+const PIXELS_MORE_LABEL = 'More...';
+
+// The Controls menu's Off, Pause and slider rows from what the LED hosts do
+// (pixelsReadings()). Off and Pause go by the hosts together (ledStatesTogether()), a
+// host whose state is not known counting as lit and running, as it may be. The
+// sliders start at the first answered host's brightness and speed (none from a Pi
+// that gives no speed, which leaves its slider off). With no host's state known, an
+// Error row stands over Off and Pause, and there are no sliders.
+function pixelsControlRows(readings) {
+  let answeredHosts = [];
+  let failedHosts = [];
+  if (readings !== null) {
+    answeredHosts = readings.answeredHosts;
+    failedHosts = readings.failedHosts;
+  }
+  if (answeredHosts.length === 0) {
+    return menuErrorRow(PIXELS_CONTROL_MENU) + ledPowerRows(LED_STATE_UNKNOWN, PIXELS_POWER_COMMANDS);
+  }
+  const ledStates = answeredHosts.map(host => host.state);
+  failedHosts.forEach(() => ledStates.push(LED_STATE_UNKNOWN));
+  let rows = ledPowerRows(ledStatesTogether(ledStates), PIXELS_POWER_COMMANDS);
+  const firstHost = answeredHosts[0];
+  const brightnessLevel = firstHost.state.level;
+  rows += menuRow(`${brightnessLevel}~${LED_ROUTE}~${PIXELS_SLIDERS.brightness.command}`, 'pixelsbrightness', '');
+  if (firstHost.speed !== null) {
+    rows += menuRow(`${firstHost.speed}~${LED_ROUTE}~${PIXELS_SLIDERS.speed.command}`, 'pixelsspeed', '');
+  }
+  return rows;
+}
+
+// The Pixels group's Controls menu, drawn from one request, the LED hosts' status: Off
+// while any host's pixels are on and Pause while any runs an effect, as the bedroom's
+// Ambient menu offers them, the brightness slider and under it the speed slider, and
+// on the server More..., which opens the Pixels window. More... is there even when no
+// host answered: the Pixels window shows which are down.
+export function showPixelsControlMenu() {
+  openDeviceMenu({
+    menu: `${PIXELS_CONTROL_MENU}-menu`,
+    spinner: PIXELS_CONTROL_MENU,
+    target: LED_HOSTS_ROUTE,
+    cmd: LED_HOSTS_STATUS_COMMAND,
+    build: (reply) => {
+      let menuData = pixelsControlRows(pixelsReadings(reply));
+      if (MENU_HOOKS.openPixels !== null) {
+        menuData += menuRow(PIXELS_CONTROL_MENU, 'pixelsmore', PIXELS_MORE_LABEL);
+      }
+      return menuData;
+    }
+  });
 }
 
 // The bedroom's Relax menu: one row per sound in RELAX_SOUNDS (opts.js), which plays it
@@ -839,7 +1014,8 @@ export function spinnerIds(name) {
 // Opens a device menu with the button's spinner turning, asks the device for its state
 // and draws the rows build(reply) answers. config: menu, target (the device's route,
 // livingrm/lamp), cmd, build, and optional spinner (the name in spinnerIds(), by default
-// the menu).
+// the menu). build is given a text answer with its line endings stripped, and any
+// other answer (an object, or null for a failed request) as it came.
 export function openDeviceMenu(config) {
   if (!openDropdown(config.menu)) {
     return;
@@ -852,7 +1028,11 @@ export function openDeviceMenu(config) {
   setSpinner(textId, spinnerId, true);
   const token = beginMenuRequest();
   sendCmd(config.target, config.cmd).then((data) => {
-    const menuData = config.build(cleanString(data));
+    let reply = data;
+    if (typeof data === 'string') {
+      reply = cleanString(data);
+    }
+    const menuData = config.build(reply);
     setSpinner(textId, spinnerId, false);
     // another menu opened meanwhile: drawing would wipe its rows
     if (!menuRequestCurrent(token)) {
@@ -902,11 +1082,6 @@ const POWER_CHANGE_ROWS = {
 // answer no level while off, or while it is not known.
 const SLIDER_WHILE_ON_MENUS = ['brpc_dual'];
 
-// the Fadecandy pixels' Control menu, its levels read from /api/leds/levels
-const FADECANDY_MENU = 'fc_leds';
-const FADECANDY_LEVELS_CMD = 'levels';
-const PIXELS_MORE_LABEL = 'More...';
-
 // A power menu's button and dropdown, with the status icons of the devices named in
 // statusIds (none by default). statusRefresh true has a pick in the menu of a button
 // with no status icon read the room's status again all the same:
@@ -934,14 +1109,11 @@ export function powerListeners(target, names) {
 }
 
 // The switch and / or slider rows from the device's answer: state, and the level after
-// it for a dual menu, or for the Pixels the brightness and then the speed (none from a
-// Pi deployed before the speed, which leaves its slider off). '' when there is nothing
-// to draw.
+// it for a dual menu. '' when there is nothing to draw.
 function powerMenuRows(menu, target, state, level) {
   const isDualToggleSlider = menu.endsWith('_dual');
-  const isLedSlider = menu.endsWith('_leds');
   let rows = '';
-  if (!isLedSlider && (state == '1' || state == '0')) {
+  if (state == '1' || state == '0') {
     rows += menuRow(`${state}~${target}~${menu}`, 'toggle', '');
   }
   if (SLIDER_WHILE_ON_MENUS.includes(menu)) {
@@ -952,37 +1124,20 @@ function powerMenuRows(menu, target, state, level) {
   }
   if (isDualToggleSlider) {
     rows += menuRow(`${level}~${target}~${menu}`, 'slider', '');
-    return rows;
   }
-  if (menu === FADECANDY_MENU) {
-    rows += menuRow(`${state}~${LED_ROUTE}~${PIXELS_SLIDERS.brightness.command}`, 'pixelsbrightness', '');
-    if (isNumeric(level)) {
-      rows += menuRow(`${level}~${LED_ROUTE}~${PIXELS_SLIDERS.speed.command}`, 'pixelsspeed', '');
-    }
-    return rows;
-  }
-  if (!isLedSlider) {
-    return rows;
-  }
-  // a standard slider-only LED, 0-255
-  rows += menuRow(`${state}~${target}~${menu}`, 'slider', '');
   return rows;
 }
 
 // Opens a device's power menu: asks the `target` route for the state of `menu` and draws
 // a switch, a slider or both from the answer, or Waking... / Sleeping... for a PC in
-// between. The Pixels' Control menu (FADECANDY_MENU) reads the LED levels.
-// showPowerMenu('livingrm/lamp', 'wl1_dual'); showPowerMenu('leds', 'fc_leds')
+// between.
+// showPowerMenu('livingrm/lamp', 'wl1_dual')
 export function showPowerMenu(target, menu) {
-  let command = menu;
-  if (menu == FADECANDY_MENU) {
-    command = FADECANDY_LEVELS_CMD;
-  }
   openDeviceMenu({
     menu: `${menu}-menu`,
     spinner: menu,
     target: target,
-    cmd: command,
+    cmd: menu,
     build: (reply) => {
       let menuData = '';
       const [state, level] = splitByDelimiter(reply, '~');
@@ -993,10 +1148,6 @@ export function showPowerMenu(target, menu) {
         menuData += menuErrorRow(menu);
       } else {
         menuData += powerMenuRows(menu, target, state, level);
-      }
-      // there even when no host answered: the Pixels window shows which are down
-      if (menu == FADECANDY_MENU && MENU_HOOKS.openPixels !== null) {
-        menuData += menuRow(FADECANDY_MENU, 'pixelsmore', PIXELS_MORE_LABEL);
       }
       return menuData;
     }

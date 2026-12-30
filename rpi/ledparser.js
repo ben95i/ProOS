@@ -14,12 +14,12 @@
 //   /api/leds/brightness?value=<0-255> · /api/leds/speed?value=<0-255>
 //                                      "fc ok", or "fc error"; the speed's 255 is
 //                                      real speed and 0 the slowest
-//   /api/leds/levels                   "<brightness>~<speed>": "175~255"
 //   /api/leds/status                   { effect, state, color, brightness, speed }
-//   /api/leds/hosts/status             what the pixels show, for this Pi's own page's
-//                                      Pixels buttons (ledstatus.js), in the form the
-//                                      server answers every host in, this Pi the one
-//                                      host: { hosts: [{ name, value, unanswered }] }
+//   /api/leds/hosts/status             what the pixels show, with their brightness and
+//                                      speed, for this Pi's own page's Pixels buttons
+//                                      and menus (ledstatus.js), in the form the server
+//                                      answers every host in, this Pi the one host:
+//                                      { hosts: [{ name, value, speed, unanswered }] }
 // The effects Shuffle picks from are the same list the server picks from.
 const os = require('os');
 const { LED_SHUFFLE } = require('./options');
@@ -52,7 +52,7 @@ function logInternalError(functionName, errorMessage, identifier) {
 }
 
 // Asks pixelserver for a route and answers its text, or null when it does not answer:
-// askPixelserver("/levels") -> "175~255"
+// askPixelserver("/status") -> '{"effect":"maze","state":"active", …}'
 // askPixelserver("/play", { name: "maze" }) -> "Binary Effect: maze"
 async function askPixelserver(route, queryValues = null) {
     let requestUrl = `${PIXELSERVER_URL}${route}`;
@@ -111,9 +111,10 @@ async function readLedStatus() {
     }
 }
 
-// This Pi's row of the hosts' status, as the one host: its LED state, or that
-// pixelserver does not answer, which the page reads again before it shows a failure.
-// readHostsStatus() -> { hosts: [{ name: 'ledwall', value: '1~128~maze~1', unanswered: false }] }
+// This Pi's row of the hosts' status, as the one host: its LED state and its speed,
+// or that pixelserver does not answer, which the page reads again before it shows a
+// failure.
+// readHostsStatus() -> { hosts: [{ name: 'ledwall', value: '1~128~maze~1', speed: 255, unanswered: false }] }
 async function readHostsStatus() {
     const hostName = os.hostname();
     const hostStatus = checkedHostStatus(await readLedStatus());
@@ -121,16 +122,6 @@ async function readHostsStatus() {
         return { hosts: [failedHostRow(hostName, PIXELSERVER_DOWN, true)] };
     }
     return { hosts: [answeredHostRow(hostName, hostStatus)] };
-}
-
-// The Control menu's levels, brightness then speed, as text: "175~255", or "~"
-// while pixelserver does not answer.
-async function readControlLevels() {
-    const levelsText = await askPixelserver("/levels");
-    if (levelsText === null) {
-        return "~";
-    }
-    return levelsText.trim();
 }
 
 // The text scroller's settings, sent as URL-safe base64 of "message|color|font|speed"
@@ -198,7 +189,6 @@ function registerLedRoutes(app) {
     registerCommandRoute(app, '/api/leds/speed', request => {
         return setLevel(LEVEL_PARAMETERS.speed, queryText(request, 'value'));
     });
-    registerCommandRoute(app, '/api/leds/levels', () => readControlLevels());
     registerCommandRoute(app, '/api/leds/status', () => readLedStatus());
     registerCommandRoute(app, '/api/leds/hosts/status', () => readHostsStatus());
 }

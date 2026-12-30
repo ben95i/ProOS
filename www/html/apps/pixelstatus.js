@@ -1,28 +1,29 @@
 // Automate - the Pixels buttons' status icons (server + LED Pi): what the pixels of
 // every LED host show, on the Pixels group's three buttons:
-//   Controls  a black dot while every host is off, a green dot while any shows an
-//             effect (running or paused), nothing while the hosts that are on show
-//             only colours (the Picker's dot already says so), and a red dot when
-//             any host's status cannot be read
-//   Effects   a green play while any host runs an effect, and nothing otherwise: a
-//             paused effect already shows on Controls
+//   Controls  a black dot while every host is off, nothing while any host is on
+//             (the Effects' and the Picker's icons say what it shows), and a red
+//             dot when any host's status cannot be read
+//   Effects   a green play while any host runs an effect, a green dot while none
+//             does and any shows a paused effect, and nothing otherwise
 //   Picker    a green dot while any host shows a colour, and nothing otherwise
 // A host that shows something is lit whatever its brightness, as pixelserver's
 // brightness never reaches dark, so the icons go by what each host shows alone.
 // One request, /api/leds/hosts/status, answers a row per LED host with its LED state
 // (nodeapi/ledstatus.js; a Pi answers itself as the one host), read by the rules the
-// bedroom's Ambient menu marks its rows by (core/ledstate.js). The reading, its
-// timing, its retries and its failure reports are the shared status refresher's
-// (core/statusrefresh.js), as the room's status is, so the two are read side by side
-// and neither waits for the other.
+// bedroom's Ambient menu and the Pixels' own menus mark their rows by
+// (core/ledstate.js). The reading, its timing, its retries and its failure reports
+// are the shared status refresher's (core/statusrefresh.js), as the room's status
+// is, so the two are read side by side and neither waits for the other.
 // new PixelsStateManager(); showStatus() reads and re-arms, hideStatus() stops,
 // refreshSoon() reads again shortly after a pick that changes the pixels, destroy()
 // ends the instance.
 
 import { sendCmd, statusIcon, showStatusIcon } from '../core/utils.js';
-import StatusRefresher, { DEVICE_CHANGE_BLANK } from '../core/statusrefresh.js';
-import { ledState, ledEffectMark, ledsShowColor,
-  LED_EFFECT_PLAYING, LED_EFFECT_NONE } from '../core/ledstate.js';
+import StatusRefresher, { DEVICE_CHANGE_BLANK,
+  DEVICE_CHANGE_PAUSED } from '../core/statusrefresh.js';
+import { ledHostRows, ledHostReadings, ledEffectMark, ledsShowColor,
+  LED_EFFECT_PLAYING, LED_EFFECT_PAUSED, LED_HOSTS_ROUTE,
+  LED_HOSTS_STATUS_COMMAND } from '../core/ledstate.js';
 
 // The Pixels' status scope: the Pixels group and the text scroller are drawn with it
 // (statusScopeAttribute()), so this status paints the Pixels buttons' icons alone and a
@@ -37,9 +38,6 @@ export const PIXELS_STATUS_IDS = {
   color: 'pixels-color'
 };
 
-// the hosts' status, /api/leds/hosts/status -> { hosts: [{ name, value, unanswered }] }
-const PIXELS_HOSTS_ROUTE = 'leds/hosts';
-const PIXELS_STATUS_COMMAND = 'status';
 // what is read, for a failure's report
 const PIXELS_STATUS_NAME = 'the pixels status';
 // what the devices are called in a failure's report, when no host's name says more
@@ -63,14 +61,14 @@ function deviceValue(isOn) {
 }
 
 // The Controls button's device: on while any host's pixels are lit, off while none are,
-// and an error when any host gave no LED state. While no host shows an effect, the
-// lit ones showing only colours, its change is blank, so its icon draws no dot: the
-// Picker's icon already shows the colour. The error is named by the hosts that
-// failed, so the report says which, and counts as unanswered (read again before it
-// is shown) when none of them answered.
+// and an error when any host gave no LED state. While it is on its change is blank,
+// so its icon draws no dot: the Effects' and the Picker's icons already show what
+// the lit pixels show, an effect running or paused, or a colour. The error is named
+// by the hosts that failed, so the report says which, and counts as unanswered (read
+// again before it is shown) when none of them answered.
 // litDevice([{ lit: true, shown: 'maze', … }], [])
-//   -> { id: 'pixels-lit', name: 'Pixels', value: '1', status: true, unanswered: false, change: null }
-// litDevice([{ lit: true, shown: 'c', … }], []) -> the same with change: 'blank'
+//   -> { id: 'pixels-lit', name: 'Pixels', value: '1', status: true, unanswered: false, change: 'blank' }
+// litDevice([{ lit: false, shown: '0', … }], []) -> off, with change: null
 // litDevice([], [{ name: 'Kitchen', value: 'No answer from Kitchen', unanswered: true }])
 //   -> { id: 'pixels-lit', name: 'Kitchen', value: 'No answer from Kitchen', status: null, unanswered: true }
 function litDevice(ledStates, failedHosts) {
@@ -87,9 +85,8 @@ function litDevice(ledStates, failedHosts) {
     };
   }
   const anyLit = ledStates.some(state => state.lit);
-  const anyEffect = ledStates.some(state => ledEffectMark(state) !== LED_EFFECT_NONE);
   let litChange = null;
-  if (anyLit && !anyEffect) {
+  if (anyLit) {
     litChange = DEVICE_CHANGE_BLANK;
   }
   return {
@@ -102,18 +99,27 @@ function litDevice(ledStates, failedHosts) {
   };
 }
 
-// The Effects button's device: on (playing) while any host runs an effect, otherwise
-// off. A paused effect counts as off: it shows on the Controls icon.
+// The Effects button's device: on while any host shows an effect, running or paused,
+// otherwise off. While none runs, the ones shown being paused, its change is paused,
+// so its icon draws the green dot in the play's place.
 // effectsDevice([{ lit: true, shown: 'maze', running: true, … }])
-//   -> { id: 'pixels-effects', name: 'Pixels', value: '1', status: true, unanswered: false }
+//   -> { id: 'pixels-effects', name: 'Pixels', value: '1', status: true, unanswered: false, change: null }
+// effectsDevice([{ lit: true, shown: 'maze', running: false, … }]) -> the same with change: 'paused'
 function effectsDevice(ledStates) {
   const anyPlaying = ledStates.some(state => ledEffectMark(state) === LED_EFFECT_PLAYING);
+  const anyPaused = ledStates.some(state => ledEffectMark(state) === LED_EFFECT_PAUSED);
+  const anyEffect = anyPlaying || anyPaused;
+  let effectsChange = null;
+  if (anyPaused && !anyPlaying) {
+    effectsChange = DEVICE_CHANGE_PAUSED;
+  }
   return {
     id: PIXELS_STATUS_IDS.effects,
     name: PIXELS_NAME,
-    value: deviceValue(anyPlaying),
-    status: anyPlaying,
-    unanswered: false
+    value: deviceValue(anyEffect),
+    status: anyEffect,
+    unanswered: false,
+    change: effectsChange
   };
 }
 
@@ -130,21 +136,13 @@ function colorDevice(ledStates) {
 }
 
 // The three buttons' devices from the hosts' rows, as the status refresher paints them
-// (showDevices()). Only the Controls device shows a host that failed; the other two go
-// by the hosts that answered.
+// (showDevices()), the rows told apart by ledHostReadings(). Only the Controls device
+// shows a host that failed; the other two go by the hosts that answered.
 // pixelsDevices([{ name: 'LEDwall', value: '1~128~maze~1', unanswered: false }])
 //   -> [the lit device on, the effects device on, the colour device off]
 function pixelsDevices(hostRows) {
-  const failedHosts = [];
-  const ledStates = [];
-  hostRows.forEach(hostRow => {
-    const state = ledState(hostRow.value);
-    if (state === null) {
-      failedHosts.push(hostRow);
-      return;
-    }
-    ledStates.push(state);
-  });
+  const { answeredHosts, failedHosts } = ledHostReadings(hostRows);
+  const ledStates = answeredHosts.map(host => host.state);
   return [
     litDevice(ledStates, failedHosts),
     effectsDevice(ledStates),
@@ -158,18 +156,18 @@ export default class PixelsStateManager extends StatusRefresher {
     super(PIXELS_STATUS_SCOPE);
   }
 
-  // Reads every host's LED state with one request and answers the reply, or null
-  // when the request failed.
+  // Reads every host's LED state with one request (the LED hosts' status,
+  // core/ledstate.js) and answers the reply, or null when the request failed.
   async readStatus(quietRequest) {
-    return await sendCmd(PIXELS_HOSTS_ROUTE, PIXELS_STATUS_COMMAND, '', { quiet: quietRequest });
+    return await sendCmd(LED_HOSTS_ROUTE, LED_HOSTS_STATUS_COMMAND, '', { quiet: quietRequest });
   }
 
   // Shows a reply on the three buttons' icons; one with no host list is shown as a
   // failed host of its own.
   showReading(reply) {
-    let hostRows = [PIXELS_NO_HOST_LIST];
-    if (reply !== null && typeof reply === 'object' && Array.isArray(reply.hosts)) {
-      hostRows = reply.hosts;
+    let hostRows = ledHostRows(reply);
+    if (hostRows === null) {
+      hostRows = [PIXELS_NO_HOST_LIST];
     }
     this.showDevices(PIXELS_STATUS_NAME, pixelsDevices(hostRows));
   }

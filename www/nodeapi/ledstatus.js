@@ -2,12 +2,14 @@
 //
 // What the server's and a Pi's LED routes share (ledparser.js, rpi/ledparser.js): the
 // check of a status pixelserver gave, and the rows of the route the page's Pixels
-// buttons read their status icons from (html/apps/pixelstatus.js), the same on both:
-//   /api/leds/hosts/status   { hosts: [{ name, value, unanswered }] }
+// buttons read their status icons from (html/apps/pixelstatus.js) and its Pixels menus
+// are drawn from (html/core/dropdowns.js), the same on both:
+//   /api/leds/hosts/status   { hosts: [{ name, value, speed, unanswered }] }
 // one row per LED host; a Pi answers itself as the one host. A host that gave its
-// status has its LED state as its value (ledstate.js, lit~level~shown~running),
-// and one that gave none has the reason, unanswered saying whether it did not answer:
-//   { name: 'LEDwall', value: '1~128~maze~1', unanswered: false }
+// status has its LED state as its value (ledstate.js, lit~level~shown~running, the
+// level its brightness) and its speed (0-255, null from a Pi that gives none), and
+// one that gave none has the reason, unanswered saying whether it did not answer:
+//   { name: 'LEDwall', value: '1~128~maze~1', speed: 255, unanswered: false }
 //   { name: 'Kitchen', value: 'No answer from Kitchen', unanswered: true }
 
 const { LED_SHOWN_COLOR, LED_SHOWN_NOTHING, LED_LEVEL_MAX,
@@ -96,8 +98,10 @@ function hostLedState(hostStatus) {
 }
 
 /**
- * The row of a host that gave its status (checkedHostStatus()):
- * answeredHostRow('LEDwall', status) -> { name: 'LEDwall', value: '1~128~maze~1', unanswered: false }
+ * The row of a host that gave its status (checkedHostStatus()): its LED state, and
+ * its speed for the Controls menu's slider, which the LED state does not hold.
+ * answeredHostRow('LEDwall', status)
+ *   -> { name: 'LEDwall', value: '1~128~maze~1', speed: 255, unanswered: false }
  * @param {string} hostName - the host's name
  * @param {object} hostStatus - its checked status
  * @returns {object}
@@ -106,6 +110,7 @@ function answeredHostRow(hostName, hostStatus) {
     return {
         name: hostName,
         value: hostLedState(hostStatus),
+        speed: hostStatus.speed,
         unanswered: false
     };
 }
