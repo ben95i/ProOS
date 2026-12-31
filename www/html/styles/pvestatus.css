@@ -8,7 +8,7 @@
 #pvestatus__prompt {
   /* room for a bar and a note of two lines under the value */
   --pvestatus-tile-height: 128px;
-  --pvestatus-line-color: #4a4a52;
+  --pvestatus-line-color: var(--grey-line);
   --pvestatus-detail-color: #1d1d22;
 }
 
@@ -258,7 +258,7 @@
 
 .pvestatus__row-name {
   flex: none;
-  color: #c1c1c1;
+  color: var(--grey-text);
   white-space: nowrap;
 }
 
@@ -336,7 +336,7 @@
 }
 
 .pvestatus__chip-name {
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 .pvestatus__chip-value {

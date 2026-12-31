@@ -120,11 +120,11 @@ registerListeners({
   'btn-archive-attach':   () => askArchivePassword(),
   'btn-archive-detach':   () => detachArchive(),
   'btn-svr-netscan':      () => openLanScanner(),
-  'btn-open-backup':      () => openBackupWizard(),
-  'btn-open-vms':         () => openVmsWindow(),
-  'btn-open-disks':       () => openDisksWindow(),
-  'btn-open-ups':         () => openUpsWindow(),
-  'btn-open-status':      () => openPveStatusWindow()
+  'btn-open-backup':      () => openWindowFromOptions(loadBackupWizard, 'openBackupWizard'),
+  'btn-open-vms':         () => openWindowFromOptions(loadVmsWindow, 'openVmsWindow'),
+  'btn-open-disks':       () => openWindowFromOptions(loadDisksWindow, 'openDisksWindow'),
+  'btn-open-ups':         () => openWindowFromOptions(loadUpsWindow, 'openUpsWindow'),
+  'btn-open-status':      () => openWindowFromOptions(loadPveStatusWindow, 'openPveStatusWindow')
 });
 
 //// options window ////
@@ -177,62 +177,21 @@ function drawPanelTitle(panelTemplate) {
 function closeServerOptions() {
   removeDropdowns();
   closeArchiveOverlay();
-  const lanScanModule = loadLanScanner.loaded();
-  if (lanScanModule) {
-    lanScanModule.closeLanScanner();
-  }
+  loadLanScanner.ifLoaded('closeLanScanner');
   classDisplay(OPTIONS_WINDOW_CLASS, "none");
   const panelContainer = document.getElementById(OPTIONS_PANEL_CONTAINER_ID);
   panelContainer.innerHTML = "";
 }
 
-// Main panel, Backup: closes the options window and opens the backup wizard (backup.js),
-// whose Back comes back to the main panel.
-async function openBackupWizard() {
+// Main panel, Backup, VMs, Disks, Battery and Status: closes the options window and opens
+// the button's window in its place, whose Back comes back to the main panel. loadModule
+// loads the window's module and openerName names the function of it that opens the window.
+// openWindowFromOptions(loadVmsWindow, 'openVmsWindow')
+async function openWindowFromOptions(loadModule, openerName) {
   closeServerOptions();
-  const backupModule = await loadBackupWizard();
-  if (backupModule) {
-    backupModule.openBackupWizard({ onBack: () => openServerPanel(svrOptMainTemplate) });
-  }
-}
-
-// Main panel, VMs: closes the options window and opens the VMs window (vms.js), whose
-// Back comes back to the main panel.
-async function openVmsWindow() {
-  closeServerOptions();
-  const vmsModule = await loadVmsWindow();
-  if (vmsModule) {
-    vmsModule.openVmsWindow({ onBack: () => openServerPanel(svrOptMainTemplate) });
-  }
-}
-
-// Main panel, Disks: closes the options window and opens the Disks window (disks.js),
-// whose Back comes back to the main panel.
-async function openDisksWindow() {
-  closeServerOptions();
-  const disksModule = await loadDisksWindow();
-  if (disksModule) {
-    disksModule.openDisksWindow({ onBack: () => openServerPanel(svrOptMainTemplate) });
-  }
-}
-
-// Main panel, Battery: closes the options window and opens the UPS window (ups.js), whose
-// Back comes back to the main panel.
-async function openUpsWindow() {
-  closeServerOptions();
-  const upsModule = await loadUpsWindow();
-  if (upsModule) {
-    upsModule.openUpsWindow({ onBack: () => openServerPanel(svrOptMainTemplate) });
-  }
-}
-
-// Main panel, Status: closes the options window and opens the Status window
-// (pvestatus.js), whose Back comes back to the main panel.
-async function openPveStatusWindow() {
-  closeServerOptions();
-  const statusModule = await loadPveStatusWindow();
-  if (statusModule) {
-    statusModule.openPveStatusWindow({ onBack: () => openServerPanel(svrOptMainTemplate) });
+  const windowModule = await loadModule();
+  if (windowModule) {
+    windowModule[openerName]({ onBack: () => openServerPanel(svrOptMainTemplate) });
   }
 }
 
@@ -268,15 +227,9 @@ function showUpload() {
 
 /////// Archive ///////
 
-// The Archive's attach and detach, drawn over the options window with the lists
-// window's dialog rules (lists.css): Attach first asks for the password, and once it is
-// sent the server windows' loading gauge (loadgauge.js) takes the password's place; Detach
-// shows the gauge at once. The host's command (apicmds.sh) streams through /api/svrcmd and
-// prints its steps as event lines, which the gauge draws, each field split by |:
-//   @STEP|<state>|<n>|<count>|<detail>    @STEP|unlocking|3|5|Unlocking the Archive with gocryptfs
-//   @RESULT|<state>|<detail>              @RESULT|attached|2481 items in /mnt/fusemnts/Archive
-// One runs at a time from this page: Attach or Detach pressed while one runs shows it
-// again. Closing the dialog or the options window leaves it running on the host.
+// The Archive's attach and detach, drawn over the options window with the lists window's
+// dialog rules (lists.css), one run at a time from this page.
+// See www/CLAUDE.md, *Server options and Archive*.
 const ARCHIVE_OVERLAY_ID = 'svropt__arch';
 const PASSWORD_DIALOG_ID = 'svropt__pwd';
 const PASSWORD_BOX_ID = 'svropt__pwd-box';
@@ -299,10 +252,9 @@ const ARCHIVE_TITLES = {
 };
 const STREAM_CUT_SHORT = 'The connection closed before the server finished.';
 
-// The gauge: its waiting bar creeps, filling two thirds only by GAUGE_EXPECTED_MS, so
-// the host's first step (usually within a second) seldom draws it back; one still waiting after GAUGE_SLOW_MS says the server is slow. Each state's
-// icon, word, line and tone: the host's step and result states (apicmds.sh), their line
-// its detail (but for wrongpass), and the page's own (asking, slow, sending, waiting, offline).
+// The gauge's waiting bar creeps, paced by GAUGE_EXPECTED_MS so the host's first step
+// seldom draws it back, and says the server is slow after GAUGE_SLOW_MS. Each state's
+// icon, word, line and tone: the host's step and result states (apicmds.sh) and the page's own.
 const GAUGE_EXPECTED_MS = 6000;
 const GAUGE_SLOW_MS = 8000;
 const ARCHIVE_STATES = {

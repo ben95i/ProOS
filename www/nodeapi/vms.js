@@ -1,45 +1,11 @@
 //// Automate REST API - VMs window ////
 //
-// The VMs window's routes. Everything about the guests comes from Proxmox, through the
-// host's pve/config/apiscripts/vm-control.sh, which lists only the guests named in one of
-// its guest lists (onOffGuests, rebootOnlyGuests, viewOnlyGuests) and refuses any
-// other, so a guest not in the status cannot be reached from here. The
-// script is started as every server command is: an empty trigger file ram/<command>.txt
-// that the host's file-monitor claims and runs. The host writes back into the same RAM
-// disk's store/:
-//   vmstatus.txt          every exposed guest's state (its rows are listed at the top of
-//                         vm-control.sh), written by vm_status
-//   vmjob-<id>.txt        each guest's last job, read by vm_status into the same rows
-// None of it touches another command's output file.
-//
-// Mounted with one line in server.js:
-//   const { registerVmRoutes } = require('./vms');
-//   registerVmRoutes(app);
-//
-// GET  /api/vms/status
-//   Asks the host for a new status (vm_status) and answers it once written, so every
-//   answer is Proxmox's state now; requests made while one is awaited share it.
-//   -> { updated, guests: [{ id, type, name, status, rebootOnly, viewOnly, check, answered,
-//        uptime, cpus, pveLock, job }] }
-//      updated: the host's epoch ms, when it began reading the guests; type qemu or lxc;
-//      status running, stopped, paused; rebootOnly and viewOnly its policy
-//      (rebootOnlyGuests and viewOnlyGuests in vm-control.sh); check how the host
-//      tells the guest is up, ssh (its SSH server on port 22) or ping
-//      (pingTestOnlyGuests in vm-control.sh);
-//      answered true, false, or null while not running; uptime in s; pveLock Proxmox's
-//      own lock (backup...) or null; job the guest's last job or null: { action, phase,
-//      outcome, started, phaseSince, running } (see vm-control.sh), outcome null while
-//      it runs
-//   500 when the host has not written it within STATUS_WAIT_MS
-// POST /api/vms/<action>/<id>
-//   start, shutdown, reboot or stop (a force stop) guest <id>: its host command
-//   vm_<action>_<id>, checked against a new status first, as the host checks it too.
-//   An action asked for here counts as the guest's job until the host's job has begun
-//   (queuedJobs), so a second one asked for meanwhile, from any page, is refused rather
-//   than sent to the host, which would refuse it without a word.
-//   -> { result: 'started', action, id, requested }  requested: epoch ms, which the
-//                                                     job's started will not precede
-//      { result: 'refused', reason }                  the reason, as a sentence
+// The VMs window's routes, GET /api/vms/status and POST /api/vms/<action>/<id>. The
+// status is written anew by the Proxmox host's vm-control.sh for each request, and it
+// lists only the guests in the script's guest lists, so no other can be reached from
+// here. An action is checked against a new status first, and counts as the guest's job
+// until the host's job has begun (queuedJobs), as the host would refuse a second one
+// without a word. See www/CLAUDE.md, *Route answers*, and README.md, *VMs window jobs*.
 
 const path = require('path');
 const { param } = require('express-validator');

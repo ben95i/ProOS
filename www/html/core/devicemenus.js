@@ -41,11 +41,9 @@ export const INPUT_ICONS = {
   Aux: 'fad fa-cassette-tape'
 };
 
-// One row per choice, green on the selected one. choices: [{ code, cmd, label }], where
-// code is what the device answers while that choice is live, plus value when the
-// command is sent with one, and icon when the row shows one before its label
-// ('fad fa-turntable'). selectedIndicator is the selected row's indicator type when
-// it is not green ('ylwind' for yellow, PLAYING_INDICATOR for a play).
+// One row per choice, [{ code, cmd, label, value, icon }], marked on the one whose code
+// the device answered (selectedCode), each sending its cmd with its value when it has
+// one. selectedIndicator is the selected row's indicator type when it is not green.
 export function inputMenuRows(target, selectedCode, choices, selectedIndicator = indicator(true)) {
   const rows = [];
   choices.forEach(choice => {
@@ -70,12 +68,9 @@ export function inputMenuRows(target, selectedCode, choices, selectedIndicator =
 
 //// device menus ////
 
-// Opens a device menu with the button's spinner turning, asks the device for its state
-// and draws the rows build(reply) answers, an array of row objects (none for a menu
-// left empty). config: menu, target (the device's route, livingrm/lamp), cmd, build,
-// and optional spinner (the name in spinnerIds(), by default the menu). build is given
-// a text answer with its line endings stripped, and any other answer (an object, or
-// null for a failed request) as it came.
+// Opens a device menu with the button's spinner turning, asks the device's route
+// (config.target) for its state (config.cmd) and draws the rows config.build(reply)
+// answers, none for a menu left empty. See www/CLAUDE.md, *Dynamic menus*.
 export function openDeviceMenu(config) {
   if (!openDropdown(config.menu)) {
     return;
@@ -137,19 +132,9 @@ const POWER_CHANGE_ROWS = {
   'sleeping': { label: 'Sleeping...', icon: 'fad fa-moon' }
 };
 
-// A power menu is described by a power menu object, which a room's grid row of kind
-// 'power' is (rooms.js):
-//   route   the device's API route ('livingrm/lamp')
-//   cmd     the command that reads the device's state, which also names the menu and
-//           its button; the menu's switch sends <cmd>on / <cmd>off
-//   slider  the slider under the switch, sending its level as <cmd>_set, for a device
-//           that answers state~level; left out for a menu with only its switch:
-//             'always'    the slider is always there (the floor lamp's)
-//             'while-on'  the slider is there only while the device answers a level,
-//                         and goes when the switch is turned off (the bedroom PC's,
-//                         whose switch is the PC and whose slider its display, 0
-//                         turning only the display off; it answers no level while
-//                         off, or while the level is not known)
+// The sliders a power menu object, which a room's grid row of kind 'power' is, may name
+// under its switch: one always there, and one there only while the device answers a
+// level. See www/CLAUDE.md, *Dynamic menus*.
 // { route: 'livingrm/lamp', cmd: 'wl1_dual', slider: 'always' }
 const POWER_SLIDER_ALWAYS = 'always';
 const POWER_SLIDER_WHILE_ON = 'while-on';

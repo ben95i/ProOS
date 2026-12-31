@@ -1,28 +1,19 @@
 /* Automate: LAN Scanner panel of the options window (lanscan.js, server.js), drawn as the
-   Disks window (disks.css): under the window's title, four filter chips counting All,
-   Online, Offline and Tracked, then the list in a Pico log box's black and grey edge,
-   one row per host as a Disks row (indicator, device icon, name over maker, and on the
-   right the address over the MAC), then the Close / Back / Refresh row. Every space is
-   --lanscan-gap, a row's text is --lanscan-row-text-size (17px), and no text or icon
-   is smaller than --lanscan-text-size (16px), the site's font as in the Disks window,
-   but the SSH in the indicator. Rules resizing shared classes win by loading after
-   them. */
+   Disks window (disks.css): filter chips over the list of hosts, then the Close / Back /
+   Refresh row. Every space is --lanscan-gap, and no text or icon is smaller than
+   --lanscan-text-size but the SSH in the indicator. Rules resizing shared classes win by
+   loading after them. */
 
-/* The panel, the size of the Disks window: at least the page's width on a phone held
-   upright, as wide as its widest row (a long name or maker) up to 96% of the screen,
-   where a row's text wraps, and most of the screen's height, the list taking what the
-   chips and buttons leave. It shrinks, list first, to the height the options window (a
-   .prompt_win, a column) has under its title, so the buttons always show whole: the
-   window is no taller than the space between the top bar and the screen's edge. dvh is
-   the screen as it shows now; vh on iOS is the screen with Safari's toolbars hidden,
-   which made the panel taller than the window. */
+/* The panel, the size of the Disks window, shrinking list first so the buttons always
+   show whole. dvh is the screen as it shows now; vh on iOS is the screen with Safari's
+   toolbars hidden, which made the panel taller than the window. */
 #lanscan__prompt {
-  --lanscan-gap: 10px;
-  --lanscan-sub-color: #a6a9ad;
-  --lanscan-muted-color: #8d8e94;
-  --lanscan-off-color: #6f7075;
+  --lanscan-gap: var(--window-gap);
+  --lanscan-sub-color: var(--grey-sub);
+  --lanscan-muted-color: var(--grey-muted);
+  --lanscan-off-color: var(--grey-off);
   /* the least any text or icon has: the chips' names and icons, the list's messages */
-  --lanscan-text-size: 16px;
+  --lanscan-text-size: var(--window-text-size);
   /* a row's name, maker, address and MAC, and the tracked pin */
   --lanscan-row-text-size: 17px;
   display: flex;

@@ -21,7 +21,6 @@ function encodeArg(value) {
 // it keeps the page's scheme, host and port. params, when given, become the query in
 // their order, each value encoded by encodeArg().
 // apiURL('api/read', { file: 'lists' }) -> '/api/read?file=lists'
-// apiURL('api/netscan') -> '/api/netscan'
 export function apiURL(route, params = null) {
   const routeURL = `/${route}`;
   if (params === null) {
@@ -34,10 +33,7 @@ export function apiURL(route, params = null) {
 // The address of a command route below /api, for sendCmd(): the route, the command
 // as its last path part (none when ''), and the value as ?value=, or an object of
 // query values. The API's routes are listed in nodeapi/controller.js and ledparser.js.
-// commandURL('livingrm/stereo', 'volup') -> '/api/livingrm/stereo/volup'
 // commandURL('livingrm/lamp', 'wl1_dual_set', '120') -> '/api/livingrm/lamp/wl1_dual_set?value=120'
-// commandURL('bedrm/relax', 'play', { sound: 'rain' }) -> '/api/bedrm/relax/play?sound=rain'
-// commandURL('weather') -> '/api/weather'
 export function commandURL(route, command = '', value = '') {
   let routePath = `api/${route}`;
   if (command !== '') {
@@ -98,12 +94,10 @@ export async function sendCmd(route, command = '', value = '', options = {}) {
   }
 }
 
-// Reads a stream of JSON events, one per line (application/x-ndjson), handing each to
-// onEvent as it arrives, until onEvent answers true for the last one. Answers true when
-// it did, false when the stream ended first (cut short). An error status throws
-// HttpError, a line that is not JSON throws, and aborting through signal throws an
-// AbortError, all for the caller to report.
-// await readEventStream(apiURL('api/netscan'), controller.signal, scanEvent => scanEvent.type === 'done')
+// Reads a stream of JSON events, one per line, handing each to onEvent as it arrives, and
+// answers true once onEvent does, or false when the stream ended first. An error status,
+// a line that is not JSON and an abort through signal each throw, for the caller to report.
+// readEventStream(apiURL('api/netscan'), controller.signal, scanEvent => scanEvent.type === 'done')
 export async function readEventStream(url, signal, onEvent) {
   const response = await fetch(url, { cache: 'no-store', signal: signal });
   if (!response.ok || !response.body) {
@@ -181,13 +175,12 @@ export function picoReplyError(reply, xmitPrefix, offlineText) {
 }
 
 // One queue per Pico, so commands reach it one after another. Answers the send function,
-// which takes a command and, for a "_set" command, its value.
-// const bthrRequest = picoRequestQueue('bathrm/light'); bthrRequest('bthr-light1_config');
-// bthrRequest('bthr-light1_accent_range_set', 150)
+// which takes a command, for a "_set" command its value, and sendCmd()'s options.
+// picoRequestQueue('bathrm/light') -> bthrRequest('bthr-light1_accent_range_set', 150)
 export function picoRequestQueue(route) {
   let queue = Promise.resolve();
-  return (command, value = '') => {
-    const running = queue.then(() => sendCmd(route, command, value));
+  return (command, value = '', options = {}) => {
+    const running = queue.then(() => sendCmd(route, command, value, options));
     queue = running;
     return running;
   };
@@ -243,12 +236,12 @@ export function requestThrottle(func, limit) {
     } else {
       clearTimeout(lastFunc);
       pendingArgs = args;
+      // the timer is set for the moment the limit is up, so the call it holds is always
+      // sent when it fires: a timer a moment early must not drop the burst's last call
       lastFunc = setTimeout(() => {
-        if ((Date.now() - lastRan) >= limit) {
-          pendingArgs = null;
-          func(...args);
-          lastRan = Date.now();
-        }
+        pendingArgs = null;
+        func(...args);
+        lastRan = Date.now();
       }, limit - (Date.now() - lastRan));
     }
   };
@@ -271,11 +264,10 @@ export function requestThrottle(func, limit) {
   return throttled;
 }
 
-// Sends a slider's levels in the order they were set, so an earlier one held up on the way
-// never lands after the last. Each command has one level on its way at a time; a level set
-// meanwhile waits for its answer, and a newer one takes its place.
-// const sendLevel = newestLevelSender(sendCmd); sendLevel('bedrm/pc', 'brpc_dual_set', '128')
-// sendLevel.drop('bedrm/pc', 'brpc_dual_set') forgets the level waiting, if any
+// Sends a slider's levels in the order they were set, one on its way at a time for each
+// command, so an earlier one held up on the way never lands after the last. A level set
+// meanwhile waits for the answer, a newer one takes its place, and drop() forgets it.
+// newestLevelSender(sendCmd) -> sendLevel('bedrm/pc', 'brpc_dual_set', '128')
 export function newestLevelSender(send) {
   // 'route/command' -> { waitingLevel }, null when none waits, for each level on its way
   const activeSends = new Map();

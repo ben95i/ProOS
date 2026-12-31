@@ -36,10 +36,9 @@
   transform: translate(-50%, -50%) rotate(var(--cam-rotation));
 }
 
-/* Until the video first plays (camera.js): a black cover over it, under the status,
-   hiding the play button iPhone Safari draws in Low Power Mode, which CSS on the
-   video cannot remove. The video stays visible to Safari underneath, as one it
-   counts as hidden is paused. */
+/* Until the video first plays (camera.js): a black cover hiding the play button iPhone
+   Safari draws in Low Power Mode, which CSS on the video cannot remove. The video
+   stays visible to Safari underneath, as one it counts as hidden is paused. */
 #cam-stage.cam-stage--cover::after {
   content: "";
   position: absolute;

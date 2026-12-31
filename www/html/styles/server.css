@@ -14,12 +14,11 @@
   --svropt-edge: 10px;
   /* the black space between two buttons */
   --svropt-gap: 8px;
-  /* a .button's wall depth (its translate in main.css) */
-  --svropt-wall: 5px;
-  /* an option button's size, and from one row to the next (the gap and a wall) */
+  /* an option button's size, and from one row to the next (the gap and a .button's
+     wall, --button-wall in main.css) */
   --svropt-button-width: 135px;
   --svropt-button-height: 100px;
-  --svropt-row-step: calc(var(--svropt-gap) - -1 * var(--svropt-wall));
+  --svropt-row-step: calc(var(--svropt-gap) - -1 * var(--button-wall));
   /* a window's title capitals to what is under them (main.css) */
   --svropt-title-gap: var(--window-title-gap);
   /* the options window's title band: the edge and the title's capitals (8.4px),
@@ -46,17 +45,15 @@
   grid-template-columns: repeat(3, auto);
   column-gap: var(--svropt-row-step);
   row-gap: var(--svropt-row-step);
-  padding-top: calc(var(--svropt-edge) - -1 * var(--svropt-wall));
-  padding-left: calc(var(--svropt-edge) - -1 * var(--svropt-wall));
+  padding-top: calc(var(--svropt-edge) - -1 * var(--button-wall));
+  padding-left: calc(var(--svropt-edge) - -1 * var(--button-wall));
   padding-right: var(--svropt-edge);
   padding-bottom: var(--svropt-edge);
 }
 
-/* The panel's title (server.js, drawPanelTitle(), a .win-title, groups.css): the
-   window's edge above its capitals and the title gap under them to the first row's
-   faces, which the panel's padding sets an edge down. Its band is the title height, a
-   whole pixel. The window's class beats .win-title's
-   padding (groups.css, loaded later). */
+/* The panel's title (drawPanelTitle() in server.js, a .win-title): the window's edge
+   above its capitals and the title gap under them to the first row's faces. The
+   window's class beats .win-title's padding (groups.css, loaded later). */
 .svropt__prompt .svropt__title {
   flex-shrink: 0;
   height: var(--svropt-title-height);
@@ -88,9 +85,8 @@
 }
 
 /* The attach's or detach's progress (server.js) in the password dialog's place: the
-   loading gauge (loadgauge.css, which sets the dialog's width while it shows) over
-   Close, as far from the options window's edges as the panel's buttons are. Hidden
-   until server.js shows it. */
+   loading gauge over Close, as far from the options window's edges as the panel's
+   buttons are. Hidden until server.js shows it. */
 .svropt__arch-progress {
   display: none;
   box-sizing: border-box;
@@ -105,5 +101,5 @@
 
 /* Close centred under the gauge */
 .svropt__arch-progress .list__dialog-btns {
-  padding: 0 0 0 var(--svropt-wall);
+  padding: 0 0 0 var(--button-wall);
 }

@@ -41,9 +41,8 @@
 }
 
 /* Two devices on one button (statusIconsTemplate() with two ids): one dot split down
-   the middle, the first device its left half and the second its right, with nothing
-   between them, so two halves in one state read as one dot. The dot's circle clips its
-   halves and has the rim, once either half has a state. */
+   the middle with nothing between, so two halves in one state read as one dot. The
+   dot's circle clips its halves and has the rim, once either half has a state. */
 .status-icons--split {
   gap: 0;
   width: var(--status-icon-size);
@@ -86,15 +85,8 @@
 }
 
 /* An icon's kind (statusKind, STATUS_ICON_KINDS in status.js) is made of the two parts
-   below, each a class:
-     playback  plays, blank while off   a player's (the Relax sounds), and the Pixels'
-                                        Effects: the play while an effect runs and
-                                        the green dot while one is paused
-     leds      plays                    a set of LEDs' (the bedroom's Ambient): the play
-                                        while an effect runs, the green dot while lit
-                                        with none running, the black dot while off
-     marker    blank while off          a mark there only while on (the Pixels' Picker)
-   An error is the red dot, as any icon's. */
+   below, each a class: one that plays and one that is blank while off. See
+   www/CLAUDE.md, *Device status icons*, *Kinds*. */
 
 /* Blank while off: nothing is drawn, for an icon that shows only that something is so. */
 .status-icon--blank-off.status-off {
@@ -102,10 +94,9 @@
   box-shadow: none;
 }
 
-/* Plays: in the dot's place and at its size, a solid green play while on (playing) and
-   the play pulsing while starting. Its other states are the dot's: the green dot while
-   paused, and the black dot while off unless the icon is also blank while off. The
-   play is a glyph the icon holds, and with nothing read yet no glyph is drawn. */
+/* Plays: in the dot's place and at its size, a solid green play while on and the play
+   pulsing while starting. Its other states are the dot's, and with nothing read yet
+   no glyph is drawn. */
 .status-icon--plays {
   display: flex;
   align-items: center;
@@ -153,10 +144,9 @@
   }
 }
 
-/* Refresh stopped: the dot, rim included, turns mostly transparent, so the button shows
-   through it and its last state is not mistaken for live. An error is never idle
-   (idleStatusIcon()), so it keeps its full red, and a dot with nothing read yet stays
-   undrawn. */
+/* Refresh stopped: the dot, rim included, turns mostly transparent, so its last state
+   is not mistaken for live. An error is never idle (idleStatusIcon()), so it keeps
+   its full red. */
 .status-icon.status-idle {
   opacity: var(--status-idle-opacity);
 }

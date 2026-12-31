@@ -4,30 +4,19 @@
 ##   bash install.sh /tmp/config/nodeapi /opt/nodeapi /var/www/html
 ##
 ## Run by automate/config/installer.sh and rpi/config/installer.sh once the site has been
-## copied into the site folder (and, on a Pi, its core/opts.js edited). Three steps:
-##   1. Node API: every new or changed file in the staged API folder is copied into the
-##      installed one, and an installed file the staged folder no longer has is deleted,
-##      so the installed API always matches the deploy. Left alone in the installed folder:
-##      node_modules, dotfiles (.deps.hash; macOS ._* metadata is not deployed either) and
-##      package-lock.json, which npm install makes there.
-##   2. API dependencies: npm install, only when package.json or package-lock.json changed
-##      since the last install (their checksum is kept in .deps.hash).
-##   3. Website: minifies the site's JS and CSS in place (only files whose source changed
-##      since the last deploy) and combines its stylesheets into one.
-## Steps 1 and 3 each print a table of what they changed.
+## copied into the site folder. It brings the installed API in line with the staged one,
+## runs npm install only when the package files changed, then minifies the site in place
+## and combines its stylesheets. See www/CLAUDE.md, *Where things are* and *Deployment
+## and conventions*.
 
 stagedApiDir="$1"
 apiDir="$2"
 siteDir="$3"
 
 ## Minify cache
-## The cache mirrors the site layout twice:
-##   $MINCACHE/src/<path>  the file exactly as it arrived last deploy
-##   $MINCACHE/min/<path>  the minified output produced from it
-## Changed  = new file differs from its src/ copy
-## Removed  = a src/ entry with nothing at the matching path in the site folder
-## The compressors' options are kept in $MINCACHE/options.txt; when they change,
-## every stored output is dropped, so each file is compressed again with them.
+## src/<path> holds each file as it arrived last deploy and min/<path> the output made
+## from it: a file is changed when it differs from its src/ copy, removed when only that
+## copy is left. A change to the compressors' options (options.txt) drops every output.
 MINCACHE="/opt/www-mincache"
 MIN_SRCDIR="$MINCACHE/src"
 MIN_OUTDIR="$MINCACHE/min"
@@ -40,11 +29,9 @@ WWW_NAME="www-data"
 WWW_GROUP="www-data"
 REPORT_RULE='--------------------------------------------------------------------'
 
-## Prints one row of a report table, sizes given in bytes or "-" for none. The third
-## column is the change (after - before, signed) for "change", the saving (before - after)
-## for "saved", or "-" for "none":
+## Prints one row of a report table, sizes in bytes or "-" for none. The third column is
+## the change for "change", the saving for "saved", or "-" for "none":
 ##   REPORT_ROW controller.js 42188 42905 changed change
-##   ->  controller.js                    41.2       41.9       +0.7  changed
 REPORT_ROW() {
   awk -v fileName="$1" -v beforeBytes="$2" -v afterBytes="$3" -v fileStatus="$4" -v changeMode="$5" 'BEGIN {
     beforeText = "-"
@@ -203,11 +190,18 @@ INSTALL_API_DEPENDENCIES() {
   echo "$packageChecksum" > "$hashFile"
 }
 
-## Minifies the site's *.js, main.js and the modules in its core and apps folders
-## (all but core/opts.js, which stays as written so an installer can rewrite its lines
-## with sed), and styles/*.css in place, reusing the cached output of
-## each file unchanged since the last deploy, and prints a table of what it compressed,
-## failed on or dropped from the cache:
+## Stores a file's minified output in the cache whole or not at all: copied beside its
+## place, then renamed into it, so a deploy stopped part way leaves no half file to reuse:
+##   STORE_MIN_OUTPUT "$minFile" "$minOut"
+STORE_MIN_OUTPUT() {
+  local minifiedFile="$1"
+  local storedFile="$2"
+  cp -f "$minifiedFile" "$storedFile.tmp" && mv -f "$storedFile.tmp" "$storedFile"
+}
+
+## Minifies the site's JS (all but core/opts.js, which installers rewrite with sed) and
+## styles/*.css in place, reusing the cached output of each unchanged file. Prints a
+## table of what it compressed, failed on or dropped from the cache:
 ##   MINIFY_SITE
 MINIFY_SITE() {
   local beforeTotal=0
@@ -248,9 +242,12 @@ MINIFY_SITE() {
       continue
     fi
 
-    # Back up the pristine source before the compressor overwrites it.
+    # Back up the pristine source before the compressor overwrites it, dropping the
+    # output stored for the source before first. Left in place, a deploy stopped here
+    # would have every later one reuse the old source's output for this file.
     runCount=$(( runCount + 1 ))
     mkdir -p "${minSrc%/*}" "${minOut%/*}"
+    rm -f "$minOut"
     cp -f "$minFile" "$minSrc"
 
     case "$minFile" in
@@ -265,13 +262,13 @@ MINIFY_SITE() {
       mv -f "$minFile.tmp" "$minFile"
       chmod 644 "$minFile"
       sizeAfter=$(wc -c < "$minFile")
-      cp -f "$minFile" "$minOut"
+      STORE_MIN_OUTPUT "$minFile" "$minOut"
       reportRows+=$(REPORT_ROW "$minName" "$sizeBefore" "$sizeAfter" "minified" saved)$'\n'
     else
       if [ "$compressStatus" -eq 0 ] && [ -s "$minFile.tmp" ]; then
         # Compressor ran fine, output just wasn't smaller - store the original
         # as its own output so the next deploy skips it too. Not reported.
-        cp -f "$minFile" "$minOut"
+        STORE_MIN_OUTPUT "$minFile" "$minOut"
       else
         # No output stored, so the next deploy retries and reports it again.
         # The src/ copy stays, so it is not mistaken for a removed file.
@@ -317,9 +314,9 @@ MINIFY_SITE() {
       runCount, reusedCount, removedCount }'
 }
 
-## Combines the page's stylesheets into one, in the order index.html links them, so a page
-## load revalidates one file in place of twenty. If a linked sheet is missing or empty,
-## or the page already links the combined file, the page is left as it is:
+## Combines the page's stylesheets into one, in the order index.html links them, so a
+## page load revalidates one file. A missing or empty sheet, or a page that already
+## links the combined file, leaves the page as it is:
 ##   COMBINE_STYLESHEETS
 COMBINE_STYLESHEETS() {
   local pageFile="$siteDir/index.html"

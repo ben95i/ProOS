@@ -1,21 +1,9 @@
 // Automate - lists window. ListStore holds the data, the file and the edit lock; Lists is
-// the window (default export). Both levels support add, rename, multi-select delete and drag
-// re-order. An item is checked only by pressing its round. Unchecked items float to the top;
-// checked ones drag, and every item does while none is checked. A list of over SEARCH_MIN_ITEMS items has a search box that hides rows
-// in place. Add puts an unsaved placeholder row first with its name box open; once named it
-// keeps that place.
-//
-// lists (ram/store/lists.txt), one line per item: LIST_ID|LIST_NAME|ITEM_ID|ITEM_NAME|CHECK_STATE. Row order is
-// the order; an empty list's line has empty item fields. The first window to open claims
-// its edit lock (locks/lists.txt); others are read only. Nothing saves on a timer: only on close, hide and
-// unload. The floppy disk in the header's left corner: green taken, yellow outstanding, red
-// after a failed write, and pressed it saves; the lock beside it opens the encrypted lists.
-// The trash in the header's right corner starts delete mode, where it leaves the mode
-// (a trash with an undo arrow) until rows are picked, then asks before deleting them.
-//
-// An encrypted list is one row, LIST_ID|!ENC|0|E1.<iv>.<ciphertext>|0. While locked, its
-// blob sits in memory undrawn and is written back untouched. A list added while the encrypted
-// lists are open is one of them.
+// the window (default export). The file (ram/store/lists.txt) has one line per item,
+// LIST_ID|LIST_NAME|ITEM_ID|ITEM_NAME|CHECK_STATE, in display order, and an encrypted list
+// is one row whose blob stays in memory undrawn while locked. The first window to open
+// claims the edit lock and others are read only; nothing saves on a timer, only on close,
+// hide and unload. See www/CLAUDE.md, *Lists window*.
 
 import { fileRows, boundedText, cleanString, isNumeric, html,
   makeElement } from '../core/utils.js';
@@ -107,8 +95,8 @@ const SAVE_HIDDEN = 0;  // nothing tried yet
 const SAVE_SAVED = 1;   // the server holds what is on screen
 const SAVE_UNSAVED = 2; // edits the server has not been given
 const SAVE_ERROR = 3;   // a write failed
-// Stored names are printable ASCII without "|". An item may hold several lines, stored
-// with "~" for each newline, so "~" is taken out of the text. List names stay on one line.
+// Stored names are printable ASCII without "|", and list names stay on one line. An item
+// may hold several lines, a "~" stored for each newline, so "~" is taken out of its text.
 const MAX_NAME_LENGTH = 64;
 const MAX_ITEM_LENGTH = 1000;
 const NEWLINE_MARK = '~';
@@ -237,6 +225,7 @@ class ListStore {
     this.readOnly = false;  // another user holds the lock, or nothing loaded
     this.online = null;     // last list exchange: true, false or not tried
     this.dirty = false;     // edits the server has not been given
+    this.editCount = 0;     // counts the edits, so a save can tell one made while it wrote
     this.saving = null;     // save in flight, so writes cannot overlap
     this.sentBody = null;   // the list text the server is known to hold
     this.wireBody = null;   // the list text on the wire right now
@@ -595,6 +584,7 @@ class ListStore {
   // An edit was made: turns the save button yellow, writing nothing.
   markChanged() {
     this.dirty = true;
+    this.editCount += 1;
     // every open list is marked and re-sealed, keeping blobs ready for a write that cannot wait
     const open = this.sealed().filter(entry => entry.open === true);
     open.forEach(entry => { entry.stale = true; });
@@ -606,6 +596,22 @@ class ListStore {
   // Dirty without an edit in memory: a rekey replaced the blobs, already current.
   markBlobsChanged() {
     this.dirty = true;
+    this.editCount += 1;
+  }
+
+  // The server holds every edit counted up to editsSaved: the list is clean, unless an edit
+  // was made since, which stays to be saved.
+  markSaved(editsSaved) {
+    if (this.editCount === editsSaved) {
+      this.dirty = false;
+    }
+  }
+
+  // Is this text in the lists file as the server is known to hold it? A save answers true
+  // without writing when it may not write (read only, the lock gone) or has nothing new,
+  // so a caller that must know its own blob landed asks this: serverHolds(entry.blob)
+  serverHolds(text) {
+    return typeof this.sentBody === 'string' && this.sentBody.includes(text);
   }
 
   // Writes the list if the server is behind; a second caller waits, then writes what is outstanding.
@@ -623,13 +629,19 @@ class ListStore {
     if (this.dirty !== true) {
       return true; // the server already holds this list
     }
+    // a lock not checked since the page slept may be another window's by now
+    if (await this.lock.stillOwned() !== true) {
+      return true; // lost: lockLost() re-reads the list and says so
+    }
+    // the edits this save takes: one made from here on stays dirty for the next
+    const editsSaved = this.editCount;
     // nothing goes out until every encrypted list is up to date
     await this.settleSeal();
     await this.sealOpen();
     const body = this.safeBody();
     if (body === this.sentBody) {
       // the edits cancelled each other out
-      this.dirty = false;
+      this.markSaved(editsSaved);
       return true;
     }
     // what is on the wire, so the unload beacon does not send it twice
@@ -639,7 +651,7 @@ class ListStore {
     if (sent === true) {
       this.sentBody = body;
       this.lastGoodBody = body;
-      this.dirty = false;
+      this.markSaved(editsSaved);
     }
     return sent;
   }
@@ -776,9 +788,9 @@ export default class Lists {
     this.store.save().then(() => this.updateSave());
   }
 
-  // The page is being torn down: the browser is handed the list to finish. iOS Safari
-  // often skips this, and the lock expiring covers that. main.js calls this from
-  // App.destroyAll() on pagehide, before dispose() takes the listeners down.
+  // The page is being torn down (App.destroyAll() on pagehide, before dispose()): the
+  // browser is handed the list to finish. iOS Safari often skips this, and the lock
+  // expiring covers that.
   handleUnload() {
     // the list first, while the lock is held
     this.store.saveBeacon();
@@ -2040,6 +2052,15 @@ export default class Lists {
     this.showPasswordError("");
   }
 
+  // The window closed while a password was being worked on: the key that work left behind
+  // is dropped, as destroy() drops it, once a release still writing with it has finished.
+  async lockClosedWindow() {
+    await awaitQuiet(this.store.releasing);
+    if (!this.isOpen()) {
+      await this.store.lockUp();
+    }
+  }
+
   // answers the prompt
   async passwordSubmit() {
     if (this.pwdMode === null) {
@@ -2064,7 +2085,8 @@ export default class Lists {
       out = await this.runBusy(() => this.store.crypt.unlock(password));
     }
     if (!this.isOpen()) {
-      return; // the window went meanwhile
+      await this.lockClosedWindow(); // the window went meanwhile
+      return;
     }
     if (out.ok !== true) {
       this.showPasswordError(out.error, PWD_BOX_ID, PWD_BOX2_ID);
@@ -2154,9 +2176,14 @@ export default class Lists {
     const out = await this.runBusy(() => this.store.crypt.change(
       oldPassword, newPassword, (nextKey) => this.rekeyLists(nextKey)));
     if (!this.isOpen()) {
-      return; // the window went meanwhile
+      await this.lockClosedWindow(); // the window went meanwhile
+      return;
     }
     if (out.ok !== true) {
+      // change() unlocks first, so one that then failed must not leave locked lists unlocked
+      if (!wasOpen) {
+        await this.store.lockUp();
+      }
       this.showPasswordError(out.error, PWD_BOX_ID, PWD_BOX2_ID, PWD_BOX3_ID);
       return;
     }
@@ -2175,8 +2202,8 @@ export default class Lists {
   }
 
   // Handed the new key by change(): opens every encrypted list with the old key, seals it
-  // under the new one and writes the file. A write that fails restores the old blobs, so
-  // the file and the password record cannot disagree.
+  // under the new one and writes the file. A write that fails, or that was never made,
+  // restores the old blobs and answers false, so the file and the password record agree.
   async rekeyLists(nextKey) {
     // blobs brought up to date first, under the old key, after any background seal
     await this.store.settleSeal();
@@ -2202,10 +2229,13 @@ export default class Lists {
     swapped.forEach(one => { one.entry.blob = one.next; });
     this.store.markBlobsChanged();
     const sent = await this.store.save();
-    if (sent !== true) {
+    // save() also answers true when it may not write (the window closed, the lock gone), so
+    // the new blobs count only once the server holds them
+    const landed = sent === true && swapped.every(one => this.store.serverHolds(one.next));
+    if (landed !== true) {
       swapped.forEach(one => { one.entry.blob = one.held; });
     }
-    return sent;
+    return landed;
   }
 
   //// click handling ////

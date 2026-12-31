@@ -1,24 +1,15 @@
 // Automate - the Pixels (server + LED Pi): everything the Pixels group has but the
 // colour prompt itself (colorprompt.js) and the LED text scroller (txtscroll.js).
-//   the group    the group's three buttons (Picker, Controls, Effects) as main.js draws
-//                them into the main grid, their listeners, and what they take from the
-//                page (setPixelsPage())
-//   the menus    the Controls menu (Off, Pause, the brightness and speed sliders,
-//                More...) and the Effects menu, both drawn as they open from what every
-//                LED host's pixels do, and what they send to the LED hosts (sendLeds()),
-//                which the LED text scroller sends through as well. The text scroller
-//                is handed to the Effects menu as it opens.
-//   the status   the three buttons' status icons, kept current from the LED hosts'
-//                status (PixelsStateManager)
-//   the window   the Pixels window, which the Controls menu's More... opens on the
-//                server page: every LED host with its own brightness and speed
+// It holds the group's three buttons, the Controls and Effects menus with what they
+// send to the LED hosts, the buttons' status icons and the Pixels window.
+// See www/CLAUDE.md, *Pixels*.
 
 import { makeElement, onDemandModule } from '../core/utils.js';
 import { sendCmd, requestThrottle } from '../core/api.js';
 import { registerListeners, promptWindow, onButtons, gridButtonTemplate,
   dropdownButtonTemplate, closeButtonTemplate, showSpinner, windowTitleTemplate,
   SETTINGS_WINDOW_CLASS, spinnerIds } from '../core/buttons.js';
-import { SLIDER_ICONS, makeIconSlider } from '../core/widgets.js';
+import { SLIDER_ICONS, makeIconSlider, followSliderLevels } from '../core/widgets.js';
 import { reportNotConnected } from '../core/error.js';
 import { LED_EFFECTS, SLIDER_MS } from '../core/opts.js';
 import StatusRefresher, { DEVICE_CHANGE_BLANK, DEVICE_CHANGE_PAUSED, statusIcon,
@@ -37,12 +28,9 @@ import { openDeviceMenu, menuErrorRow } from '../core/devicemenus.js';
 export const loadColorPrompt = onDemandModule(
   () => import('../core/colorprompt.js'), 'the colour picker');
 
-// What the group's buttons take from the page: openTextScroll, which opens the LED text
-// scroller (the Effects menu's TextScroll row; txtscroll.js builds on this module, so it
-// cannot be imported here), offerPixelsWindow, true on the server page, which reaches
-// every LED host through the server's API (the Controls menu's More... row), and
-// onColorSent, called as the Picker sends each colour, which has the Pixels' status read
-// again soon.
+// What the group's buttons take from the page (setPixelsPage()): the text scroller's
+// opener, whether the page has the Pixels window, and what is called as the Picker sends
+// each colour. See www/CLAUDE.md, *Pixels*.
 let pixelsPage = { openTextScroll: null, offerPixelsWindow: false, onColorSent: null };
 
 // Hands the group what it takes from the page, once, as the page starts (main.js):
@@ -57,11 +45,7 @@ export function setPixelsPage({ openTextScroll, offerPixelsWindow, onColorSent }
 
 // The Pixels group, drawn into the main grid by main.js; a status scope of its own, so
 // the Pixels' status paints its buttons' status icons alone (PixelsStateManager).
-// The buttons show what every LED host's pixels show: Picker a green dot while any shows
-// a colour, Controls a dot black while every host is off and red when a host cannot be
-// read, Effects a play while any runs an effect and a green dot while any shows a paused
-// one. The Controls' and the Effects' menus are drawn as they open, from what the hosts
-// do then.
+// See www/CLAUDE.md, *Pixels*.
 export function pixelsGroupTemplate() {
   return `<fieldset class="btn-group" ${statusScopeAttribute(PIXELS_STATUS_SCOPE)}>
       <div class="btn-group-label"><i class="fad fa-stars"></i><span>Pixels</span></div>
@@ -116,10 +100,9 @@ async function openPixelColors() {
 
 //// what the Pixels send ////
 
-// The Pixels sliders, in the Controls menu and in the Pixels window: their
-// label for screen readers, the LED route their level is sent to (/api/leds/<command>?value=<0-255>),
-// and their thumb's icons. The speed runs from the slowest at its left end up to real speed at its right
-// end, where it starts (SPEED_LEVEL_REAL in rpi/effects/effectspeed.h).
+// The Pixels sliders, in the Controls menu and in the Pixels window: their label for
+// screen readers, the LED command their level is sent as and their thumb's icons. The
+// speed's right end, where it starts, is real speed (rpi/effects/effectspeed.h).
 export const PIXELS_SPEED_REAL = 255;
 export const PIXELS_SLIDERS = {
   brightness: {
@@ -170,10 +153,9 @@ function pixelsReadings(reply) {
   return ledHostReadings(hostRows);
 }
 
-// The one LED state the Effects menu marks its rows from: the hosts' own while they
-// are in sync (ledStateInSync()), and null while they differ or any host's state is
-// not known (it gave none, or the read failed), so no row is marked for what only
-// some of the pixels do.
+// The one LED state the Effects menu marks its rows from: the hosts' own while they are
+// in sync (ledStateInSync()), and null while they differ or any host's state is not
+// known, so no row is marked for what only some of the pixels do.
 function pixelsStateInSync(reply) {
   const readings = pixelsReadings(reply);
   if (readings === null) {
@@ -197,10 +179,9 @@ const LED_SHUFFLE_ICON = 'fad fa-random';
 // the effect of LED_EFFECTS whose row opens the text scroller
 const LED_TEXT_SCROLL_EFFECT = 'textscroll';
 
-// One row of the Effects menu: a pick plays the effect on every LED host (sendLeds()).
-// TextScroll's row opens the scroller instead (openTextScroll, the page's function),
-// so it is left out of the status refresh (the scroller's Send plays it), and Shuffle's
-// carries its icon. rowIndicator is the row's indicator type, or null for none.
+// One row of the Effects menu: a pick plays the effect on every LED host (sendLeds()),
+// TextScroll's opens the scroller instead, and Shuffle's carries its icon. rowIndicator
+// is the row's indicator type, or null for none.
 // ledEffectRow('maze', 'Maze', PLAYING_INDICATOR, openTextScroll)
 function ledEffectRow(effectCommand, effectName, rowIndicator, openTextScroll) {
   const row = {
@@ -221,11 +202,9 @@ function ledEffectRow(effectCommand, effectName, rowIndicator, openTextScroll) {
   return row;
 }
 
-// The Effects menu's rows, one per effect in LED_EFFECTS (opts.js), each with its
-// indicator from the state the hosts share (ledEffectIndicator()), as the bedroom's
-// Ambient menu marks its effects: a green play on the one running, a green dot on
-// one paused, a black dot on every other. With no shared state (null) no row has an
-// indicator, and Shuffle never has one, as it is no effect of its own.
+// The Effects menu's rows, one per effect in LED_EFFECTS (opts.js), each marked from the
+// state the hosts share (ledEffectIndicator()). With no shared state (null) no row has
+// an indicator, and Shuffle never has one, as it is no effect of its own.
 function ledEffectMenuRows(syncedState, openTextScroll) {
   const rows = [];
   LED_EFFECTS.forEach(([effectCommand, effectName]) => {
@@ -238,11 +217,9 @@ function ledEffectMenuRows(syncedState, openTextScroll) {
   return rows;
 }
 
-// The Pixels group's Effects menu: one row per effect in LED_EFFECTS, which plays it,
-// or opens the scroller for TextScroll (ledEffectRow()). One request reads what
-// every LED host's pixels do (the LED hosts' status), and the rows are marked from it
-// while the hosts are in sync. openTextScroll is the page's function that opens the
-// LED text scroller (txtscroll.js):
+// The Pixels group's Effects menu: one request reads what every LED host's pixels do,
+// and the rows are marked from it while the hosts are in sync. openTextScroll is the
+// page's function that opens the LED text scroller (txtscroll.js).
 // showLedEffectMenu({ openTextScroll: openTextScroll })
 export function showLedEffectMenu({ openTextScroll }) {
   openDeviceMenu({
@@ -269,10 +246,9 @@ const PIXELS_POWER_PICKS = {
 const PIXELS_MORE_LABEL = 'More...';
 const PIXELS_MORE_ICON = 'fad fa-cog';
 
-// One slider row of the Controls menu, at a level: its thumb carries the slider's own
-// icons, its level goes to the slider's LED route, and it is left out of the status
-// refresh, as no brightness or speed turns the pixels on or off (a brightness of 0 is
-// the pixels' least light).
+// One slider row of the Controls menu, at a level, with the slider's own thumb icons and
+// LED command. It is left out of the status refresh, as no brightness or speed turns the
+// pixels on or off.
 // pixelsSliderRow(PIXELS_SLIDERS.speed, 255)
 function pixelsSliderRow(pixelsSlider, level) {
   return {
@@ -288,11 +264,8 @@ function pixelsSliderRow(pixelsSlider, level) {
 }
 
 // The Controls menu's Off, Pause and slider rows from what the LED hosts do
-// (pixelsReadings()). Off and Pause go by the hosts together (ledStatesTogether()), a
-// host whose state is not known counting as lit and running, as it may be. The
-// sliders start at the first answered host's brightness and speed (none from a Pi
-// that gives no speed, which leaves its slider off). With no host's state known, an
-// Error row stands over Off and Pause, and there are no sliders.
+// (pixelsReadings()); with no host's state known, an Error row stands over Off and Pause
+// and there are no sliders. See www/CLAUDE.md, *Pixels*.
 function pixelsControlRows(readings) {
   let answeredHosts = [];
   let failedHosts = [];
@@ -328,13 +301,9 @@ function pixelsMoreRow() {
   };
 }
 
-// The Pixels group's Controls menu, drawn from one request, the LED hosts' status: Off
-// while any host's pixels are on and Pause while any runs an effect, as the bedroom's
-// Ambient menu offers them, the brightness slider and under it the speed slider, and
-// More..., which opens the Pixels window. offerPixelsWindow is true on the page that
-// has that window (the server's, which reaches every LED host through its API) and
-// false on a page without it (a LED Pi's), which leaves More... off. More... is there
-// even when no host answered: the Pixels window shows which are down.
+// The Pixels group's Controls menu, drawn from one request, the LED hosts' status.
+// offerPixelsWindow, true on the page that has the Pixels window, adds More..., which is
+// there even when no host answered, as the window shows which are down.
 // showPixelsControlMenu({ offerPixelsWindow: true })
 export function showPixelsControlMenu({ offerPixelsWindow }) {
   openDeviceMenu({
@@ -354,25 +323,9 @@ export function showPixelsControlMenu({ offerPixelsWindow }) {
 
 //// the buttons' status icons ////
 
-// The Pixels buttons' status icons (server + LED Pi): what the pixels of every LED
-// host show, on the Pixels group's three buttons:
-//   Controls  a black dot while every host is off, nothing while any host is on
-//             (the Effects' and the Picker's icons say what it shows), and a red
-//             dot when any host's status cannot be read
-//   Effects   a green play while any host runs an effect, a green dot while none
-//             does and any shows a paused effect, and nothing otherwise
-//   Picker    a green dot while any host shows a colour, and nothing otherwise
-// A host that shows something is lit whatever its brightness, as pixelserver's
-// brightness never reaches dark, so the icons go by what each host shows alone.
-// One request, /api/leds/hosts/status, answers a row per LED host with its LED state
-// (nodeapi/ledstatus.js; a Pi answers itself as the one host), read by the rules the
-// bedroom's Ambient menu and the Pixels' own menus mark their rows by
-// (core/leds.js). The reading, its timing, its retries and its failure reports
-// are the shared status refresher's (core/status.js), as the room's status
-// is, so the two are read side by side and neither waits for the other.
-// new PixelsStateManager(); showStatus() reads and re-arms, hideStatus() stops,
-// refreshSoon() reads again shortly after a pick that changes the pixels, destroy()
-// ends the instance.
+// The Pixels buttons' status icons (server + LED Pi): what the pixels of every LED host
+// show, read with one request and kept current by the shared status refresher
+// (core/status.js). See www/CLAUDE.md, *Pixels*.
 
 // The Pixels' status scope: the Pixels group and the text scroller are drawn with it
 // (statusScopeAttribute()), so this status paints the Pixels buttons' icons alone and a
@@ -409,17 +362,11 @@ function deviceValue(isOn) {
   return PIXELS_VALUE_OFF;
 }
 
-// The Controls button's device: on while any host's pixels are lit, off while none are,
-// and an error when any host gave no LED state. While it is on its change is blank,
-// so its icon draws no dot: the Effects' and the Picker's icons already show what
-// the lit pixels show, an effect running or paused, or a colour. The error is named
-// by the hosts that failed, so the report says which, and counts as unanswered (read
-// again before it is shown) when none of them answered.
+// The Controls button's device: on while any host's pixels are lit (its change then
+// blank, so its icon draws no dot), off while none are, and an error named by the hosts
+// that gave no LED state, counted as unanswered when none of them answered.
 // litDevice([{ lit: true, shown: 'maze', … }], [])
 //   -> { id: 'pixels-lit', name: 'Pixels', value: '1', status: true, unanswered: false, change: 'blank' }
-// litDevice([{ lit: false, shown: '0', … }], []) -> off, with change: null
-// litDevice([], [{ name: 'Kitchen', value: 'No answer from Kitchen', unanswered: true }])
-//   -> { id: 'pixels-lit', name: 'Kitchen', value: 'No answer from Kitchen', status: null, unanswered: true }
 function litDevice(ledStates, failedHosts) {
   if (failedHosts.length > 0) {
     const hostNames = failedHosts.map(hostRow => hostRow.name);
@@ -540,10 +487,9 @@ export class PixelsStateManager extends StatusRefresher {
 
 //// the Pixels window ////
 
-// The Pixels window (server page only): one box per LED host the API lists,
-// with its name, status line, page link, and its brightness and speed sliders. Every
-// host is asked at once, so one that is off shows "Not available" without holding up the
-// rest. State is on App.pixelsWindow while open.
+// The Pixels window (server page only): one box per LED host the API lists, with its
+// name, status line, page link, and its brightness and speed sliders. Every host is asked
+// at once, so one that is off holds up nothing, and the state is on App.pixelsWindow.
 
 // The LED hosts, from the API's opts.json, the list every LED command goes to, and
 // their routes (nodeapi/ledparser.js):
@@ -771,8 +717,6 @@ function pixelsShowMessage(pixelsWindow, text, isError) {
 // One host's box: name over state line and page link, above a slider per level
 // (brightness, speed), greyed until its status is read. Built node by node, as names and
 // URLs are file text.
-// Answers { name, url, box, stateLine, stateKey, levels, readSeq }, levels holding
-// pixelsLevelControls()'s answer for each of PIXELS_LEVELS, in order.
 function pixelsHostBox(pixelsWindow, host, hostIndex) {
   const box = makeElement('div', 'settings-box pixels__host');
   box.id = `pixels__host-${hostIndex}`;
@@ -815,7 +759,6 @@ function pixelsHostBox(pixelsWindow, host, hostIndex) {
 // One level's part of a host's box: its slider, its thumb showing the level's icons in
 // place of a label (the label kept for screen readers), sending while dragged and once
 // more on release.
-// Answers { level, item, slider, slideFrame, dragging, saveSeq }.
 function pixelsLevelControls(pixelsWindow, hostControls, level) {
   const item = makeElement('div', 'pixels__level');
   const iconSlider = makeIconSlider({
@@ -853,13 +796,15 @@ function pixelsLevelControls(pixelsWindow, hostControls, level) {
     levelControls.dragging = false;
   });
   // sends while dragged, and once more on release
-  slider.addEventListener('input', () => {
-    pixelsWindow.sendLevel(hostControls.name, level.setCommand, slider.value);
-  });
-  slider.addEventListener('change', () => {
-    levelControls.dragging = false;
-    pixelsWindow.sendLevel.cancel();
-    pixelsSaveLevel(pixelsWindow, hostControls, levelControls, slider.value);
+  followSliderLevels(slider, {
+    throttle: pixelsWindow.sendLevel,
+    whileDragged: (sliderLevel) => {
+      pixelsWindow.sendLevel(hostControls.name, level.setCommand, sliderLevel);
+    },
+    onRelease: (sliderLevel) => {
+      levelControls.dragging = false;
+      pixelsSaveLevel(pixelsWindow, hostControls, levelControls, sliderLevel);
+    }
   });
   return levelControls;
 }

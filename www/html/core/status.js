@@ -1,27 +1,9 @@
-// Automate - a status kept current on its buttons' status icons. A button that names a
-// device of a status (statusIds on its template, or a grid row's status, rooms.js)
-// shows a status icon in its upper right corner (statusIconsTemplate()). A
-// StatusRefresher reads its status with one request and paints each device's icon: green
-// on, black off, red an error, and a device's change, starting or paused. It paints
-// only the icons of its own status scope (statusScopeAttribute()), so a page
-// keeps several statuses, each read on its own and none waiting for another: the
-// room's (core/rooms.js) and the Pixels' (apps/pixels.js).
-//
-// A status is a subclass, which gives:
-//   readStatus(quietRequest)  makes the one request and answers what it read (a
-//                             reading), or null when the request failed; quietRequest
-//                             true has the failure only logged (sendCmd()'s quiet)
-//   showReading(reading)      shows a reading: its devices through showDevices(), and
-//                             whatever else it holds
-//   showReadFailure()         optional: the request has failed for good; every icon of
-//                             the scope turns red unless the subclass shows it otherwise
-// showStatus() reads and re-arms every REFRESH_INTERVAL seconds, hideStatus() stops,
-// restartStatus() reads again at once, destroy() ends the instance. refreshSoon() reads
-// again shortly after something was picked in a menu, which reportStatusPick() tells
-// the page of.
-// A read, or a device in it, that did not answer is read again STATUS_READ_ATTEMPTS times in
-// all before it is shown: until then its icons keep what they showed and nothing is
-// reported.
+// Automate - a status kept current on its buttons' status icons. A StatusRefresher reads
+// its status with one request and paints each device's icon in its own status scope, so a
+// page keeps several statuses, each read on its own. A status is a subclass that gives
+// readStatus() and showReading(), and showReadFailure() when it shows a failed read its
+// own way. An unanswered read is tried again before it is shown.
+// See www/CLAUDE.md, *Device status icons*.
 
 import { REFRESH_INTERVAL, STATUS_QUICK_REFRESH_DELAYS, STATUS_READ_ATTEMPTS,
   STATUS_RETRY_DELAY } from './opts.js';
@@ -30,20 +12,15 @@ import { reportNotConnected, reportException } from './error.js';
 //// status icons ////
 
 // A status icon is a small dot in a button's upper right corner that shows a device's
-// state (roomstate.css). A button template given statusIds draws one per id, and
-// whoever reads the devices paints them: showStatusIcon() with each reading, and
-// idleStatusIcon() once the readings are no longer kept current. Each status kept
-// current (the room's, the Pixels') has the icons of its own
-// status scope: the part of the page drawn with statusScopeAttribute().
+// state (roomstate.css). Whoever reads the devices paints the icons of its own status
+// scope, with showStatusIcon() and idleStatusIcon().
 const STATUS_ICON_CLASS = 'status-icon';
 const STATUS_ICONS_CLASS = 'status-icons';
 const STATUS_ICONS_SPLIT_CLASS = 'status-icons--split';
 
-// What a status icon shows, each state its class: on green, off black, error red, and
-// for a player, starting while it is on its way to on, which only a kind draws
-// (STATUS_ICON_KINDS), and for a set of LEDs, paused while it is lit with no effect
-// running, the green dot. blank is a reading with nothing to show, as another button's
-// icon already shows it: no dot is drawn (roomstate.css has no rule for it)
+// What a status icon shows, each state its class: on, off and error, starting for a
+// player on its way to on, and paused for LEDs lit with no effect running. blank is a
+// reading with nothing to show, for which no dot is drawn.
 const STATUS_ICON_STATES = {
   on: 'status-on',
   off: 'status-off',
@@ -56,16 +33,9 @@ const STATUS_ICON_STATES = {
 // with a state: a reading that is no longer current, its dot mostly transparent
 const STATUS_ICON_IDLE_CLASS = 'status-idle';
 
-// A status icon's kind draws its states its own way, in the dot's place and at its
-// size (roomstate.css); with no kind an icon is the dot. A kind is made of two parts,
-// each a class its icons take: plays, a solid green play while on, pulsing while
-// starting, and blank while off, nothing while off. Each kind is its classes and the
-// glyph its icons hold:
-// playback, a player's: plays and is blank while off (stopped);
-// leds, a set of LEDs': plays while an effect runs, the green dot while lit with none
-// running (paused), and the black dot while off;
-// marker, a mark that is there only while on: the green dot, and blank while off.
-// An error is the red dot, as any icon's.
+// A status icon's kind draws its states its own way, in the dot's place, from two parts:
+// plays (a green play while on) and blank while off (nothing while off).
+// See www/CLAUDE.md, *Device status icons*, *Kinds*.
 const STATUS_ICON_PLAYS_CLASS = 'status-icon--plays';
 
 const STATUS_ICON_BLANK_OFF_CLASS = 'status-icon--blank-off';
@@ -92,13 +62,9 @@ export function statusIconId(statusId) {
   return `status-icon-${statusId}`;
 }
 
-// A button's status icons in its upper right corner, one per id; '' with no ids. One id
-// is a dot. Two are one dot split down the middle, the first device its left half and
-// the second its right, each half an icon of its own to paint. More stand side by
-// side. Each starts with no state, drawn only once it is given one. statusKind, one of
-// STATUS_ICON_KINDS ('playback', 'leds', 'marker'), draws a button's one icon that
-// kind's way.
-// statusIconsTemplate(['desk-lamp']); statusIconsTemplate(['floor-lamp', 'floor-accent']);
+// A button's status icons in its upper right corner, one per id, or '' with no ids. Two
+// ids make one dot split down the middle, and statusKind, one of STATUS_ICON_KINDS,
+// draws a button's one icon that kind's way.
 // statusIconsTemplate(['relax'], 'playback')
 export function statusIconsTemplate(statusIds, statusKind) {
   if (!statusIds || statusIds.length === 0) {
@@ -186,15 +152,9 @@ export function idleStatusIcon(icon) {
 
 //// which picks refresh a status ////
 
-// A pick that changes a device has its status read again soon after, so the status
-// icons show what it did (reportStatusPick() and refreshSoon()): the status of the scope the pick is in (statusScopeOf()), or every
-// status for a pick outside them all, as a scene's. Every item in the menu of a button
-// that shows status icons is such a pick. A button with no status icon joins in when
-// its template is given statusRefresh: true: a dropdown button for the items in its
-// menu (the scenes), a plain button for its own press. An item that changes no
-// device's on or off is left out with STATUS_NO_REFRESH_CLASS on its row, which a
-// drawn row takes from noStatusRefresh in its row object (createListItem() in
-// dropdowns.js), as the bedroom Ambient menu's Picker does:
+// The class of a button with no status icon whose picks have a status read again soon,
+// and the class of a menu row left out of it, as a row that turns nothing on or off is.
+// See www/CLAUDE.md, *Device status icons*, *Which picks*.
 // <a id="bed_leds-colorprompt" class="${STATUS_NO_REFRESH_CLASS}">
 export const STATUS_REFRESH_CLASS = 'status-refresh';
 
@@ -234,16 +194,9 @@ export function rowSkipsStatusRefresh(rowElement) {
 
 //// the status refresher ////
 
-// What a status icon shows for a device of a status, { id, name, value, status,
-// unanswered }: status true is on, false off, and null a reading that is neither (the
-// device's error). unanswered is true for an error that says the device did not answer
-// (not reachable, timed out, or a serial device silent while it starts up or shuts
-// down, nodeapi/rooms.js), which is read again before it is shown (deviceAwaitsRetry()).
-// A device may also have a change, what it does that is neither plainly on nor off: a
-// player 'starting' while it is on its way to playing, a set of LEDs 'paused' while it
-// is lit with no effect running, and DEVICE_CHANGE_BLANK for a reading its icon leaves
-// out, as another button's icon already shows it. It is shown ahead of the status.
-// deviceIconState({ id: 'floor-lamp', name: 'Floor Lamp', value: '1', status: true }) -> 'on'
+// What a status icon shows for a device of a status: its change when it has one
+// (starting, paused or blank), otherwise on, off or error by its status.
+// See www/CLAUDE.md, *Device status icons*.
 // deviceIconState({ id: 'relax', value: 'starting~rain', status: false, change: 'starting' }) -> 'starting'
 function deviceIconState(device) {
   if (DEVICE_CHANGES.includes(device.change)) {
@@ -363,14 +316,10 @@ export default class StatusRefresher {
     this.armRefresh();
   }
 
-  // Paints the scope's status icons from a status's devices:
-  // [{ id: 'floor-lamp', name: 'Floor Lamp', value: '1', status: true, unanswered: false }].
-  // statusName is what was read, for a failure's report ('the livingrm status').
-  // A device with no icon on the page paints nothing, and an icon no device answered for
-  // turns red, as its button names a device the status does not have. A device that
-  // did not answer (its unanswered) keeps its icon as it was until it has gone
-  // unanswered STATUS_READ_ATTEMPTS reads in a row (deviceAwaitsRetry()). Every failure of
-  // the read is then reported together (reportFailures()).
+  // Paints the scope's status icons from a status's devices and reports every failure of
+  // the read together, statusName naming what was read. An icon no device answered for
+  // turns red, and a device that did not answer keeps its icon until its retries end.
+  // [{ id: 'floor-lamp', name: 'Floor Lamp', value: '1', status: true, unanswered: false }]
   showDevices(statusName, devices) {
     const unansweredIcons = new Set(this.statusIcons());
     const failedDevices = [];
@@ -430,12 +379,10 @@ export default class StatusRefresher {
     return !this.isLastAttempt(unansweredCount);
   }
 
-  // Reports a read's failed devices, [{ name: 'Floor Lamp', reason: 'commonAPIRequest
-  // exception: …', unanswered: true }], in one popup: Not connected when none of them
-  // answered, otherwise an exception with each device's reason. A run of reads with failures
-  // shows the popup once, for the first, and the rest only keep their icons red; a
-  // read with no failure, and no device still to be tried again (retryPending), ends
-  // the run.
+  // Reports a read's failed devices in one popup: Not connected when none of them
+  // answered, otherwise an exception with each device's reason. A run of reads with
+  // failures shows the popup once, and a read with no failure and no retry pending ends it.
+  // [{ name: 'Floor Lamp', reason: 'commonAPIRequest exception: …', unanswered: true }]
   reportFailures(statusName, failedDevices, retryPending) {
     if (failedDevices.length === 0) {
       if (!retryPending) {
@@ -498,11 +445,9 @@ export default class StatusRefresher {
     }, delaySeconds * 1000);
   }
 
-  // Something was picked that changes what the status reads: reads it 1 s from now, 2 s
-  // after that read lands and 5 s after the next (STATUS_QUICK_REFRESH_DELAYS), then every
-  // REFRESH_INTERVAL seconds as before. Called again meanwhile, it starts over from the
-  // 1 s. A read on its way is dropped, as it may have left before the pick reached the
-  // device.
+  // Something was picked that changes what the status reads: starts the quick reads of
+  // STATUS_QUICK_REFRESH_DELAYS over, after which the refresh goes on as before. A read on
+  // its way is dropped, as it may have left before the pick reached the device.
   refreshSoon() {
     if (this.dead) {
       return;
@@ -525,11 +470,9 @@ export default class StatusRefresher {
     await this.showStatus();
   }
 
-  // Stops refreshing, marking every reading as no longer current: each icon holds its
-  // last state, turned mostly transparent, and an error keeps its red. A read still on
-  // its way is dropped, or its answer would paint the icons as live and start the
-  // refresh again. A quick run under way ends with it, as do the tries of a read that
-  // went unanswered.
+  // Stops refreshing and marks every reading as no longer current, ending a quick run and
+  // the retries of an unanswered read. A read still on its way is dropped, or its answer
+  // would paint the icons as live and start the refresh again.
   hideStatus() {
     this.stopTimer();
     this.endQuickRun();
@@ -585,12 +528,9 @@ function pickRefreshesStatus(element) {
   return dropdownRefreshesStatus(rowElement);
 }
 
-// Tells the page (its handler, setStatusPickHandler()) of a pick that has a status read
-// again soon: pickRefreshesStatus() says which picks, and the status scope the pick is
-// in (statusScopeOf()) which status, a pick outside every scope (a scene's) having them
-// all read. element is what was picked or anything in it. The page calls it with every
-// click's target, before the click closes the menus, and the rows that act on something
-// other than a click call it themselves (a switch flipped, a slider let go).
+// Tells the page's handler of a pick that has a status read again soon, with the status
+// scope the pick is in, or null outside every scope. The page calls it with every click's
+// target, and a row that acts on something other than a click calls it itself.
 // reportStatusPick(event.target)
 export function reportStatusPick(element) {
   if (!pickRefreshesStatus(element)) {

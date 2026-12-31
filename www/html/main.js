@@ -30,10 +30,8 @@ import { RoomStateManager, ROOM_STATUS_SCOPE } from './core/rooms.js';
 import AnimatedBackground from './core/stars.js';
 import MainMenu from './core/mainmenu.js';
 
-// The feature windows, loaded by their first use, each by the module that opens it
-// (apt.js, pixels.js, topnav.js, server.js). A server page loads them once it is idle
-// (preloadFeatureWindows()), so a press does not wait on the network; a Pi loads only what
-// it opens.
+// The feature windows, loaded by their first use, each by the module that opens it.
+// A server page loads them once it is idle, so a press does not wait on the network.
 const SERVER_PRELOADS = [loadHvac, loadColorPrompt, loadLists, loadBookmarks, loadCamera,
   loadLanScanner, loadBackupWizard, loadVmsWindow, loadDisksWindow, loadUpsWindow,
   loadPveStatusWindow];
@@ -96,24 +94,15 @@ window.App = {
   activityTimeout: null
 };
 
-// The page's scale on phones and tablets. A mobile browser lays the page out at the width
-// its viewport tag names, then scales that width to the screen, so the width chosen here
-// is the page's scale. A desktop browser ignores the tag and shows the page at its own size.
-// The narrowest the page is laid out, in CSS px: the three-button groups (465px) and a
-// margin. A screen with fewer points across (a phone) shows this width edge to edge when
-// held upright. The viewport tag in index.html names the same width, so an upright phone
-// starts at its scale.
+// The narrowest the page is laid out, in CSS px, which a phone held upright shows edge
+// to edge and the viewport tag in index.html also names. See www/CLAUDE.md, *Page scale*.
 const MOBILE_PAGE_WIDTH = 490;
 // A screen with at least that many points across (a tablet): one CSS px per point.
 const NATIVE_VIEWPORT = 'width=device-width, initial-scale=1, shrink-to-fit=no';
 
-// The viewport tag's content for this screen, as it is held now. The scale is the
-// screen's short side over MOBILE_PAGE_WIDTH, and stays the same when the device turns.
-// A 390 x 844 phone: 'width=490, …' upright, 'width=1060, …' sideways. Null while the
-// browser reports no screen size (0 x 0, as a page loaded out of view can be), which
-// would work out as a width of NaN. iOS keeps screen.width and screen.height as they are
-// upright, so the screen's own orientation says whether it is held sideways; a browser
-// without one is laid out as upright.
+// The viewport tag's content for this screen as it is held now, or null while the browser
+// reports no screen size. iOS keeps screen.width and screen.height as they are upright, so
+// the screen's own orientation says whether it is held sideways.
 function viewportContent() {
   const shortSide = Math.min(window.screen.width, window.screen.height);
   const longSide = Math.max(window.screen.width, window.screen.height);
@@ -221,10 +210,8 @@ function serverFeatures() {
   preloadFeatureWindows();
 }
 
-// On a page that draws the Pixels group (the server's and a LED Pi's): hands the group
-// what its buttons take from the page (the text scroller, whether the page has the
-// Pixels window, the status read after a colour is sent), and starts the status of its
-// buttons; the activity timer starts its reads, beside the room's.
+// On a page that draws the Pixels group, hands the group what its buttons take from the
+// page and starts the status of its buttons. The activity timer starts its reads.
 function pixelsFeatures() {
   setPixelsPage({
     openTextScroll: openTextScroll,
@@ -259,9 +246,8 @@ function preloadFeatureWindows() {
 }
 
 
-// The whole page's markup for a model. The server's PAGE_NAME is SITE_NAME; a Pi's installer
-// sets its brand.txt name in opts.js. A Pi is a LED Pi when its LED module's installer has
-// set LED_PI in opts.js, a plain Pi otherwise.
+// The whole page's markup for a model: the server's when PAGE_NAME is SITE_NAME, a LED
+// Pi's when LED_PI is set in opts.js, a plain Pi's otherwise.
 function buildPageHTML(model) {
   const modelName = model.trim();
   serverMode = modelName === SITE_NAME;
@@ -285,14 +271,9 @@ function buildPageHTML(model) {
   ].filter(Boolean).join('\n');
 }
 
-// Something was picked that changes a device (reportStatusPick() in status.js: an
-// item in the menu of a button that shows status icons, or of a button drawn with
-// statusRefresh, as the scenes' are): its status is read again soon, so the icons show
-// what the pick did, and the pick counts as activity, as a menu's switch keeps its click
-// from the page. scope is the status scope the pick was in, whose status alone is read
-// ('room', 'pixels'), or null for a pick outside every scope, which has them all read:
-// a scene changes the room's devices and can stop the pixels. The reads are booked
-// first, so that the activity beginning after idleness does not read at once as well.
+// A pick changed a device: the status of its scope is read again soon, or every status
+// when scope is null, and the pick counts as activity. The reads are booked first, so
+// that activity beginning after idleness does not read at once as well.
 // onStatusPick('pixels'); onStatusPick(null)
 function onStatusPick(scope) {
   statusManagers().forEach(manager => {
@@ -361,33 +342,20 @@ function resetActivityTimer() {
   App.activityTimeout = setTimeout(activityStop, TIMEOUT_INTERVAL * 1000);
 }
 
-// Resumes the services on activity: the room's and the Pixels' status, each with a
-// request of its own so neither waits for the other, and the open thermostat and VMs
-// windows' reads (a window not loaded is not open). The stars run on through idleness:
-// their animations are the compositor's alone, so they cost nothing to leave running.
+// Resumes the services on activity: the room's and the Pixels' status and the open
+// thermostat and VMs windows' reads. The stars run on through idleness, as their
+// animations are the compositor's alone.
 function activityBegin() {
   statusManagers().forEach(manager => manager.showStatus());
-  const hvacModule = loadHvac.loaded();
-  if (hvacModule) {
-    hvacModule.resumeHvacRefresh();
-  }
-  const vmsModule = loadVmsWindow.loaded();
-  if (vmsModule) {
-    vmsModule.resumeVmsRefresh();
-  }
+  loadHvac.ifLoaded('resumeHvacRefresh');
+  loadVmsWindow.ifLoaded('resumeVmsRefresh');
 }
 
 // pauses the services when idle
 function activityStop() {
   statusManagers().forEach(manager => manager.hideStatus());
-  const hvacModule = loadHvac.loaded();
-  if (hvacModule) {
-    hvacModule.pauseHvacRefresh();
-  }
-  const vmsModule = loadVmsWindow.loaded();
-  if (vmsModule) {
-    vmsModule.pauseVmsRefresh();
-  }
+  loadHvac.ifLoaded('pauseHvacRefresh');
+  loadVmsWindow.ifLoaded('pauseVmsRefresh');
 }
 
 // a pick that changes a device has its status read again soon (status.js)
@@ -427,10 +395,9 @@ function selectRoom(_mode) {
 
 //// page templates ////
 
-// the main grid (server + LED Pi): the server-only APT group (apt.js), the Pixels group
-// (pixels.js), then the server-only room group, whose grid selectRoom() draws. The
-// Pixels group and the room group are a status scope each, so each status paints its own
-// buttons' status icons (pixels.js, rooms.js).
+// The main grid of the server and a LED Pi: the APT group, the Pixels group and the room
+// group, whose grid selectRoom() draws. The Pixels group and the room group are a status
+// scope each, so each status paints its own buttons' status icons.
 function mainGridTemplate(f) {
   if (!f.isLedCapable) return '';
   return `
@@ -477,40 +444,16 @@ App.destroyAll = function() {
   endService('uploader', 'destroy');
   endService('colorPrompt', 'destroy');
   closeBathroomSettings();
-  // not loaded means not open
-  const hvacModule = loadHvac.loaded();
-  if (hvacModule) {
-    hvacModule.closeHvacWindow();
-  }
+  // the windows loaded on demand: one not loaded is not open
+  loadHvac.ifLoaded('closeHvacWindow');
   closePixelsWindow();
-  const lanScanModule = loadLanScanner.loaded();
-  if (lanScanModule) {
-    lanScanModule.closeLanScanner();
-  }
-  const backupModule = loadBackupWizard.loaded();
-  if (backupModule) {
-    backupModule.closeBackupWizard();
-  }
-  const vmsModule = loadVmsWindow.loaded();
-  if (vmsModule) {
-    vmsModule.closeVmsWindow();
-  }
-  const disksModule = loadDisksWindow.loaded();
-  if (disksModule) {
-    disksModule.closeDisksWindow();
-  }
-  const upsModule = loadUpsWindow.loaded();
-  if (upsModule) {
-    upsModule.closeUpsWindow();
-  }
-  const pveStatusModule = loadPveStatusWindow.loaded();
-  if (pveStatusModule) {
-    pveStatusModule.closePveStatusWindow();
-  }
-  const wifiModule = loadWiFiSelector.loaded();
-  if (wifiModule) {
-    wifiModule.closeWiFiSelector();
-  }
+  loadLanScanner.ifLoaded('closeLanScanner');
+  loadBackupWizard.ifLoaded('closeBackupWizard');
+  loadVmsWindow.ifLoaded('closeVmsWindow');
+  loadDisksWindow.ifLoaded('closeDisksWindow');
+  loadUpsWindow.ifLoaded('closeUpsWindow');
+  loadPveStatusWindow.ifLoaded('closePveStatusWindow');
+  loadWiFiSelector.ifLoaded('closeWiFiSelector');
   endService('wifiNavIcon', 'destroy');
   endService('bookmarks', 'close');
   endService('cameraView', 'close');

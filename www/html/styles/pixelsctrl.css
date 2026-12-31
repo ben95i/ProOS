@@ -14,7 +14,7 @@
 /* Loading..., or why there are no boxes */
 .pixels__message {
   font-size: 18px;
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 .pixels__message--error {
@@ -52,7 +52,7 @@
   display: block;
   margin-top: 2px;
   font-size: 16px; /* a step under the 18px name */
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 /* the solid colour a host is set to, ringed so a dark colour still shows on

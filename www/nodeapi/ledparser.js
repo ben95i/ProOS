@@ -1,27 +1,10 @@
 //// Automate API - LED Pixels (server) ////
 //
-// The server's LED routes, every one a GET answered as JSON (utilities.js). Each
+// The server's LED routes below /api/leds/, every one a GET answered as JSON. Each
 // sends to every LED host in opts.json (ledHosts), which answers the same route
-// (rpi/ledparser.js), or reads the hosts:
-//   /api/leds/play/<effect>[?value=]   plays an effect or video (textscroll's settings
-//                                      as URL-safe base64 in value); answers "OK" or
-//                                      "No answer from <names>"
-//   /api/leds/shuffle                  plays one effect from ledShuffle on every host
-//   /api/leds/stop · /api/leds/pause   stops or pauses the pixels
-//   /api/leds/color?value=<RRGGBB>     shows a colour; answers "OK" at once
-//   /api/leds/brightness?value=<0-255> the brightness; answers "OK" at once
-//   /api/leds/speed?value=<0-255>      the effect speed, 255 real speed; "OK" at once
-//   /api/leds/hosts/status             what every host shows, with its brightness and
-//                                      speed, for the Pixels buttons' status icons and
-//                                      the Pixels menus (ledstatus.js), on one request:
-//                                      { hosts: [{ name, value, speed, unanswered }] }
-// and, for the Pixels window, the hosts one at a time:
-//   /api/leds/hosts                    [{ url: 'http://192.168.1.12:80', name: 'LEDwall' }]
-//   /api/leds/hosts/<name>/status      { effect, state, color, brightness, speed }, or
-//                                      "No answer from <name>"
-//   /api/leds/hosts/<name>/brightness?value=<0-255> · /speed?value=<0-255>   "OK"
-// The Pis install rpi/ledparser.js over this file, with the same routes for their own
-// pixels. The Shuffle list is the same one the Pis pick from.
+// (rpi/ledparser.js), or reads the hosts, all at once or one at a time for the Pixels
+// window. The Pis install rpi/ledparser.js over this file, with the same routes for
+// their own pixels. See www/CLAUDE.md, *Modules*.
 const { LED_HOSTS, LED_SHUFFLE } = require('./options');
 const { registerCommandRoute, queryText, heldReads } = require('./utilities');
 const { checkedHostStatus, answeredHostRow, failedHostRow } = require('./ledstatus');
@@ -36,7 +19,7 @@ const STATUS_READ_TIMEOUT = 1500; // in (ms)
 const ANSWER_WAIT = 1500; // in (ms)
 
 // The page reads this prefix as "some hosts did not answer" and shows the message
-// (LED_NO_ANSWER in pixelsmenu.js). The Pis' own replies never start with it.
+// (LED_NO_ANSWER in html/apps/pixels.js). The Pis' own replies never start with it.
 const NO_ANSWER_PREFIX = "No answer from";
 
 // A host's LED routes, below its URL: /api/leds/<route>
@@ -73,12 +56,9 @@ function hostRouteURL(host, route, value = '') {
 }
 
 /**
- * The commands for one host. At most one request is in flight to the host, and at
- * most one command of each kind waits behind it: 'level' for the brightness,
- * 'speed' for the speed, 'scene' for everything else. A newer command replaces the
- * one of its kind that is waiting, so a dragged slider or colour map never builds a
- * queue, the host gets its commands in order, and the last value always lands. A
- * host that is slow or off only holds up its own queue.
+ * The commands for one host: one request in flight, and behind it at most one waiting
+ * command of each kind ('level', 'speed', 'scene'), which a newer one replaces. So a
+ * dragged slider never builds a queue, and a slow host holds up only its own.
  */
 class HostLane {
     constructor(host) {
@@ -175,10 +155,9 @@ function forgetHostsStatus(sends) {
     });
 }
 
-// Sends one route to every host at once. The brightness, the speed and colours are
-// sent many times a second while they are dragged, so the page is answered at once
-// for those; anything else waits up to ANSWER_WAIT and names the hosts that did not
-// answer.
+// Sends one route to every host at once. The brightness, the speed and colours, sent
+// many times a second while dragged, are answered at once, and anything else waits up
+// to ANSWER_WAIT and names the hosts that did not answer.
 async function sendToAllHosts(hosts, route, value) {
     const kind = routeKind(route);
     const sends = hosts.map(host => laneFor(host).send(kind, route, value));
@@ -201,13 +180,10 @@ async function sendToAllHosts(hosts, route, value) {
     return `${NO_ANSWER_PREFIX} ${silentNames}`;
 }
 
-// Asks one host what it is showing, how bright and how fast, and answers it
-// checked (checkedHostStatus() in ledstatus.js), so only these values ever reach the
-// page:
+// Asks one host what it is showing, how bright and how fast, and answers it checked
+// (checkedHostStatus() in ledstatus.js). Throws when the host does not answer with a
+// status and a brightness within STATUS_READ_TIMEOUT.
 //   { effect: "maze", state: "active", color: null, brightness: 128, speed: 255 }
-// effect and color are null where they do not apply, and speed is null from a Pi
-// that gives none. Throws when the host does not answer with a status and a
-// brightness within STATUS_READ_TIMEOUT.
 async function readHostStatus(host) {
     const url = hostRouteURL(host, 'status');
     const response = await fetch(url, { signal: AbortSignal.timeout(STATUS_READ_TIMEOUT) });
@@ -320,12 +296,9 @@ async function withLedHosts(useHosts) {
 }
 
 /**
- * Sends one LED route to every host, as the rooms' scenes do:
+ * Sends one LED route, the hosts' route below /api/leds/ with its ?value= when it has
+ * one, to every host, as the rooms' scenes do:
  * sendLedCommand('play/abstract') -> "OK", or "No answer from LEDwall"
- * sendLedCommand('stop')
- * @param {string} route - the hosts' route below /api/leds/
- * @param {string} value - its ?value=, '' for none
- * @returns {Promise<string>}
  */
 function sendLedCommand(route, value = '') {
     return withLedHosts(hosts => sendToAllHosts(hosts, route, value));

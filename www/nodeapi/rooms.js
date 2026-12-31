@@ -30,41 +30,6 @@ const PICO_PORT = 4000;
 // Another Automate device's port (a Pi or the bedroom PC), answering /api/<route>
 const AUTOMATE_DEVICE_PORT = 80;
 
-//// helpers ////
-
-// Everything a failed child process can tell, on one line:
-// processProgramError(error) -> "Command failed with code 1 ,signal: NONE : Message: …"
-function processProgramError(error, separator = ' : ') {
-    if (!error) {
-        return 'Unknown error occurred';
-    }
-    if (typeof error === 'string') {
-        return error;
-    }
-    let stderr = '';
-    if (typeof error.stderr === 'string') {
-        stderr = error.stderr.trim();
-    }
-    let stdout = '';
-    if (typeof error.stdout === 'string') {
-        stdout = error.stdout.trim();
-    }
-    const code = error.code || 'UNKNOWN';
-    const signal = error.signal || 'NONE';
-    const baseMessage = (error.message || '').trim();
-    const lines = [`Command failed with code ${code} ,signal: ${signal}`];
-    if (baseMessage) {
-        lines.push(`Message: ${baseMessage}`);
-    }
-    if (stderr) {
-        lines.push(`stderr: ${stderr}`);
-    }
-    if (stdout) {
-        lines.push(`stdout: ${stdout}`);
-    }
-    return lines.join(separator);
-}
-
 //// device calls ////
 
 // Unescapes a device's answer and, when a delimiter is given, answers what sits
@@ -130,12 +95,9 @@ async function callPicoText(target, picoCommand, picoValue = '') {
     return response.trimEnd();
 }
 
-// Sends one command from a Pico code table (command -> [Pico command, Pico value,
-// reader]) to the Pico at target. A null value is the website's (the "_set"
-// commands): it is sent as the Pico reads it, a whole number of up to 4 digits
-// ("0128" -> "128"), and refused here when it is not one, so an empty value never
-// reaches the Pico as 0. Ranges within that are checked by the Pico itself. caller
-// names the room in an error.
+// Sends one command from a Pico code table to the Pico at target, caller naming the
+// room in an error. A null table value is the page's (the "_set" commands), refused here
+// unless a whole number of up to 4 digits, so an empty one never reaches the Pico as 0.
 // sendPicoCode(["3", null, callPico], DEVICE_ADDRESSES.bthrlight1, '128', 'bthrXmit')
 async function sendPicoCode(codes, target, value, caller) {
     const [picoCommand, fixedValue, reader] = codes;
@@ -154,11 +116,10 @@ async function sendPicoCode(codes, target, value, caller) {
     return await reader(target, picoCommand, picoValue);
 }
 
-// A device driven by a code table: the send function it answers takes the page's
-// command and its ?value=, looks the command up in the table, and hands its entry
-// (a code, a route, an array) and the value to act; an unknown command answers
-// invalid. tableDevice(STEREO_CODES, INVALID_COMMAND, code => callPiRoute(…, { code }))
-// -> async (command, value) => the device's reply
+// A device driven by a code table: answers a send function that looks the page's
+// command up in the table and hands its entry and the ?value= to act, an unknown
+// command answering invalid.
+// tableDevice(STEREO_CODES, INVALID_COMMAND, code => callPiRoute(…, { code }))
 function tableDevice(table, invalid, act) {
     return async function sendCommand(command, value = '') {
         if (!hasCommand(table, command)) {
@@ -174,28 +135,18 @@ function tableDevice(table, invalid, act) {
 const PC_WAKING = 'waking';
 const PC_SLEEPING = 'sleeping';
 
-// How long a PC's state read waits for its ping, in (sec). A PC that is on answers within
-// a few milliseconds, so this is how long one that is off takes to show as off. The on and
-// off commands wait the longer time of localPing() (utilities.js), as they act on the answer.
+// How long a PC's state read waits for its ping, in (sec), which is how long a PC that
+// is off takes to show as off. The on and off commands wait the longer time of
+// localPing() (utilities.js), as they act on the answer.
 const PC_STATE_PING_WAIT = "0.35";
 
 // how the calls below word a command that never reached its device
 const FAILED_REPLY = /^(commonAPIRequest|Command failed)/;
 
-// A PC-style device driven by a ping and two actions. Its state command answers "1"
-// online, "0" offline, or "waking" / "sleeping" from an on or off command until the PC
-// has done it, or its time is over (wakeLimit, sleepLimit, in ms), when the ping counts
-// again. The state is checked afresh each time it is asked for. Its on and off commands
-// act (turnOn, turnOff) only when the ping says the state would change, answering
-// "<address> is already online" (or offline, waking, sleeping) otherwise, so a power
-// button is never pressed twice for one change. Any other command answers invalid.
-// Optional: isReady, async () => true once a waking PC that answers its ping can be used;
-// repeatTurnOn, true to send turnOn again at each check while it wakes, for a turnOn that
-// is harmless to repeat and may get lost (wake-on-LAN while the PC is still going down).
-// pingSwitchedDevice({ address, stateCommand: 'brpc', onCommand: 'brpcon',
-//   offCommand: 'brpcoff', turnOn, turnOff, wakeLimit: 60000, sleepLimit: 30000,
-//   isReady, repeatTurnOn: true, invalid: INVALID_COMMAND })
-// -> async (command) => the reply
+// A PC-style device driven by a ping and two actions: its state command answers "1",
+// "0", or "waking" / "sleeping" while a change is under way, and its on and off act only
+// when the ping says the state would change. See www/CLAUDE.md, *PC power*.
+// pingSwitchedDevice({ address, stateCommand: 'brpc', turnOn, turnOff, … }) -> async (command) => reply
 function pingSwitchedDevice(device) {
     // the change under way, { state: PC_WAKING or PC_SLEEPING, endsAt }, or null
     let powerChange = null;
@@ -298,11 +249,9 @@ function pingSwitchedDevice(device) {
 }
 
 // Asks another Automate device (a Pi or the bedroom PC) for one of its routes and
-// answers its reply, by default what sits between its first and last "|" (the
-// serial replies), or with delimiter '' the whole reply. A route that takes longer than
-// the others to answer is given its own answerLimit in ms:
+// answers its reply: what sits between its first and last "|" (the serial replies), or
+// with delimiter '' all of it. A slow route is given its own answerLimit in ms.
 // callPiRoute(DEVICE_ADDRESSES.brpi, 'serial/hub', { code: '10007' }) -> "900"
-// callPiRoute(DEVICE_ADDRESSES.brpi, 'relax/status', null, '') -> "1~rain"
 async function callPiRoute(target, route, queryValues = null, delimiter = '|', answerLimit = PROCESS_TIMEOUT) {
     let address = `http://${target}:${AUTOMATE_DEVICE_PORT}/api/${route}`;
     if (queryValues !== null) {
@@ -314,12 +263,6 @@ async function callPiRoute(target, route, queryValues = null, delimiter = '|', a
 
 //// room status ////
 
-// Collects the devices of one room for its status, as the array the page reads on one
-// request. Each device has an id, which a button on the page names to show the device's
-// status icon (a grid row's status, html/roomgrid.js): a new device is one addDevice()
-// here and its id on its button's row. A device whose reading is 0 is off, a whole
-// number on, and anything else (an error) unknown; an error that says the device did not
-// answer (isNoAnswer()) is marked unanswered, and any other is the device's own.
 // The first field of a player's reading (RoomManager.addPlayer()) -> its status, and
 // its change while it is on its way to playing. As a PC waking, a player still
 // starting counts as off.
@@ -333,17 +276,16 @@ const PLAYER_STATES = {
 // (RoomManager.addLeds()): it holds a still picture, a colour or an effect paused
 const LEDS_CHANGE_PAUSED = 'paused';
 
-// What a reading holds when its device did not answer, wherever in it (a reading may
-// wrap it, "invalid response: commonAPIRequest exception: …"): a device call that
-// failed or timed out, and ztermcom's line for a serial device that sent no reply
-// within its wait (rpi/ztermcom.c), as a stereo does while it starts up or shuts down.
+// What a reading holds, wherever in it, when its device did not answer: a device call
+// that failed or timed out, and ztermcom's line for a serial device that sent no reply
+// within its wait, as a stereo does while it starts up or shuts down.
 const NO_ANSWER_TEXTS = [
     'commonAPIRequest exception',
     'Max response wait time exceeded'
 ];
 
 // True for a reading that says its device did not answer, which the page reads again
-// before it shows a failure (a device's unanswered, html/rooms/roomstate.js):
+// before it shows a failure (a device's unanswered, html/core/status.js):
 // isNoAnswer('commonAPIRequest exception: fetch failed') -> true
 // isNoAnswer('Command failed … Max response wait time exceeded (800 ms) …') -> true
 // isNoAnswer('lrXmit: invalid command') -> false
@@ -352,6 +294,9 @@ function isNoAnswer(value) {
     return NO_ANSWER_TEXTS.some(noAnswerText => text.includes(noAnswerText));
 }
 
+// Collects the devices of one room for its status, each under the id a button on the
+// page names to show its status icon. A reading of 0 is off, a whole number on, and
+// anything else unknown, marked unanswered when isNoAnswer() says so.
 class RoomManager {
     constructor() {
         this.devices = [];
@@ -379,12 +324,9 @@ class RoomManager {
 
     // Adds a player, whose reading is "1~<what it plays>" while it plays, "0" while
     // stopped, and "starting~<what>" on its way to playing, which its device says as
-    // change; any other reading (an error) is unknown.
-    // The page draws its status icon as a play (a grid row's statusKind
-    // 'playback', html/roomgrid.js).
+    // change. See www/CLAUDE.md, *Device status icons*, *Kinds*.
     // addPlayer('relax', 'Relax Sounds', 'starting~rain')
-    //   -> { id: 'relax', name: 'Relax Sounds', value: 'starting~rain', status: false,
-    //        unanswered: false, change: 'starting' }
+    //   -> { id: 'relax', ..., status: false, unanswered: false, change: 'starting' }
     addPlayer(id, name, value) {
         const [playerState] = String(value).split('~');
         let playerStatus = null;
@@ -404,18 +346,11 @@ class RoomManager {
         });
     }
 
-    // Adds a set of LEDs that plays effects and shows colours, whose reading is its LED
-    // state (ledstate.js, "lit~level~shown~running"): on while an effect runs or any
-    // LED is lit, off otherwise, and any other reading (an error) unknown. Lit with no
-    // effect running (a colour, or an effect paused) its change says paused.
-    // The page draws its status icon as LEDs' (a grid row's statusKind 'leds',
-    // html/roomgrid.js): a play while an effect runs, the green dot while only lit,
-    // the black dot while off.
-    // addLeds('ambient', 'Ambient Light', '1~233~bed_leds_au~1')
-    //   -> { id: 'ambient', name: 'Ambient Light', value: '1~233~bed_leds_au~1',
-    //        status: true, unanswered: false, change: null }
-    // a colour, '1~120~c~0' -> status: true, change: 'paused'
-    // off, '0~255~0~0'      -> status: false, change: null
+    // Adds a set of LEDs that plays effects, whose reading is its LED state (ledstate.js):
+    // on while an effect runs or any LED is lit, its change paused while lit with none
+    // running. See www/CLAUDE.md, *Device status icons*, *Kinds*.
+    // addLeds('ambient', 'Ambient Light', '1~120~c~0')
+    //   -> { id: 'ambient', ..., status: true, unanswered: false, change: 'paused' }
     addLeds(id, name, value) {
         const state = ledStateFields(value);
         let ledsStatus = null;
@@ -480,30 +415,34 @@ function forgetRoomStatus() {
 
 //// routes ////
 
-// Starts a scene's sends together without waiting for them, and answers "OK":
+// Starts a scene's sends together without waiting for them, and answers "OK". Once the
+// sends have ended the shared statuses are dropped again: a status read while the scene
+// was on its way may hold the devices as they were before it.
 // startScene([sendLamp('wl1_led1on'), sendLamp('wl1_led2on')]) -> "OK"
 function startScene(sends) {
-    Promise.all(sends).catch(() => {});
+    Promise.all(sends).catch(() => {}).then(() => forgetRoomStatus());
     return "OK";
 }
 
-// Adds GET /api/<room>/<device>/:command, answered by sendCommand(command, value),
-// value being the request's ?value= ('' without one). A device command may change
-// what a room status reads, so the shared statuses are dropped first.
-// registerDeviceRoute(app, 'livingrm', 'lamp', sendLampCommand)
+// Adds GET /api/<room>/<device>/:command, answered by sendCommand(command, value), the
+// value its ?value= or ''. The shared room statuses are dropped before the command and
+// again once it has ended, as a status read meanwhile may hold the device as it was.
 //   GET /api/livingrm/lamp/wl1_dual_set?value=120 -> sendLampCommand('wl1_dual_set', '120')
 function registerDeviceRoute(app, room, device, sendCommand) {
-    registerCommandRoute(app, `/api/${room}/${device}/:command`, request => {
+    registerCommandRoute(app, `/api/${room}/${device}/:command`, async request => {
         forgetRoomStatus();
         const value = queryText(request, 'value');
-        return sendCommand(request.params.command, value);
+        try {
+            return await sendCommand(request.params.command, value);
+        } finally {
+            forgetRoomStatus();
+        }
     });
 }
 
 module.exports = {
     PROCESS_TIMEOUT,
     DEVICE_ADDRESSES,
-    processProgramError,
     callPico,
     callPicoText,
     sendPicoCode,

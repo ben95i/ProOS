@@ -1,41 +1,11 @@
 //// Automate REST API - Server Commands ////
 //
-// The Server window's commands (www/html/server.js), streamed to the page as
-// they run:
-//   GET /api/svrcmd?cmd=<command>&out=<output file>&arg=<argument>
-// starts the command and follows its output file, ram/store/<out>.txt, sending one
-// JSON event per line (application/x-ndjson) as the output grows:
-//   {"type":"waiting","command":"mnt_arch_region"}  another command holds the
-//                                                    file; this one starts after it
-//   {"type":"start","command":"unmnt_arch_region"}  the run began
-//   {"type":"text","text":"detaching archive...\n"} new output, whole lines
-//   {"type":"done","code":0}                         the run ended, its exit code
-//   {"type":"error","message":"..."}                 it did not start, or its
-//                                                    output was lost
-// The command is started through the controller's runServerCommand(): on the
-// Proxmox host it drops a trigger file that file-monitor.sh runs, and on a Pi
-// (rpi/controller.js) it runs the Wi-Fi selector's command itself ('wifijoin' with
-// its argument, the Pi joining a network). Both write the run's output between two
-// marker lines:
-//   @START|<command>|<epoch ms>
-//   @END|<command>|<exit code>|<epoch ms>
-// A run is the one asked for when its @START names the command and is no older
-// than the request, so an earlier run left in the file is never shown as new.
-//
-// Every page (every user) goes through this API, so it keeps one run per output
-// file and hands it to everyone who asks:
-//   - a request for the command already running on its file joins that run: it
-//     is sent every event so far, then the live ones, and no second run starts;
-//   - a request for another command on a file in use (the Archive's attach and
-//     detach share regions.txt) is told it is waiting, and starts once
-//     that run ends, so no run's output is emptied away while someone is reading
-//     it;
-//   - a run is followed to its end even when every page has gone, so a page
-//     opened later can join it, and the file's next run waits for it.
-//
-// Mounted with one line in server.js:
-//   const { registerSvrCmdRoutes } = require('./svrcmd');
-//   registerSvrCmdRoutes(app);
+// GET /api/svrcmd?cmd=&out=&arg= starts a server command and follows its output file,
+// ram/store/<out>.txt, sending the page one JSON event per line as the output grows.
+// The run asked for is the one whose @START marker names the command and is no older
+// than the request, so an earlier run left in the file is never shown as new. One run
+// is kept per output file and shared: a request for the command running joins it, and
+// one for another command on that file waits. See www/CLAUDE.md, *Modules*.
 
 const fsPromises = require('fs/promises');
 const path = require('path');
@@ -84,12 +54,9 @@ function startServerCommand(command, commandArg) {
 const TAIL_CHECK_BYTES = 64;
 
 /**
- * Reads an output file's new whole lines, from where the last read ended, so a
- * long run's output is read once rather than on every poll. The file is emptied
- * (or replaced) before each run: a file whose inode changed, that shrank, that
- * went away, or whose bytes before the offset are no longer the ones read there,
- * is read again from its start, and the read says it restarted.
- * const tail = new OutputTail('/var/www/html/ram/store/regions.txt');
+ * Reads an output file's new whole lines from where the last read ended, so a long
+ * run's output is read once. A file emptied or replaced since (its inode, its size or
+ * the bytes before the offset changed) is read from its start, the read saying so.
  * await tail.readLines() -> { lines: ['@START|mnt_arch_region|1700000000500', 'ok'], restarted: false }
  */
 class OutputTail {
@@ -189,9 +156,8 @@ function isMark(fields, mark, command) {
 
 /**
  * One run of a command on its output file, and the pages following it: an
- * EventBroadcast (utilities.js) whose finish() also frees the output file for
- * its next run. `ended` settles once the run is over, which a request waiting
- * for the file awaits.
+ * EventBroadcast whose finish() also frees the output file for its next run.
+ * `ended` settles once the run is over, which a request waiting for the file awaits.
  */
 class CommandRun extends EventBroadcast {
     constructor(command, outputFile, commandArg) {

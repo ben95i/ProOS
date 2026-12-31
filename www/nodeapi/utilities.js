@@ -1,14 +1,11 @@
 //// Automate API - shared utilities ////
 //
-// What several API modules share and none of them owns: the small helpers (waiting,
-// text and command tables), the status files' rows, the one ping, a Pi's task queue
-// and GPIO call, the command routes' plumbing (registerCommandRoute and what goes
-// with it) and the JSON-lines event streams. The same file on the server and every
-// Pi, where rpi/controller.js, rpi/ledparser.js and a module's custom.js use it too.
-//   const { registerCommandRoute, queryText } = require('./utilities');
-//   const { EventBroadcast, beginEventStream, writeLine } = require('./utilities');
-//   const { wait, isNumeric, hasCommand, localPing } = require('./utilities');
-// It requires no other API module, so any of them may require it.
+// What several API modules share and none of them owns: the small helpers, the status
+// files' rows, the one ping, a Pi's serial queue and GPIO call, the command routes'
+// plumbing and the JSON-lines event streams. The same file runs on the server and
+// every Pi, where rpi/controller.js, rpi/ledparser.js and a module's custom.js use it
+// too. It requires no other API module, so any of them may require it.
+// See www/CLAUDE.md, *Modules*.
 
 const { execFile } = require('child_process');
 const util = require('util');
@@ -20,6 +17,39 @@ const execFileAsync = util.promisify(execFile);
 // waits ms milliseconds
 function wait(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// Everything a failed child process can tell, on one line:
+// processProgramError(error) -> "Command failed with code 1 (Signal: NONE) : Message: …"
+function processProgramError(error, separator = ' : ') {
+    if (!error) {
+        return 'Unknown error occurred';
+    }
+    if (typeof error === 'string') {
+        return error;
+    }
+    let stderr = '';
+    if (typeof error.stderr === 'string') {
+        stderr = error.stderr.trim();
+    }
+    let stdout = '';
+    if (typeof error.stdout === 'string') {
+        stdout = error.stdout.trim();
+    }
+    const code = error.code || 'UNKNOWN';
+    const signal = error.signal || 'NONE';
+    const baseMessage = (error.message || '').trim();
+    const lines = [`Command failed with code ${code} (Signal: ${signal})`];
+    if (baseMessage) {
+        lines.push(`Message: ${baseMessage}`);
+    }
+    if (stderr) {
+        lines.push(`stderr: ${stderr}`);
+    }
+    if (stdout) {
+        lines.push(`stdout: ${stdout}`);
+    }
+    return lines.join(separator);
 }
 
 // True for text that is a whole number: isNumeric('0128') -> true, isNumeric('1.5') -> false
@@ -61,9 +91,8 @@ function hasCommand(table, command) {
 
 //// status rows ////
 //
-// What the readers of the host's status files share (backup.js, vms.js, disks.js,
-// ups.js, pvestatus.js): a field as a number or as text, the file's rows, and the
-// rows read into a status by a table of readers, one per row name.
+// What the readers of the host's status files share: a field as a number or as text,
+// the file's rows, and the rows read into a status by a table of readers.
 
 // a status field as a number, or null when empty: '3600' -> 3600
 function numberOrNull(field) {
@@ -100,12 +129,7 @@ function parseRows(text, onRow) {
 // Reads a status file's rows into status and answers it: each row is handed, with the
 // status, to the reader the table has under the row's name (its first field), and a
 // row the table does not name is left out. A reader checks its own row's field count.
-// const ROW_READERS = {
-//     UPDATED: readUpdatedRow,
-//     GUEST: (status, fields) => { status.guests.push(parseGuest(fields)); }
-// };
-// parseStatusRows('UPDATED|17652\nGUEST|100|qemu\n', { updated: null, guests: [] }, ROW_READERS)
-// -> { updated: 17652, guests: [{ id: 100, type: 'qemu' }] }
+// parseStatusRows('UPDATED|17652\n', { updated: null }, { UPDATED: readUpdatedRow }) -> { updated: 17652 }
 function parseStatusRows(statusText, status, rowReaders) {
     parseRows(statusText, fields => {
         const rowName = fields[0];
@@ -132,11 +156,8 @@ const PING_TIMEOUT = 2500;     // in (ms), the whole ping process
 const MAX_PING_WAIT = "0.45";   // in (sec), for the one reply, unless the caller gives one
 
 /**
- * Pings an address once.
+ * Pings an address or host name once, waiting maxWait (seconds, as text) for the reply.
  * localPing('192.168.1.14') -> "1" when it answered, "0" when it did not
- * @param {string} ip - the IPv4 address or host name to ping
- * @param {string} maxWait - how long to wait for the reply, in (sec): "0.25"
- * @returns {Promise<string>} "1" or "0"
  */
 async function localPing(ip, maxWait = MAX_PING_WAIT) {
     try {
@@ -150,18 +171,33 @@ async function localPing(ip, maxWait = MAX_PING_WAIT) {
     }
 }
 
-//// a Pi's task queue and GPIO ////
+//// a Pi's serial line and GPIO ////
 //
-// What the Pi modules with a serial line share (brpi's and ledwall's custom.js): the
+// What the Pi modules with a serial line share: the send of one code to a board, the
 // queue its requests wait in, and the call that sets a GPIO output.
 
-// A queue that runs tasks one at a time, in the order they were added, with at most
-// maxQueueSize waiting. Each queue made has its own tasks, so each module makes its own
-// with its own limit. It answers the function that adds a task: its promise settles as
-// the task (a function answering a promise) does, or is rejected at once while the
-// queue is full.
-// const enqueueTask = serialTaskQueue(8);
-// enqueueTask(() => sendToSerialLine('01005')) -> the task's answer
+// the program that sends a serial code to a board and prints its reply, and how long a
+// send may take before it is given up on
+const ZTERMCOM = '/usr/bin/ztermcom';
+const SERIAL_TIMEOUT = 4500; // in (ms)
+
+// Sends one serial code to the board on a port and answers the board's reply, or why
+// the send failed. A module sends through its line's queue (serialTaskQueue()), so one
+// code is on a line at a time:
+// sendSerialCode('/dev/ttyUSB0', '01005') -> "1"
+async function sendSerialCode(port, code) {
+    try {
+        const { stdout } = await execFileAsync(ZTERMCOM, [port, code], { timeout: SERIAL_TIMEOUT });
+        return stdout;
+    } catch (error) {
+        return processProgramError(error);
+    }
+}
+
+// A queue that runs tasks one at a time, in the order added, with at most maxQueueSize
+// waiting. It answers the function that adds a task, whose promise settles as the task
+// does, or is rejected at once while the queue is full.
+// serialTaskQueue(8)(() => sendToSerialLine('01005')) -> the task's answer
 function serialTaskQueue(maxQueueSize) {
     const fifoQueue = [];
     let isQueueProcessing = false;
@@ -208,17 +244,8 @@ async function callGPIO(pin, state) {
 
 //// command routes ////
 //
-// The route plumbing every module shares: registerCommandRoute, the API text check,
-// badRequest for express-validator routes, singleFlight, one read shared by
-// every caller while it runs, and heldReads, reads also shared for a while after.
-// The one way a command route is added, on the server, on every Pi (rpi/controller.js
-// and each module's custom.js) and for the LED routes (ledparser.js):
-//   registerCommandRoute(app, '/api/livingrm/stereo/:command', request => …)
-// Every route is a GET. Its path values and query values must be API text (the
-// characters below; free text comes as URL-safe base64 with @ for =), or the request
-// is answered 400 with the values that failed. The answer is sent as JSON with 200,
-// a command's own failure included (as text), an UnknownCommandError as 404, and
-// any other exception as 500.
+// The route plumbing every module shares, registerCommandRoute being the one way a
+// command route is added, on the server and every Pi. See www/CLAUDE.md, *Node API*.
 
 // what a path or query value may hold
 const API_TEXT_PATTERN = /^[A-Za-z0-9_.#%@&-]*$/;
@@ -266,8 +293,8 @@ function badRequest(req, res) {
 }
 
 // One read shared by every caller while it runs: the first call starts read(), and
-// a call made before it settles gets the same promise. Nothing is kept once it
-// settles. const currentStatus = singleFlight(requestStatus)
+// a call made before it settles gets the same promise, nothing being kept after.
+// singleFlight(requestStatus) -> currentStatus, a function answering the one read's promise
 function singleFlight(read) {
     let inFlight = null;
     return function sharedRead() {
@@ -281,13 +308,9 @@ function singleFlight(read) {
 }
 
 // Reads shared by key: every caller asking for a key while its read runs, and for
-// reuseMs after it has settled, gets that one read's promise, so several pages polling
-// one status read its devices once. A failed read is not kept. forget() drops every
-// read held, so the next call reads afresh; a command that changes what a read
-// answers calls it.
-// const statusReads = heldReads(2000);
+// reuseMs after it has settled, gets that one read's promise, a failed read not being
+// kept. forget() drops every read held, for a command that changes what a read answers.
 // statusReads.read('bedrm', () => readBedroomStatus()) -> the status's promise
-// statusReads.forget()
 function heldReads(reuseMs) {
     // key -> { reading: its promise, settledAt: epoch ms, or null in flight }
     const reads = new Map();
@@ -328,14 +351,10 @@ function heldReads(reuseMs) {
 }
 
 /**
- * Adds GET routePath to the app, answered by answerRequest(request) (a value or a
- * promise of one), sent as JSON.
+ * Adds GET routePath (with :name for path values) to the app, answered by
+ * answerRequest(request), a value or a promise of one, sent as JSON.
  *
  * registerCommandRoute(app, '/api/leds/brightness', request => setBrightness(queryText(request, 'value')))
- *
- * @param {object} app - the express app
- * @param {string} routePath - the route, with :name for path values
- * @param {function} answerRequest - answers the request
  */
 function registerCommandRoute(app, routePath, answerRequest) {
     app.get(routePath, async (request, response) => {
@@ -359,9 +378,8 @@ function registerCommandRoute(app, routePath, answerRequest) {
 
 //// JSON-lines event streams ////
 //
-// What the routes that stream events to the page share (netscan.js, svrcmd.js):
-// the JSON-lines answer's headers, and EventBroadcast, one stream of events and
-// the pages following it.
+// What the routes that stream events to the page share (netscan.js, svrcmd.js): the
+// answer's headers, and EventBroadcast, one stream of events and the pages following it.
 
 // Begins a JSON-lines answer: one JSON event per line, never cached or buffered,
 // each line sent the moment it is written.
@@ -384,10 +402,9 @@ function writeLine(res, line) {
 }
 
 /**
- * One stream of events and the pages following it. Every event sent is kept, so a
- * page joining late is played them all before the live ones; finish() sends the
- * last event and ends every page's stream. The response handed to addViewer() must
- * already have its headers (beginEventStream()).
+ * One stream of events and the pages following it, every event kept so that a page
+ * joining late is played them all before the live ones. The response handed to
+ * addViewer() must already have its headers (beginEventStream()).
  */
 class EventBroadcast {
     constructor() {
@@ -444,12 +461,14 @@ module.exports = {
     splitByDelimiter,
     padOctet,
     hasCommand,
+    processProgramError,
     numberOrNull,
     textOrNull,
     parseRows,
     parseStatusRows,
     readUpdatedRow,
     localPing,
+    sendSerialCode,
     serialTaskQueue,
     callGPIO,
     registerCommandRoute,

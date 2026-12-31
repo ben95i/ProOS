@@ -193,9 +193,9 @@ function neighbourRoomKey(step) {
   return roomKeys[wrappedPlace];
 }
 
-// A turn of the room selector landed: draws the room at once. Its devices are read only
-// once the swiping stops (restOnRoom()). The status refresh is left armed: stopping it
-// would let any click meanwhile start a read (activityBegin() in main.js).
+// A turn of the room selector landed: draws the room at once, its devices read only once
+// the swiping stops (restOnRoom()). The status refresh is left armed, as stopping it would
+// let any click meanwhile start a read (activityBegin() in main.js).
 function turnRoom(step) {
   topNavPage.selectRoom(neighbourRoomKey(step));
 }

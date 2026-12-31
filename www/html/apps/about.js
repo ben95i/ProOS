@@ -167,7 +167,7 @@ registerListeners({
 //// the details ////
 
 // Reads the details and fills the rows, the Refresh spinner turning meanwhile. A failed
-// read is reported, leaving the values last read. A press while it reads joins it.
+// read is reported, leaving the values last read, and a press while it reads joins it.
 async function readDetails(win) {
   showSpinner(win.refreshText, win.refreshSpinner, true);
   try {

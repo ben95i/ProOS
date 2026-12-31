@@ -57,12 +57,9 @@ function onOffRowsTemplate(onRowId, offRowId) {
     <a id="${offRowId}"> Off<i class="fad fa-toggle-off"></i></a>`;
 }
 
-// The server-only APT group, drawn into the main grid by main.js. The Room button shows
-// the room on screen's icon, which main.js sets as it draws a room (selectRoom()); it is
-// drawn with the first room's until then.
-// The scene buttons (Lights, Room, All Rooms) show no status icon, yet a scene changes
-// the room's devices, so each is drawn with statusRefresh: a pick in its menu has the
-// room's status read again soon.
+// The server-only APT group, drawn into the main grid by main.js, its Room button with
+// the first room's icon until main.js draws a room (selectRoom()). The scene buttons
+// (Lights, Room, All Rooms) show no status icon, so each is drawn with statusRefresh.
 export function aptGroupTemplate() {
   const firstRoomConfig = aptRooms.configs[0];
   return `
@@ -182,14 +179,9 @@ const HVAC_RUNNING_STATES = {
 // is the first 60 s after the thermostat boots, so it is not one.
 const HVAC_SENSOR_FAULTS = [2, 3, 4];
 
-// What the HVAC button shows for a room status's HVAC field, or null when the room
-// status failed: 'off', 'heat', 'cool', 'fan' or 'error'.
-// hvac: { running, sensor, reply } from the API, running 0 idle, 1 heating, 2 cooling,
-// 3 fan only, sensor 0 ok, 1 starting, 2 startup lockout, 3 stale, 4 failed; both null
-// with the thermostat's answer in reply when it sent no status (offline, refused).
-// A sensor fault shows as an error, as the thermostat window shows it in the mode's
-// place, and so does a running code the page does not know.
-// hvacButtonState({ running: 1, sensor: 0, reply: null }) -> 'heat'
+// What the HVAC button shows for a room status's HVAC field ({ running, sensor, reply }),
+// or for null when the room status failed: 'off', 'heat', 'cool', 'fan' or 'error'. A
+// sensor fault shows as an error, and so does a running code the page does not know.
 // hvacButtonState({ running: 1, sensor: 4, reply: null }) -> 'error'
 function hvacButtonState(hvac) {
   if (hvac === null) {

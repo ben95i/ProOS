@@ -1,9 +1,8 @@
 /* Automate: upload progress panel of the Server options window (upload.js, server.js).
    A .svropt__panel the size of the main panel: the heading, file rows, bar and
-   percentage in a box, over a centred row of icon-only buttons 120 x 70px
-   (Close, Back, and Cancel while the upload runs). The bar is main.css's
-   .progress_grid. Only the percentage line sets a font size, as the * rule sizes
-   every element directly. */
+   percentage in a box, over a centred row of icon-only buttons (Close, Back, and
+   Cancel while the upload runs). Only the percentage line sets a font size, as the *
+   rule sizes every element directly. */
 
 /* One row's height; five make the list, and upload.js reads it back to scroll. The
    columns are the main panel's at their button width, so the panel keeps its size
@@ -13,27 +12,25 @@
   grid-template-columns: repeat(3, var(--svropt-button-width));
   /* the box to the button faces as far as the walls are from the window's edge: the
      edge, and a wall for the face sitting a wall up */
-  row-gap: calc(var(--svropt-edge) - -1 * var(--svropt-wall));
+  row-gap: calc(var(--svropt-edge) - -1 * var(--button-wall));
 }
 
 /*
  *  Progress box
  */
 
-/* Across the panel, and as tall as keeps the panel the main panel's height: its four
-   option rows and three row steps, less the button row and the gap over it beyond the
-   panel's own padding (the edge). Drawn up and left by a button's wall and a wall
-   wider, as a button's face sits, so its edges meet the panel's 10px edge; never
+/* Across the panel, and as tall as keeps the panel the main panel's height. Drawn up
+   and left as a button's face sits, so its edges meet the panel's edge, and never
    widening the panel, so a long name gives way instead. */
 .upl__progress {
   grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   width: 0;
-  min-width: calc(100% - -1 * var(--svropt-wall));
+  min-width: calc(100% - -1 * var(--button-wall));
   height: calc(4 * var(--svropt-button-height) - -3 * var(--svropt-row-step) - var(--svropt-edge) - var(--window-button-height));
-  margin-top: calc(-1 * var(--svropt-wall));
-  margin-left: calc(-1 * var(--svropt-wall));
+  margin-top: calc(-1 * var(--button-wall));
+  margin-left: calc(-1 * var(--button-wall));
   padding: 10px 14px 0 14px;
   border: 1px solid var(--border-color);
   border-radius: 8px;

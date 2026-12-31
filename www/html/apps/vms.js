@@ -1,25 +1,13 @@
 // Automate - VMs window (Server > Options > VMs), titled Virtual Machines: one tile per
-// Proxmox guest, three to a row, so the window is as tall as the guests the host exposes
-// (onOffGuests, rebootOnlyGuests and viewOnlyGuests in vm-control.sh). A tile shows the guest's icon (VM or LXC), its
-// state's indicator (the LAN Scanner's: blue SSH once SSH answers on port 22, green once
-// a ping answers for a guest the host checks by ping (pingTestOnlyGuests in
-// vm-control.sh), a yellow ring turning while a job runs, a yellow ! while it runs and
-// does not answer, a grey ring while stopped), its name, a line of state and a switch
-// across its foot (on starts it, off shuts it down). A reboot-only guest
-// (rebootOnlyGuests in the host's vm-control.sh) has a Reboot button there instead, which
-// asks first (Yes / No) over the window, and a view-only guest (viewOnlyGuests) only a
-// View only label, its tile only showing its state. Until the first read lands, the server windows'
-// loading gauge (loadgauge.js) stands alone in the window, its title hidden.
-// Everything comes from Proxmox through the API's /api/vms routes (nodeapi/vms.js), which
-// ask the host's vm-control.sh for a new status on each read: when the window opens,
-// after an action, on Refresh, and every POLL_MS while it is open, each read turning
-// Refresh's spinner until it lands. The POLL_MS reads stop while the page's activity
-// timer has run out (pauseVmsRefresh(), resumeVmsRefresh(), called from main.js). A start or reboot
-// counts as done once the guest's SSH (or its ping) answers; a job goes on when the
-// window closes.
+// Proxmox guest the host exposes, with its state's indicator, a line of state and its
+// control (a switch, a Reboot button that asks first, or a View only label).
+// Everything comes from the API's /api/vms routes, which ask the host's vm-control.sh for
+// a new status on each read, and is read again every POLL_MS while the window is open.
+// A job goes on when the window closes.
 // Loaded on demand by server.js; App.vmsWindow while open.
+// See www/CLAUDE.md, *VMs window*.
 
-import { makeElement, uptimeText } from '../core/utils.js';
+import { makeElement, uptimeText, setClassName, setText } from '../core/utils.js';
 import { apiURL, requestJSON } from '../core/api.js';
 import { onButtons, gridButtonTemplate } from '../core/buttons.js';
 import { serverStatusWindow, closeServerWindow, readStatus, pausePolledWindow,
@@ -128,11 +116,9 @@ function capitalized(text) {
 //// guest state ////
 
 // What a guest's tile shows, from its status, the action this window asked for and has
-// not seen begin (pending, or null), and the host's time now (status.updated):
+// not seen begin (pending, or null), and the host's time now (status.updated). switchOn is
+// where the switch stands, and locked is true while the switch and Reboot take no presses.
 // { tone, indicator, line, switchOn, locked }
-// tone: '' (up), is-busy, is-warn or is-off; indicator: ssh (up by SSH), ping (up by
-// ping), busy, warn or off; line the tile's line of state; switchOn where the switch
-// stands; locked while the switch and Reboot take no presses.
 function guestLook(guest, pending, hostNow) {
   const look = { tone: '', indicator: 'ssh', line: '', switchOn: false, locked: false };
   const job = guest.job;
@@ -223,9 +209,8 @@ function recentFailureText(guest, hostNow) {
 }
 
 // The action on a guest that the host has not begun yet, or null: one whose request is
-// on its way, or one asked for whose job has not begun. One whose job has begun (started
-// at or after it was asked for) is dropped, and one that waited PENDING_WAIT_MS is given
-// up on as an exception.
+// on its way, or one asked for whose job has not begun. One that waited PENDING_WAIT_MS
+// is given up on as an exception.
 // settlePending(vmsWin, guest) -> { action: 'start', requested, asked } or null
 function settlePending(vmsWin, guest) {
   if (vmsWin.sending.has(guest.id)) {
@@ -439,18 +424,22 @@ function addSwitch(vmsWin, guest) {
 }
 
 // Draws one tile's state: its tone, indicator, lines, switch and whether it takes presses.
+// The window is read every POLL_MS, so only what changed is written to the tile.
 function drawTile(vmsWin, guest, look) {
   const tile = document.getElementById(`vms__tile-${guest.id}`);
   if (!tile) {
     return;
   }
   const locked = look.locked || vmsWin.offline;
-  tile.className = `vms__tile ${look.tone}`.trim();
-  tile.querySelector('.vms__tile-name-text').textContent = guest.name;
+  setClassName(tile, `vms__tile ${look.tone}`.trim());
+  setText(tile.querySelector('.vms__tile-name-text'), guest.name);
   const indicator = document.getElementById(`vms__ind-${guest.id}`);
-  indicator.className = `vms__ind vms__ind--${look.indicator}`;
-  indicator.innerHTML = INDICATOR_TEXT[look.indicator];
-  document.getElementById(`vms__line-${guest.id}`).textContent = look.line;
+  // the indicator's mark goes with its class, so it is drawn again only with a new class
+  const indicatorChanged = setClassName(indicator, `vms__ind vms__ind--${look.indicator}`);
+  if (indicatorChanged) {
+    indicator.innerHTML = INDICATOR_TEXT[look.indicator];
+  }
+  setText(document.getElementById(`vms__line-${guest.id}`), look.line);
   const toggleSwitch = vmsWin.switches.get(guest.id);
   if (toggleSwitch) {
     // a switch being dragged is left where the finger has it

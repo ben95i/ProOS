@@ -1,22 +1,11 @@
-// Automate - Wi-Fi selector, opened by the Wi-Fi icon in a Pi's top bar (wifistatus.js): the
-// Pi's Wi-Fi network in one window, as a phone's Wi-Fi settings. A card shows what the Pi is on (its network and address, or
-// its hotspot), a "Use as hotspot" row holds a switch set to the mode the Pi reports, and
-// a list of the networks the Pi hears, strongest first, leads each row with its signal
-// and a lock. A tap opens the network's page in the list's place (signal, security,
-// channel, band, a password box) with Connect; Add network asks for a name too.
-// Every change (the switch, Connect) asks first, as it takes the page's connection away,
-// then runs through /api/svrcmd and watches the Pi until it answers again:
-//   wifilist             the status lines, then a scan (netmode.sh wifilist)
-//   wifistatus           the status lines alone, asked while the selector waits
-//   wifijoin [base64]    joins "NAME|$|PASSWORD", or with none the saved network; the Pi
-//                        goes back to its hotspot or old network when it cannot join
-//   apd                  starts the Pi's hotspot
-// From the hotspot, joining a network is how a new Pi first gets onto the Wi-Fi: the
-// page loses the Pi once it has joined, so the window says where to find it.
-// Loaded on demand by topnav.js; App.wifiSelector while open. Each status it reads is handed
-// to the top bar icon (actions.onStatus), so the icon follows what the window shows.
+// Automate - Wi-Fi selector, opened by the Wi-Fi icon in a Pi's top bar (wifistatus.js):
+// the Pi's Wi-Fi in one window, as a phone's Wi-Fi settings, with what the Pi is on, a
+// hotspot switch and the networks it hears. Every change asks first, as it takes the
+// page's connection away, then runs through /api/svrcmd (wifilist, wifistatus, wifijoin,
+// apd) and watches the Pi until it answers again. Loaded on demand by topnav.js, with
+// App.wifiSelector set while open. See www/CLAUDE.md, *Network icon and Wi-Fi selector*.
 
-import { makeElement, base64URLSafeEncode } from '../core/utils.js';
+import { makeElement, base64URLSafeEncodeText } from '../core/utils.js';
 import { readEventStream } from '../core/api.js';
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
   windowTitleTemplate, setWindowTitle, showSpinner,
@@ -214,12 +203,7 @@ function hotspotURL() {
 // network's name may hold any character, which btoa() alone refuses).
 // encodeSettings('Café|$|password1') -> 'Q2Fmw6l8JHxwYXNzd29yZDE@'
 function encodeSettings(text) {
-  const bytes = new TextEncoder().encode(text);
-  let binaryText = '';
-  bytes.forEach(byte => {
-    binaryText += String.fromCharCode(byte);
-  });
-  return base64URLSafeEncode(binaryText);
+  return base64URLSafeEncodeText(text);
 }
 
 // a network name's length in bytes, as WPA counts it: 'Café' -> 5
@@ -460,6 +444,9 @@ function changeCommand(change) {
 // wait runs out, the progress dialog showing each step. False when cancelled at the
 // prompt, true once sent or refused.
 async function applyChange(selector, change) {
+  if (selector.confirmCancel) {
+    return false; // its prompt is already up: a second Enter must not stack another
+  }
   const status = selector.status;
   const confirmed = await confirmDialog(selector, confirmText(status, change));
   if (!confirmed || selector.closed) {
@@ -669,8 +656,7 @@ function confirmDialog(selector, prompt) {
 
 // Draws the change's progress over the window, in the same dialog style: a spinner while
 // it sends and waits, then a check, an alert or a note, with OK. While it waits, Close
-// (✕) stops watching and closes the window; the change goes on on the Pi. A link shows
-// the Pi's page on the network it went to. progress: { phase, text, title, link, secondsLeft }
+// (✕) stops watching and closes the window, and the change goes on on the Pi.
 function showProgress(selector, progress) {
   const win = selector.win;
   let overlay = win.querySelector('#wifisel__progress');
@@ -827,8 +813,8 @@ function selectorTemplate() {
 }
 
 // Opens the selector and reads the Pi's Wi-Fi. actions.onStatus(status) is handed each
-// status it reads (null when the Pi did not answer), as the top bar icon redraws itself
-// from them. openWiFiSelector({ onStatus })
+// status it reads (null when the Pi did not answer), which the top bar icon redraws from.
+// openWiFiSelector({ onStatus })
 export function openWiFiSelector(actions = {}) {
   if (App.wifiSelector) {
     return;

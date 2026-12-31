@@ -1,16 +1,11 @@
 //// Automate API - LED State ////
 //
-// The state of a set of LEDs as the page reads it (html/core/leds.js), four
-// fields split by "~":
+// The state of a set of LEDs as the page reads it (html/core/leds.js), four fields
+// split by "~", which the bedroom's ambient lights (bedrm.js) and each LED host
+// (ledstatus.js) both answer in, so the page has one reader for both:
 //   lit~level~shown~running      "1~233~bed_leds_au~1"
-//   lit      1 while any LED is lit, else 0
-//   level    the brightness, 0-255, kept lit or off
-//   shown    the effect selected, by the name its LEDs know it under, or
-//            LED_SHOWN_COLOR for a solid colour and LED_SHOWN_NOTHING for nothing
-//   running  1 while that effect animates, 0 paused or with none
-// The bedroom's ambient lights answer theirs in it (bedrm.js), and so does each LED
-// host (ledstatus.js), so the page has one reader for both. The room status reads it
-// back for the ambient lights' status icon (RoomManager.addLeds() in rooms.js).
+// lit and running are 1 or 0, level is the brightness kept lit or off, and shown is the
+// effect selected, or LED_SHOWN_COLOR or LED_SHOWN_NOTHING. See www/CLAUDE.md, *Modules*.
 
 // what splits a state's fields, and how many it has
 const LED_STATE_SEPARATOR = '~';
@@ -35,13 +30,9 @@ function ledFlag(isOn) {
 }
 
 /**
- * An LED state as text, for the page:
+ * An LED state as text, for the page, from { lit, level, shown, running }, lit and
+ * running true or false and shown an effect's name or one of the constants above:
  * ledStateText({ lit: true, level: 233, shown: 'bed_leds_au', running: true }) -> "1~233~bed_leds_au~1"
- * ledStateText({ lit: true, level: 120, shown: LED_SHOWN_COLOR, running: false }) -> "1~120~c~0"
- * @param {object} state - { lit, level, shown, running }: lit and running true or false,
- *   level a whole number 0-255 (or its text, as a device wrote it), shown an effect's
- *   name or one of the constants above
- * @returns {string}
  */
 function ledStateText(state) {
     const fields = [
@@ -64,14 +55,10 @@ function isLedLevel(levelText) {
 
 /**
  * An LED state's fields from its text, the level kept as it is written, or null for
- * text that is not a state: another count of fields, a flag that is not 1 or 0, or a
- * level that is no whole number 0-255. shown is not checked: it is whatever the LEDs
- * call what they show.
+ * text that is not a state (its field count, a flag or its level wrong). shown is not
+ * checked, as it is whatever the LEDs call what they show.
  * ledStateFields("1~233~bed_leds_au~1")
  *   -> { lit: true, level: "233", shown: "bed_leds_au", running: true }
- * ledStateFields("brXmit: invalid command") -> null
- * @param {*} stateText - a device's reading
- * @returns {object|null}
  */
 function ledStateFields(stateText) {
     if (typeof stateText !== 'string') {

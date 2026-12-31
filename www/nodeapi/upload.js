@@ -1,25 +1,13 @@
 //// Automate REST API - File Upload ////
 //
-// Receives files in 1MB chunks and rebuilds each one under UPLOAD_DIR with
-// its original filename. Every file type is accepted except the few in
-// BLOCKED_EXT; the other limits are the size of one file and how many
-// uploads may be part way through at once.
-//
-// Mounted with one line in server.js:
-//   const { registerUploadRoutes } = require('./upload');
-//   registerUploadRoutes(app);
-//
-// The protocol, all on POST /api/upload:
-//   ?action=start&file=<url-safe base64 name>&size=<bytes>  -> { id, name }
-//   ?action=chunk&id=<id>&index=<n>   body: raw bytes       -> { received }
-//   ?action=finish&id=<id>                                  -> { name, size }
-//   ?action=abort&id=<id>                                   -> { ok: true }
-//
-// Chunks are appended to a .part file in UPLOAD_TEMP as they land, so a
-// video is never held in memory. The index has to be the next one expected;
-// a repeat of the chunk already written answers as though it landed, which
-// is what makes the browser's retry safe.
+// Receives files in chunks on POST /api/upload (?action=start, chunk, finish
+// or abort) and rebuilds each one under UPLOAD_DIR with its original filename.
+// Chunks are appended to a .part file in UPLOAD_TEMP as they land, so a video
+// is never held in memory. A repeat of the chunk already written answers as
+// though it landed, which is what makes the browser's retry safe.
+// See www/CLAUDE.md, *Route answers*.
 
+const fs = require('fs');
 const fsPromises = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
@@ -139,6 +127,26 @@ async function sweepSessions() {
     for (const id of stale) {
         await dropSession(id);
     }
+}
+
+// Deletes the part files an earlier run of the API left behind, as their sessions were
+// only in its memory and nothing else would ever remove them. Run once, as the route is
+// added and before any upload can start, when every part file is such a leftover.
+function removeLeftoverParts() {
+    let names = [];
+    try {
+        names = fs.readdirSync(UPLOAD_TEMP);
+    } catch (err) {
+        return; // no scratch folder yet, so nothing was left in it
+    }
+    const partNames = names.filter(name => name.endsWith('.part'));
+    partNames.forEach(name => {
+        try {
+            fs.unlinkSync(path.join(UPLOAD_TEMP, name));
+        } catch (err) {
+            // already gone, which is the state this was aiming for
+        }
+    });
 }
 
 const sweepTimer = setInterval(() => {
@@ -276,6 +284,7 @@ const ACTIONS = {
  * registerUploadRoutes(app)
  */
 function registerUploadRoutes(app) {
+    removeLeftoverParts();
     app.post('/api/upload',
         express.raw({ type: '*/*', limit: CHUNK_LIMIT }),
         async (req, res) => {

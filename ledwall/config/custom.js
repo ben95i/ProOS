@@ -4,12 +4,9 @@
 // serial line (ztermcom, one FIFO queue), the front button, the white LED and the
 // desktop PC's power relay. The installer copies this file over rpi/custom.js.
 
-const { execFile } = require('child_process');
-const util = require('util');
 const { shuffleLeds } = require('./ledparser');
-const { registerCommandRoute, queryText, serialTaskQueue, callGPIO } = require('./utilities');
-
-const execFileAsync = util.promisify(execFile);
+const { registerCommandRoute, queryText, sendSerialCode, serialTaskQueue,
+    callGPIO } = require('./utilities');
 
 const PINS = {
     whiteLed: "12",
@@ -19,45 +16,15 @@ const PINS = {
 
 const SERIAL_PORT = '/dev/ttyAMA0';
 
-const PROCESS_TIMEOUT = 4500;
 const MAX_QUEUE_SIZE = 8;
 
 // The serial line's queue: one request at a time, at most MAX_QUEUE_SIZE waiting
 const enqueueTask = serialTaskQueue(MAX_QUEUE_SIZE);
 
-/**
- * Formats errors thrown by Node.js child_process operations
- * @param {Error|any} error - The caught error object.
- * @param {string} [separator=' : '] - The string used to join the details.
- * @returns {string} A comprehensively formatted error string.
- */
-function processProgramError(error, separator = ' : ') {
-    if (!error) return 'Unknown error occurred';
-    if (typeof error === 'string') return error;
-    const stderr = (typeof error.stderr === 'string' ? error.stderr : '').trim();
-    const stdout = (typeof error.stdout === 'string' ? error.stdout : '').trim(); 
-    const code = error.code || 'UNKNOWN';
-    const signal = error.signal || 'NONE';
-    const baseMessage = (error.message || '').trim();
-    return [
-        `Command failed with code ${code} (Signal: ${signal})`,
-        baseMessage ? `Message: ${baseMessage}` : null,
-        stderr ? `stderr: ${stderr}` : null,
-        stdout ? `stdout: ${stdout}` : null
-    ].filter(Boolean).join(separator);
-}
-
-// FIFO queue
+// Sends one serial code to the stereo in the line's turn, and answers its reply, or why
+// the send failed: ztermCom('01005') -> "1"
 async function ztermCom(cmd) {
-    const executeTask = async () => {
-        try { // serial transmission
-            const { stdout } = await execFileAsync('/usr/bin/ztermcom', [SERIAL_PORT, cmd], { timeout: PROCESS_TIMEOUT });
-            return stdout;
-        } catch (error) {
-            return processProgramError(error);
-        }
-    };
-    return enqueueTask(executeTask);
+    return enqueueTask(() => sendSerialCode(SERIAL_PORT, cmd));
 }
 
 let isPcPowerToggling = false;

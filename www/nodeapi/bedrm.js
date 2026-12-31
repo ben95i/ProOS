@@ -1,32 +1,20 @@
 //// Automate API - Bedroom ////
 //
-// The bedroom's devices, each on its own route (rooms.js, registerDeviceRoute):
-//   GET /api/bedrm/hub/<command>          the bedroom hub's relays (desk lamp, Macs, RetroPi)
-//                                         and its temperature, over the Bedroom Pi's
-//                                         serial line
-//   GET /api/bedrm/bed/<command>[?value=] the bed's motor and the ambient lights
-//   GET /api/bedrm/pc/<command>[?value=]  the bedroom PC (ping, wake-on-LAN, sleep) and
-//                                         its display (power, brightness)
-//   GET /api/bedrm/amp/<command>          the amp, through the Bedroom Pi's own routes
-// and the relax sounds on the Bedroom Pi, which the page lists itself (RELAX_SOUNDS in
-// html/core/opts.js):
-//   GET /api/bedrm/relax/play?sound=      plays one in a loop and, once it plays, sleeps
-//                                         the PC with its display: "OK", or why not
-//   GET /api/bedrm/relax/stop             stops it
-// What plays is the room status's relax device (bedroomStatus()).
-// controller.js adds the room's status (/api/bedrm/status) and scenes
-// (/api/bedrm/scenes/<scene>) from BEDRM_ROOM. An unknown command answers
-// "brXmit: invalid command".
+// The bedroom's devices, each on its own route below /api/bedrm/ (rooms.js,
+// registerDeviceRoute): the hub's relays and temperature, the bed and its ambient
+// lights, the PC with its display and the amp, and the relax sounds on the Bedroom Pi.
+// controller.js adds the room's status and scenes from BEDRM_ROOM, and an unknown
+// command answers "brXmit: invalid command". See www/CLAUDE.md, *Commands*.
 
 const { execFile } = require('child_process');
 const util = require('util');
 const {
-    PROCESS_TIMEOUT, DEVICE_ADDRESSES, processProgramError,
+    PROCESS_TIMEOUT, DEVICE_ADDRESSES,
     callPiRoute, tableDevice, pingSwitchedDevice, RoomManager, forgetRoomStatus,
     startScene, registerDeviceRoute
 } = require('./rooms');
 const { registerCommandRoute, queryText, isNumeric, padOctet,
-    hasCommand } = require('./utilities');
+    hasCommand, processProgramError } = require('./utilities');
 const { LED_SHOWN_COLOR, LED_SHOWN_NOTHING, LED_STATE_SEPARATOR, LED_STATE_FIELD_COUNT,
     ledStateText, ledStateFields } = require('./ledstate');
 
@@ -35,6 +23,8 @@ const execFileAsync = util.promisify(execFile);
 // this room's routes start /api/bedrm/
 const ROOM_ROUTE = 'bedrm';
 const INVALID_COMMAND = "brXmit: invalid command";
+// the answer to a level that is not a whole number 0-255
+const INVALID_LEVEL = "brXmit: invalid level";
 
 //// bedroom hub ////
 
@@ -98,6 +88,7 @@ const INVALID_LIGHTS_STATE = "brXmit: invalid lights state";
 // the ambient lights' level: this prefix then the level as three digits, "16120"
 const BED_LEVEL_SET = 'bed_leds_set';
 const BED_LEVEL_CODE_PREFIX = '16';
+const BED_LEVEL_MAX = 255;
 // the ambient lights' colour, set by the Bedroom Pi itself
 const BED_COLOR_SET = 'bed_leds_hex_set';
 
@@ -132,13 +123,10 @@ async function sendHubCode(code, digit = '') {
 const sendHubCommand = tableDevice(HUB_CODES, INVALID_COMMAND, ([code, digit]) =>
     sendHubCode(code, digit || ''));
 
-// What the ambient lights show, for the page, from the board's shown field. The board
-// names an effect by its own command number, which becomes the command that starts that
-// effect, so the page needs no numbers; a solid colour ("c") and nothing ("0") become
-// the LED state's own fields for them (BOARD_SHOWN_FIELDS). null for a field that
-// names none of them.
-// shownOnLights('9') -> "bed_leds_au"; shownOnLights('c') -> "c";
-// shownOnLights('0') -> "0"; shownOnLights('77') -> null
+// What the ambient lights show, for the page, from the board's shown field: the command
+// that starts the effect the board names by number, or the LED state's own field for a
+// solid colour or nothing. null for a field that names none of them.
+// shownOnLights('9') -> "bed_leds_au"; shownOnLights('77') -> null
 function shownOnLights(boardShown) {
     if (hasCommand(BOARD_SHOWN_FIELDS, boardShown)) {
         return BOARD_SHOWN_FIELDS[boardShown];
@@ -155,19 +143,10 @@ function shownOnLights(boardShown) {
     return effectCommand;
 }
 
-// Decodes the lights' state as the bed board answers it into the page's LED state
-// (ledstate.js). The board's is an LED state already, lit~level~shown~running, but for
-// shown, which becomes what shownOnLights() names it. lit is 1 while any light is lit,
-// level the brightness 0-255 kept lit or off, as the board wrote it, and running 1
-// while the effect shown animates, 0 paused or with none. A reply that is not four
-// fields (the board not answering, or one that does not know the command) passes
-// through as it came, and one whose fields do not check out is answered as invalid.
-// decodeLightsState('1~233~9~1') -> "1~233~bed_leds_au~1" (aurora running);
-// decodeLightsState('1~233~9~0') -> "1~233~bed_leds_au~0" (aurora paused);
-// decodeLightsState('1~120~c~0') -> "1~120~c~0" (a colour);
-// decodeLightsState('0~255~0~0') -> "0~255~0~0" (off);
-// decodeLightsState('BHE: ERROR!') -> "BHE: ERROR!";
-// decodeLightsState('1~233~77~1') -> "brXmit: invalid lights state: 1~233~77~1"
+// Decodes the bed board's lights state into the page's LED state (ledstate.js), its
+// shown field named by shownOnLights(). A reply without a state's fields passes through
+// as it came, and one whose fields do not check out is answered as invalid.
+// decodeLightsState('1~233~9~1') -> "1~233~bed_leds_au~1" (aurora running)
 function decodeLightsState(reply) {
     if (typeof reply !== 'string') {
         return reply;
@@ -193,7 +172,7 @@ function decodeLightsState(reply) {
 }
 
 // Reads the ambient lights' state from the bed board, decoded for the page's Ambient
-// menu (html/rooms/bedrm.js) and for the room status (bedroomStatus()):
+// menu (html/apps/bedrm.js) and for the room status (bedroomStatus()):
 // await readLightsState() -> "1~233~bed_leds_au~1"
 async function readLightsState() {
     const [stateCode] = BED_CODES[BED_STATE];
@@ -213,7 +192,14 @@ async function sendBedCommand(command, value = '') {
         return await sendHubCode(code);
     }
     if (command === BED_LEVEL_SET) {
-        const levelCode = BED_LEVEL_CODE_PREFIX + padOctet(value);
+        // The level makes up the code's last three digits, so anything but a whole number
+        // 0-255 would send the hub another code, and no value at all would turn the lights off.
+        const level = Number(value);
+        const levelIsValid = isNumeric(value) && level >= 0 && level <= BED_LEVEL_MAX;
+        if (!levelIsValid) {
+            return INVALID_LEVEL;
+        }
+        const levelCode = BED_LEVEL_CODE_PREFIX + padOctet(level);
         return await sendHubCode(levelCode);
     }
     if (command === BED_COLOR_SET) {
@@ -316,11 +302,9 @@ const sendPcPowerCommand = pingSwitchedDevice({
     invalid: INVALID_COMMAND
 });
 
-// The PC and its display, "state~level": the state is 1 while the PC is awake, whatever
-// its display does, and the level the display's brightness as the page's 0-255, 0 while it
-// is off. "1~153"; "1~0" awake with the display off; "1~", no level, awake with the
-// brightness not known, which the menu shows without a slider; "0~" asleep; "waking" or
-// "sleeping" while the PC changes.
+// The PC with its display, "state~level": 1 while the PC is awake, then the display's
+// brightness as the page's level ("1~" when it is not known), "0~" asleep, or "waking" /
+// "sleeping" while the PC changes. See www/CLAUDE.md, *Commands*.
 async function readPcAndDisplay() {
     const pcState = await sendPcPowerCommand('brpc');
     if (pcState === "0") {
@@ -450,7 +434,7 @@ async function relaxStatus() {
 //// status and scenes ////
 
 // Reads every bedroom device at once and answers { devices }, each device under the
-// id its button on the page names (html/bedrm.js). The ambient lights are read as
+// id its button on the page names (html/apps/bedrm.js). The ambient lights are read as
 // their LED state, so their button shows an effect running apart from lit.
 async function bedroomStatus() {
     const [bedhub, amblight, bedtv, amp, relax] = await Promise.all([

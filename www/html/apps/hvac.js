@@ -13,7 +13,7 @@ import { sendCmd, requestThrottle, picoReplyError, picoRequestQueue, parsePicoNu
 import { registerListeners, gridButtonTemplate, closeButtonTemplate,
   dropdownButtonTemplate, promptWindow, showSpinner, SNAPPED_WINDOW_CLASS,
   windowTitleTemplate, spinnerIds } from '../core/buttons.js';
-import { swatchesTemplate, markSwatches, addThumbIcon,
+import { swatchesTemplate, markSwatches, addThumbIcon, followSliderLevels,
   SLIDER_ICONS } from '../core/widgets.js';
 import { openDropdown, removeDropdowns,
   beginMenuRequest, menuRequestCurrent } from '../core/dropdowns.js';
@@ -506,6 +506,7 @@ export function openHvacWindow(climateRooms) {
     colorSeq: 0,            // bumped per colour read or press, so only the newest marks a swatch
     logView: null,          // the read-out in the log box, which Refresh reads again
     pollTimer: null,        // the next status read's timer
+    readFailing: false,     // the last read got no answer from the API: the next only logs
     paused: false,          // the page went idle: no reads until it is used again
     closed: false           // set on close; a late reply is dropped
   };
@@ -580,9 +581,9 @@ function hvacPickSource(hvacWindow, roomConfig) {
   hvacRefresh(hvacWindow);
 }
 
-// Reads the thermostat's status and the source room's climate together and shows both,
-// then books the next read HVAC_POLL_MS after (hvacSchedulePoll()). When the climate
-// is the thermostat's own, one read serves both.
+// Reads the thermostat's status and the source room's climate together and shows each as
+// it lands, then books the next read once both have (hvacSchedulePoll()). A read booked
+// and not yet begun is replaced by this one.
 async function hvacRefresh(hvacWindow) {
   clearTimeout(hvacWindow.pollTimer);
   hvacWindow.pollTimer = null;
@@ -591,21 +592,38 @@ async function hvacRefresh(hvacWindow) {
   const climate = hvacWindow.sourceRoom.climate;
   hvacShowSource(hvacWindow);
   showSpinner(hvacWindow.refreshText, hvacWindow.refreshSpinner, true);
-  const statusRead = hvacRequest(HVAC_DEVICE);
+  // A read the API does not answer is reported once: while the reads keep failing, the
+  // ones after the first only log, or the popup would come back with every poll.
+  const readOptions = { quiet: hvacWindow.readFailing === true };
+  const statusRead = hvacRequest(HVAC_DEVICE, '', readOptions);
   let climateRead = statusRead;
   const climateIsThermostat = climate.target === HVAC_TARGET && climate.cmd === HVAC_DEVICE;
   if (climateIsThermostat === false) {
-    climateRead = sendCmd(climate.target, climate.cmd);
+    climateRead = sendCmd(climate.target, climate.cmd, '', readOptions);
   }
-  const [statusReply, climateReply] = await Promise.all([statusRead, climateRead]);
+  // The thermostat's own answer is drawn as it lands, not held for the source room's: a
+  // bedroom hub slow to answer would hold the setpoint and mode back with it.
+  const statusShown = statusRead.then(statusReply => {
+    if (hvacReadIsNewest(hvacWindow, sequence)) {
+      hvacShowStatus(hvacWindow, statusReply);
+    }
+    return statusReply;
+  });
+  const [statusReply, climateReply] = await Promise.all([statusShown, climateRead]);
+  hvacWindow.readFailing = statusReply === null || climateReply === null;
   // a newer read stops the Refresh spinner when it lands
-  if (hvacWindow.closed === true || sequence !== hvacWindow.readSeq) {
+  if (!hvacReadIsNewest(hvacWindow, sequence)) {
     return;
   }
   showSpinner(hvacWindow.refreshText, hvacWindow.refreshSpinner, false);
-  hvacShowStatus(hvacWindow, statusReply);
   hvacShowClimate(hvacWindow, climate, climateReply);
   hvacSchedulePoll(hvacWindow);
+}
+
+// Is this read still the window's newest, with the window open? A read overtaken by a
+// newer one, or landing after the window closed, draws nothing.
+function hvacReadIsNewest(hvacWindow, sequence) {
+  return hvacWindow.closed !== true && sequence === hvacWindow.readSeq;
 }
 
 // Books the next status read, unless the page has gone idle.
@@ -632,15 +650,19 @@ export function pauseHvacRefresh() {
   hvacWindow.pollTimer = null;
 }
 
-// The page is used again (every click comes here): reads at once if reading was paused,
-// then every HVAC_POLL_MS again. While reading is not paused, does nothing.
+// The page is used again (every click comes here): reads at once if reading was paused.
+// The read is booked for the end of the click, so a button that reads (Refresh, Mode,
+// Fan) replaces it with its own and the thermostat is asked once, not twice.
 export function resumeHvacRefresh() {
   const hvacWindow = App.hvacWindow;
   if (!hvacWindow || hvacWindow.paused === false) {
     return;
   }
   hvacWindow.paused = false;
-  hvacRefresh(hvacWindow);
+  clearTimeout(hvacWindow.pollTimer);
+  hvacWindow.pollTimer = setTimeout(() => {
+    hvacRefresh(hvacWindow);
+  }, 0);
 }
 
 // a thermometer reading: "71.3" or "72", where the thermostat answers "NA" with none
@@ -1009,12 +1031,14 @@ async function hvacOpenBrightnessMenu(hvacWindow) {
 function hvacWireBacklightSlider(hvacWindow) {
   const slider = hvacWindow.backlightSlider;
   addThumbIcon(slider.parentElement, slider, SLIDER_ICONS.brightness);
-  slider.addEventListener('input', () => {
-    hvacWindow.sendBacklight(slider.value);
-  });
-  slider.addEventListener('change', () => {
-    hvacWindow.sendBacklight.cancel();
-    hvacSaveBacklight(hvacWindow, slider.value);
+  followSliderLevels(slider, {
+    throttle: hvacWindow.sendBacklight,
+    whileDragged: (level) => {
+      hvacWindow.sendBacklight(level);
+    },
+    onRelease: (level) => {
+      hvacSaveBacklight(hvacWindow, level);
+    }
   });
 }
 

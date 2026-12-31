@@ -38,9 +38,9 @@ function extractTitle(html) {
 }
 
 /**
- * Fetches a page and answers { title, icon } for it. subCmd is the URL in
- * the site's URL-safe base64. Never throws: an invalid URL, a network
- * failure or a page with no title all answer { title: "", icon: "" }.
+ * Fetches a page and answers { title, icon } for it, subCmd being the URL in
+ * the site's URL-safe base64. Never throws: an invalid URL, a network failure
+ * or a page with no title all answer { title: "", icon: "" }.
  */
 async function runSiteLookup(subCmd) {
     try {

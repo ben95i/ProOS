@@ -1,52 +1,19 @@
 //// Camera relay ////
 //
-// Streams RTSP cameras to the website's camera window:
-//
-//   GET /api/camera/<name>   live fragmented MP4 of that camera, played by
-//                            camera.js through Media Source Extensions
-//
-// Every camera in CAMERAS gets its own route. Each is relayed by one ffmpeg
-// process that only repackages the camera's H.264 (-c copy): nothing is
-// decoded or encoded, so it costs a few percent of one core and ~20 MB.
-// ffmpeg starts with the first viewer, every further viewer shares it, and
-// it is stopped STOP_DELAY_MS after the last viewer leaves -- which in turn
-// lets the camera release its own sensor and encoder.
-//
-// The video is sent a frame at a time, each frame its own MP4 fragment, as
-// soon as ffmpeg has it; camera.js keeps a short cushion of it, so playback
-// stays smooth while frames arrive unevenly over Wi-Fi.
-//
-// The last two groups of pictures are kept (a keyframe every second with
-// rtspcam -i 15 at 15 fps), so a viewer joining a running relay gets at least
-// a second of video at once: enough to start playing straight away. A viewer
-// whose connection cannot keep up is skipped forward to the next keyframe
-// rather than buffered for, so a slow phone never grows the server's memory.
-//
-// The response headers carry what the page needs before it can play:
-//   X-Camera-Codec     the MediaSource codec string, e.g. avc1.640028
-//   X-Camera-Rotation  clockwise degrees to turn the picture: 0/90/180/270,
-//                      read from the H.264 display orientation message the
-//                      camera sends (rtspcam -r), unless set in CAMERAS
-//
-// Needs ffmpeg on the server. lighttpd must pass the response through as it
-// arrives instead of buffering it: server.stream-response-body = 2 for
-// /api/camera/.
+// Streams RTSP cameras to the website's camera window: GET /api/camera/<name>
+// answers a live fragmented MP4 of each camera in CAMERAS. One ffmpeg per
+// camera repackages its H.264 without decoding, started by the first viewer
+// and shared by the rest. A viewer that cannot keep up is skipped forward to
+// the next keyframe, so a slow phone never grows the server's memory. lighttpd
+// must pass the answer through as it arrives (server.stream-response-body = 2
+// for /api/camera/). See www/CLAUDE.md, *Doorway camera*.
 
 const { spawn } = require('child_process');
 
 //// fMP4 helpers ////
 //
-// ffmpeg hands the relay a fragmented MP4: an init segment (ftyp + moov)
-// and then one moof + mdat pair per frame. This section reads just
-// enough of it for the relay to work without decoding anything:
-//
-//   BoxReader         cuts the byte stream from ffmpeg into whole boxes
-//   readVideoConfig   the codec string the browser needs, from the moov
-//   inspectFrame      does a fragment hold a keyframe, and a rotation
-//
-// Only box headers and the first byte of each NAL unit are looked at, plus
-// the SEI messages until the rotation has been found, so the per-fragment cost
-// is a handful of reads on data that is already in memory.
+// Read just enough of ffmpeg's fragmented MP4 (an init segment, then one
+// moof + mdat pair per frame) for the relay to work without decoding anything.
 
 const BOX_HEADER_SIZE = 8;          // 32-bit size + type
 const LARGE_BOX_HEADER_SIZE = 16;   // size field of 1, then a 64-bit size
@@ -189,11 +156,9 @@ function readVideoConfig(moov) {
     };
 }
 
-// Walks the NAL units of one fragment's mdat (its frames' NAL units, each
-// with a length prefix, back to back). Answers whether it holds a keyframe
-// and, when findRotation is set, the
-// clockwise rotation its display orientation message asks for (null when
-// it carries none).
+// Walks the NAL units of one fragment's mdat and answers whether it holds a
+// keyframe and, when findRotation is set, the clockwise rotation its display
+// orientation message asks for (null when it carries none).
 function inspectFrame(mdat, nalLengthSize, findRotation) {
     let offset = boxHeaderSize(mdat);
     let isKeyframe = false;
@@ -288,10 +253,9 @@ function readSeiRotation(escapedPayload) {
     return null;
 }
 
-// Turns a display orientation message into whole clockwise degrees:
-// 0, 90, 180 or 270. H.264 states the rotation anticlockwise in 1/65536
-// turns. Both flips together are a half turn and are folded in; a single
-// mirror flip has no rotation equivalent and is left out.
+// Turns a display orientation message into whole clockwise degrees (0, 90,
+// 180 or 270), from H.264's anticlockwise 1/65536 turns. Both flips together
+// are a half turn and are folded in, and a single mirror flip is left out.
 function readDisplayOrientation(payload) {
     if (payload.length < DISPLAY_ORIENTATION_MIN_SIZE) {
         return null;
@@ -456,10 +420,9 @@ class CameraRelay {
         }
     }
 
-    // Writes to one viewer; false when skipped. While more than
-    // MAX_VIEWER_BACKLOG_BYTES still wait to go out to it, nothing more is
-    // queued for it, and it picks up again at the first keyframe after its
-    // connection has caught up.
+    // Writes to one viewer; false when skipped. A viewer with more than
+    // MAX_VIEWER_BACKLOG_BYTES still waiting is sent nothing more, and picks
+    // up again at the first keyframe after its connection has caught up.
     send(viewer, data) {
         if (viewer.res.writableLength > MAX_VIEWER_BACKLOG_BYTES) {
             viewer.needsKeyframe = true;
@@ -543,10 +506,9 @@ class CameraRelay {
         this.process.kill('SIGTERM');
     }
 
-    // ffmpeg has gone. Viewers that were watching are ended (the page
-    // reconnects by itself); viewers still waiting get an error, unless the
-    // stop was ours and they arrived during it, in which case ffmpeg is
-    // simply started again for them.
+    // ffmpeg has gone: viewers that were watching are ended (the page
+    // reconnects by itself) and viewers still waiting get an error. If the stop
+    // was ours and they arrived during it, ffmpeg is started again for them.
     processEnded(child, reason) {
         if (this.process !== child) {
             return;
@@ -629,9 +591,8 @@ class CameraRelay {
     }
 
     // Keeps the last two groups of pictures, each from a keyframe on, for
-    // admitViewer(). Frames before the first keyframe are not kept, as
-    // nothing can decode them; groups too long to keep are dropped, and new
-    // viewers then start at the next keyframe.
+    // admitViewer(). Frames before the first keyframe cannot be decoded and are
+    // not kept, and groups too long to keep are dropped.
     keepFragment(fragment, isKeyframe) {
         if (isKeyframe) {
             this.previousGroup = this.currentGroup;

@@ -1,7 +1,7 @@
 //// Automate Pi API - Bedroom Pi (brpi) ////
 //
 // The Bedroom Pi's routes (registerCustomRoutes, at the end): the amp on /dev/ttyUSB0,
-// the bedroom hub on /dev/ttyAMA0 (both through ztermcom, one FIFO queue), the relax
+// the bedroom hub on /dev/ttyAMA0 (both through ztermcom, a FIFO queue each), the relax
 // sounds (an mpv this API starts and stops itself) and the activity LED, flashed on
 // every request. The installer copies this file over rpi/custom.js.
 
@@ -9,9 +9,10 @@ const { execFile, spawn } = require('child_process');
 const path = require('path');
 const util = require('util');
 const execFileAsync = util.promisify(execFile);
-const { registerCommandRoute, queryText, wait, padOctet, serialTaskQueue,
-    callGPIO } = require('./utilities');
+const { registerCommandRoute, queryText, wait, padOctet, sendSerialCode,
+    serialTaskQueue, callGPIO } = require('./utilities');
 
+// how long reading a sound's length may take
 const PROCESS_TIMEOUT = 4500;
 const MAX_QUEUE_SIZE = 8;
 
@@ -21,8 +22,6 @@ const HW_SERIAL = '/dev/ttyAMA0';
 const LED_PIN = 12; // GPIO LED
 const LED_FLASH_TIME = 80; // in (ms)
 let isLEDflashing = false;
-
-const ZTERM = '/usr/bin/ztermcom';
 
 // the relax sounds' player, and the program that reads a sound's length
 const MPV = '/usr/bin/mpv';
@@ -66,36 +65,21 @@ let relaxQueue = Promise.resolve();
 // asked for after it ends it.
 let relaxStarting = null;
 
-// The serial lines' queue: one request at a time, at most MAX_QUEUE_SIZE waiting
-const enqueueTask = serialTaskQueue(MAX_QUEUE_SIZE);
+// The serial lines' queues, one for each port: one request at a time on a port, at most
+// MAX_QUEUE_SIZE waiting for it. The ports are separate lines to separate boards, so a
+// command for the amp never waits behind the hub's (each can take 4.5 s when its board
+// does not answer, sendSerialCode() in utilities.js), nor the hub's behind the amp's.
+const SERIAL_QUEUES = {
+    [USB_SERIAL]: serialTaskQueue(MAX_QUEUE_SIZE),
+    [HW_SERIAL]: serialTaskQueue(MAX_QUEUE_SIZE)
+};
 
-function processProgramError(error, separator = ' : ') {
-    if (!error) return 'Unknown error occurred';
-    if (typeof error === 'string') return error;
-    const stderr = (typeof error.stderr === 'string' ? error.stderr : '').trim();
-    const stdout = (typeof error.stdout === 'string' ? error.stdout : '').trim(); 
-    const code = error.code || 'UNKNOWN';
-    const signal = error.signal || 'NONE';
-    const baseMessage = (error.message || '').trim();
-    return [
-        `Command failed with code ${code} (Signal: ${signal})`,
-        baseMessage ? `Message: ${baseMessage}` : null,
-        stderr ? `stderr: ${stderr}` : null,
-        stdout ? `stdout: ${stdout}` : null
-    ].filter(Boolean).join(separator);
-}
-
-// FIFO queue
+// Sends one serial code to the board on a port (USB_SERIAL or HW_SERIAL) in that port's
+// turn, and answers the board's reply, or why the send failed:
+// ztermCom(USB_SERIAL, '01005') -> "1"
 async function ztermCom(port, cmd) {
-    const executeTask = async () => {
-        try { // serial transmission
-            const { stdout } = await execFileAsync(ZTERM, [port, cmd], { timeout: PROCESS_TIMEOUT });
-            return stdout;
-        } catch (error) {
-            return processProgramError(error);
-        }
-    };
-    return enqueueTask(executeTask);
+    const enqueueTask = SERIAL_QUEUES[port];
+    return enqueueTask(() => sendSerialCode(port, cmd));
 }
 
 async function flashLED() {

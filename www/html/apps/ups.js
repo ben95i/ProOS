@@ -1,13 +1,10 @@
 // Automate - UPS window (Server > Options > UPS): the APC UPS's state as the VMs
-// window's tiles. A banner with the state (On Line, On Battery ...) and the LAN
-// Scanner's indicator over six tiles, three to a row (Charge, Runtime, Load, Input,
-// Output, Battery), then a line of the transfers to battery. Close, Back and Refresh
-// under them.
-// Everything comes from the host's ups-status.sh through GET /api/ups/status
-// (nodeapi/ups.js), read when the window opens and on Refresh only, Refresh's spinner
-// turning while it reads. Until the first read lands, the VMs window's loading gauge
-// stands in the tiles' place.
+// window's tiles, a banner with the state over six tiles (Charge, Runtime, Load, Input,
+// Output, Battery), then a line of the transfers to battery.
+// Everything comes from the host's ups-status.sh through GET /api/ups/status, read when
+// the window opens and on Refresh only.
 // Loaded on demand by server.js; App.upsWindow while open.
+// See www/CLAUDE.md, *UPS window*.
 
 import { escapeText, uptimeText } from '../core/utils.js';
 import { apiURL, requestJSON } from '../core/api.js';

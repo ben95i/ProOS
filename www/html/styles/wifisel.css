@@ -9,8 +9,7 @@
  */
 
 #wifisel__prompt {
-  --wifisel-gap: 10px;     /* the LAN Scanner's gap */
-  --wifisel-wall: 5px;     /* a .button's walls */
+  --wifisel-gap: var(--window-gap);     /* the LAN Scanner's gap */
   display: flex;
   flex-direction: column;
   width: 490px;
@@ -37,7 +36,7 @@
 #wifisel__prompt .wifisel__act {
   width: 120px;
   height: var(--window-button-height);
-  margin: var(--wifisel-wall) 0 0 var(--wifisel-wall);
+  margin: var(--button-wall) 0 0 var(--button-wall);
 }
 
 /*
@@ -111,7 +110,7 @@
 
 .wifisel__mode-sub {
   font-size: 13px;
-  color: #a6a9ad;
+  color: var(--grey-sub);
 }
 
 /* the switch's track, outlined so it shows on black */
@@ -215,12 +214,12 @@
 
 .wifisel__sub {
   font-size: 13px;
-  color: #a6a9ad;
+  color: var(--grey-sub);
 }
 
 .wifisel__chev {
   font-size: 13px;
-  color: #6f7075;
+  color: var(--grey-off);
 }
 
 .wifisel__row.is-current {
@@ -264,7 +263,7 @@
   padding: 18px;
   font-size: 16px;
   text-align: center;
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 .wifisel__message.is-error {
@@ -275,7 +274,7 @@
 .wifisel__message.is-note {
   padding: 8px 10px;
   font-size: 13px;
-  color: #a6a9ad;
+  color: var(--grey-sub);
   border-bottom: 1px solid var(--sec-50-black);
 }
 
@@ -314,7 +313,7 @@
 
 .wifisel__chip-name {
   font-size: 12px;
-  color: #a6a9ad;
+  color: var(--grey-sub);
 }
 
 .wifisel__chip-value {
@@ -345,7 +344,7 @@
   border: none;
   background: none;
   font-size: 18px;
-  color: #c1c1c1;
+  color: var(--grey-text);
   cursor: pointer;
 }
 
@@ -414,7 +413,7 @@
   min-height: 18px;
   padding-bottom: 8px;
   font-size: 14px;
-  color: #a6a9ad;
+  color: var(--grey-sub);
 }
 
 /* the Pi's page on the network it went to */

@@ -1,16 +1,11 @@
-// Automate - Status window (Server > Options > Status): the Proxmox host's state. Under
-// its title (STATUS, with the info icon), Proxmox's own stacked logo on the left, and on
-// the right Proxmox VE's version and the host, Healthy or what is wrong, the
-// public and local addresses and the busiest process. Then six tiles, three to a row,
-// as the UPS window's: CPU, Memory, Fans, CPU temp, Network and Uptime. A pressed tile
-// grows from its place to fill the six tiles' area with its detail; its collapse button,
-// Back or Escape shrinks it back, so Back leaves the window only from the tiles. Close,
-// Back and Refresh under them.
-// Everything comes from the host's pve-status.sh through GET /api/pve/status
-// (nodeapi/pvestatus.js), read when the window opens and on Refresh only, Refresh's
-// spinner turning while it reads. Until the first read lands, the server windows' loading
-// gauge (loadgauge.js) stands alone in the window, its title hidden. Temperatures are read in °C and shown in °F.
+// Automate - Status window (Server > Options > Status): the Proxmox host's state, a hero
+// with Proxmox's logo, version, health, addresses and busiest process over six tiles.
+// A pressed tile grows to fill the tiles' area with its detail, and its collapse button,
+// Back or Escape shrinks it back, so Back leaves the window only from the tiles.
+// Everything comes from the host's pve-status.sh through GET /api/pve/status, read when
+// the window opens and on Refresh only.
 // Loaded on demand by server.js; App.pveStatusWindow while open.
+// See www/CLAUDE.md, *Status window*.
 
 import { escapeText, uptimeText, sizeText, cpuShortName,
   fahrenheitText } from '../core/utils.js';
@@ -92,10 +87,9 @@ const TILES = [
   }
 ];
 
-// Proxmox's own logo for the hero, as its media kit gives it (proxmox.com, the logo pack's
-// proxmox-logo-stacked-inverted-color.svg: the mark over PROXMOX, for a dark background),
-// its editor data taken out and its viewBox cut to the drawing; Proxmox asks that the
-// logo itself is not changed
+// Proxmox's own logo for the hero, from its media kit (the logo pack's
+// proxmox-logo-stacked-inverted-color.svg), its editor data taken out and its viewBox cut
+// to the drawing; Proxmox asks that the logo itself is not changed
 const PROXMOX_LOGO = '<img class="pvestatus__logo" src="img/proxmox.svg" alt="Proxmox">';
 // the product's name, before its version on the hero's first line
 const PRODUCT_NAME = 'Proxmox VE';

@@ -1,43 +1,9 @@
 //// Automate REST API - Status window ////
 //
-// The Status window's route. Everything comes from the Proxmox host's
-// pve/config/apiscripts/pve-status.sh, started as every server command is: an empty trigger file
-// ram/pve_status.txt that the host's file-monitor claims and runs. It writes back into
-// the same RAM disk's store/:
-//   pvestatus.txt         the host's state (its rows are listed at the top of
-//                         pve-status.sh)
-//
-// Mounted with one line in server.js:
-//   const { registerPveStatusRoutes } = require('./pvestatus');
-//   registerPveStatusRoutes(app);
-//
-// GET /api/pve/status
-//   Asks the host for a new status (pve_status) and answers it once written, so every
-//   answer is read now; requests made while one is awaited share it.
-//   -> { updated, host, load, cpu, temps, fans, memory, network, processes, packages }
-//      updated    the host's epoch ms, when it began reading
-//      host       { name, version, kernel, uptime, booted }: uptime in seconds, booted
-//                 epoch ms
-//      load       [1 min, 5 min, 15 min]
-//      cpu        { model, cores, threads, mhz, maxMhz, busy, user, system, iowait },
-//                 its use in % over half a second
-//      temps      [{ chip, label, value, high, crit }] in °C, high and crit null when the
-//                 chip gives none; a reading no sensor could give (an unwired input's
-//                 -128) is left out
-//      fans       [{ label, name, rpm, max }], rpm null when the sensor has no such fan
-//      memory     { total, available, free, cache, used, arc, swapTotal, swapUsed } in
-//                 bytes, used being what is not available, arc the ZFS ARC (part of used)
-//      network    { bond: { name, mode, hash }, links: [{ name, up, speed, duplex,
-//                 failures }], address: { iface, cidr }, gateway, publicIp,
-//                 traffic: { iface, received, sent, errors, dropped } }, speed in Mb/s,
-//                 received and sent in bytes
-//      processes  { cpu: [...], memory: [...] }, the busiest by CPU and by memory, each
-//                 { pid, cpu, memory, user, command, guestId, guestName }: cpu in % of
-//                 one thread (null in the memory list), memory resident bytes, the guest
-//                 null for the host's own
-//      packages   [{ name, version }]
-//   A part the host could not read is null (an empty list for a list).
-//   500 when the host has not written it within STATUS_WAIT_MS
+// The Status window's route, GET /api/pve/status. Each request has the Proxmox host's
+// pve-status.sh write a new status into the RAM disk's store/pvestatus.txt, by a
+// trigger file, and answers it once written, requests made meanwhile sharing it.
+// See www/CLAUDE.md, *Route answers*, and README.md, *Status window status*.
 
 const path = require('path');
 const { singleFlight, numberOrNull, textOrNull, parseStatusRows,

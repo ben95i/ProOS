@@ -6,9 +6,9 @@ import { fileRows, isNumeric, base64URLSafeEncode,
   base64URLSafeToStandard } from './utils.js';
 import { readFile, writeFile } from './files.js';
 
-// One PBKDF2 pass gives 64 bytes: 0..31 the AES-256-GCM key, never sent; 32..63 the
-// verifier, hashed into the password record. A blob is E1.<iv>.<ciphertext+tag> in URL-safe
-// base64. crypto.subtle needs a secure context, so cryptoReady() is false over plain http.
+// One PBKDF2 pass gives the AES-256-GCM key, never sent, then the verifier, hashed into the
+// password record, and a blob is E1.<iv>.<ciphertext+tag> in URL-safe base64. crypto.subtle
+// needs a secure context, so cryptoReady() is false over plain http.
 
 const CRYPT_TAG = 'E1';
 const CRYPT_ITERATIONS = 310000; // PBKDF2 rounds for a new password
@@ -163,9 +163,9 @@ async function decryptText(key, blob, context = '') {
 
 //// password record ////
 
-// A file beside the data (lists-pwd), one row per slot: V1|SALT|ITERATIONS|CHECK, CHECK
-// being SHA-256 of the verifier. Blank means no password set. A change writes a second row
-// and promotes it once the re-encrypted file lands, so unlock() tries each.
+// A file beside the data (lists-pwd), one row per slot, V1|SALT|ITERATIONS|CHECK, CHECK
+// being SHA-256 of the verifier, and blank while no password is set. A change writes a
+// second row and promotes it once the re-encrypted file lands, so unlock() tries each.
 const CRYPT_REC_TAG = 'V1';
 const CRYPT_REC_COLS = 4;
 
@@ -323,10 +323,9 @@ export class FileCrypt {
     return await decryptText(this.key, blob, context);
   }
 
-  // Three steps, as the data and the new record cannot land together: park the new record
-  // as a second row; rewrite(newKey) re-encrypts everything and answers true once that
-  // landed; promote the new row to the only one. A failed rewrite restores the record, and a
-  // browser dying between leaves both rows for unlock().
+  // Three steps, as the data and the new record cannot land together: the new record parked
+  // as one more row, rewrite(newKey) answering true once everything is re-encrypted, the new
+  // row promoted. A failed rewrite restores the record, and a browser dying between leaves both.
   async change(oldPassword, newPassword, rewrite) {
     if (!cryptoReady()) {
       return { ok: false, error: 'encryption not available' };
@@ -342,15 +341,16 @@ export class FileCrypt {
     if (opened.ok !== true) {
       return opened;
     }
-    const current = { ...this.params, check: "" };
-    const held = (this.slots || []).find(slot => slot.salt === this.params.salt);
+    // Every row the record held, kept until the rewrite lands: with two rows (a change that
+    // never finished) the data may be under the row this password does not open.
+    const before = this.slots || [];
+    const held = before.find(slot => slot.salt === this.params.salt);
     if (!held) {
       return { ok: false, error: 'password record changed, try again' };
     }
-    current.check = held.check;
     const made = await newCryptSlot(newPassword);
     const next = made.slot;
-    if (await this.writeRecord([current, next]) !== true) {
+    if (await this.writeRecord(before.concat([next])) !== true) {
       return { ok: false, error: 'server connection not available' };
     }
     let written = false;
@@ -360,8 +360,8 @@ export class FileCrypt {
       written = false;
     }
     if (written !== true) {
-      // the data is still under the old password
-      await this.writeRecord([current]);
+      // the data is still as it was, so the record goes back to the rows it had
+      await this.writeRecord(before);
       return { ok: false, error: 'password not changed, nothing was saved' };
     }
     this.key = made.key;

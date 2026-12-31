@@ -1,17 +1,9 @@
 //// Automate REST API ////
 // by Ben Provenzano III //
 //
-// The app and the routes of every module, all under /api:
-//   GET  /api/<room>/…, /api/scenes/…, /api/weather, /api/sitelookup, /api/time (the
-//        server only), and the page's files,
-//   GET  /api/read and POST /api/write
-//                                 the command routes (controller.js; on a Pi, rpi/controller.js,
-//                                 which has the module's own routes and no file routes)
-//   GET  /api/leds/…              the LED pixels (ledparser.js; on a Pi, rpi/ledparser.js)
-//   GET  /api/camera/<name>       live camera stream (camstream.js)
-//   GET  /api/svrcmd?cmd=&out=    a server command, its output streamed (svrcmd.js)
-//   GET  /api/vms/status          the Proxmox guests, and POST /api/vms/<action>/<id> (vms.js)
-//   GET  /api/sysinfo             this device's OS, CPU, memory and uptime (sysinfo.js)
+// The app, and the routes of every module added to it in turn, all under /api. The
+// same file runs on the server and every Pi, where rpi/controller.js and
+// rpi/ledparser.js replace the server's. See www/CLAUDE.md, *Routes*.
 
 const os = require('os');
 const express = require('express');

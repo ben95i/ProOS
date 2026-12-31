@@ -13,13 +13,6 @@ export function escapeText(text) {
   return String(text).replace(/[&<>"']/g, character => replacements[character]);
 }
 
-// file text -> one entry per line, with the API's surrounding quotes dropped
-export function splitMenuData(data) {
-  const start = data.charCodeAt(0) === 34 ? 1 : 0; // 34 is '"'
-  const end = data.charCodeAt(data.length - 1) === 34 ? data.length - 1 : data.length;
-  return data.slice(start, end).split(/\\n|\n/);
-}
-
 // strips line endings; null in, null out
 export function cleanString(data) {
   if (data === null || data === undefined) {
@@ -28,9 +21,10 @@ export function cleanString(data) {
   return data.replace(/(\r\n|\n|\r)/gm, '');
 }
 
-// file text -> its non-empty lines, line endings stripped
+// file text (readFile()'s) -> its non-empty lines, line endings stripped:
+// fileRows('a|1\r\n\nb|2\n') -> ['a|1', 'b|2']
 export function fileRows(text) {
-  return splitMenuData(text)
+  return text.split('\n')
     .map(row => cleanString(row))
     .filter(row => row);
 }
@@ -87,8 +81,6 @@ export function uptimeText(uptimeSeconds) {
 }
 
 // Words a CPU or board name carries that the row has no room for, taken out in order:
-// 'Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz' -> 'i7-8700',
-// 'AMD Ryzen 7 5800X 8-Core Processor' -> 'Ryzen 7 5800X',
 // 'Raspberry Pi 4 Model B Rev 1.4' -> 'Pi 4 Model B'
 const CPU_NAME_TRIMS = [
   /\((R|TM|tm)\)|®|™/g,
@@ -155,6 +147,18 @@ export function indicator(on) {
 
 //// base64 ////
 
+// Text as URL-safe base64 of its UTF-8 bytes, as the API decodes it. Use this for text a
+// person typed or a device named: btoa() alone throws on any character past U+00FF (an
+// emoji, a curly quote). base64URLSafeEncodeText('Café') -> 'Q2Fmw6k@'
+export function base64URLSafeEncodeText(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binaryText = '';
+  bytes.forEach(byte => {
+    binaryText += String.fromCharCode(byte);
+  });
+  return base64URLSafeEncode(binaryText);
+}
+
 // binary string -> URL-safe base64
 export function base64URLSafeEncode(buffer) {
   return btoa(buffer)
@@ -183,6 +187,26 @@ export function html(strings, ...values) {
     .reduce((out, str, i) => out + str + (i < values.length ? values[i] : ""), "")
     .replace(/>\s+</g, "><")
     .trim();
+}
+
+// Sets an element's class only when it differs, and answers whether it did. For a window
+// drawn again on every poll: an unchanged element is then not written to, so the browser
+// restyles nothing and the window stack's observer is told of nothing.
+// setClassName(tile, 'vms__tile is-up') -> false when the tile already had that class
+export function setClassName(element, className) {
+  if (element.className === className) {
+    return false;
+  }
+  element.className = className;
+  return true;
+}
+
+// Sets an element's text only when it differs (as setClassName() does its class):
+// setText(line, 'Running')
+export function setText(element, text) {
+  if (element.textContent !== text) {
+    element.textContent = text;
+  }
 }
 
 // new element with its class and, optionally, its markup
@@ -225,11 +249,10 @@ export function sleep(ms) {
 
 //// modules loaded on demand ////
 
-// A module loaded by its first use, so the page starts on the code every model needs.
-// const loadLists = onDemandModule(() => import('../apps/lists.js'), 'the lists window');
-//   await loadLists()  the module, or null with the failure reported; the next use tries again
-//   loadLists.loaded() the module if it is in, or null, without waiting
-//   loadLists.preload() loads it quietly ahead of its first use
+// A module loaded by its first use, so the page starts on the code every model needs:
+// awaited, it answers the module, or null with the failure reported, and the next use
+// tries again. See www/CLAUDE.md, *How the page is built*, *On-demand modules*.
+// onDemandModule(() => import('../apps/lists.js'), 'the lists window')
 export function onDemandModule(importModule, what) {
   let heldModule = null;
   const load = async () => {
@@ -245,6 +268,11 @@ export function onDemandModule(importModule, what) {
     return heldModule;
   };
   load.loaded = () => heldModule;
+  load.ifLoaded = (functionName) => {
+    if (heldModule !== null) {
+      heldModule[functionName]();
+    }
+  };
   load.preload = () => {
     importModule().then((loadedModule) => {
       heldModule = loadedModule;

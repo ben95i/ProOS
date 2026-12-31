@@ -20,11 +20,11 @@
   --about-hero-bottom: 16px;
   --about-product-size: 30px;
   --about-sub-size: 15px;
-  --about-sub-color: #a6a9ad;
+  --about-sub-color: var(--grey-sub);
   /* a detail's text, and the line between two details */
   --about-detail-size: 15px;
-  --about-detail-line: #4a4a52;
-  --about-name-color: #c1c1c1;
+  --about-detail-line: var(--grey-line);
+  --about-name-color: var(--grey-text);
   width: 302px;
 }
 

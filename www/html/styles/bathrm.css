@@ -14,10 +14,9 @@
   width: 85px;
 }
 
-/* the log or sensor read-out: the HVAC Setup window's width (hvac.css: its 416px of
-   panels, 10px padding and 1px border each side), never wider than the screen, with that
-   window's 10px from its edge to the box. bthrShowPanel() holds it at the height the
-   settings had, and the read-out fills what the title leaves. */
+/* the log or sensor read-out: the HVAC Setup window's width (hvac.css), never wider
+   than the screen. bthrShowPanel() holds it at the height the settings had, and the
+   read-out fills what the title leaves. */
 #bthr__prompt.bthr__prompt--wide {
   --bthr-wide-width: 438px;
   width: var(--bthr-wide-width);
@@ -33,7 +32,7 @@
 #bthr__prompt .bthr__title--message {
   text-transform: none;
   letter-spacing: .05em;
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 /* the text gives back its own letter-spacing's trailing space, so it centres */
@@ -134,7 +133,7 @@
   margin-top: 4px;
   font-size: 16px;
   line-height: 1.25;
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 /* Set Clock: across the banner, less the 5px its face sits left of its place */
@@ -194,7 +193,7 @@
 .bthr__summary {
   margin-top: 6px;
   line-height: 1.3;
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 .bthr__light.is-open .bthr__summary,

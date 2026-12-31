@@ -95,10 +95,8 @@ function buttonLabelMarkup(iconClass, labelText, iconId) {
 // the class that sizes a button's spinner to its icon (main.css)
 const ICON_SPINNER_CLASS = 'icon-spinner';
 
-// A button's inside: its label, or with config.spinnerId its label (config.textId) and the
-// empty spinner setSpinner() turns, which with config.iconSpinner is the icon's size; then
-// with config.statusIds its status icons, of config.statusKind when it has one
-// (statusIconsTemplate()).
+// A button's inside: its label, with config.spinnerId the empty spinner setSpinner()
+// turns beside it, and with config.statusIds its status icons (statusIconsTemplate()).
 // buttonContentMarkup({ textId: 'x-text', spinnerId: 'x-spinner', iconSpinner: true }, label)
 function buttonContentMarkup(config, labelMarkup) {
   const statusIconsMarkup = statusIconsTemplate(config.statusIds, config.statusKind);
@@ -124,12 +122,9 @@ function buttonClassNames(extraClass) {
   return 'button';
 }
 
-// A plain button: a grid button or one of a window's own.
-// config: buttonId, optional icon, iconId, label, buttonClass,
-// textId + spinnerId (the label and its spinner), iconSpinner (the spinner the icon's size),
-// statusIds (the devices whose status icons it shows, statusIconsTemplate()), statusKind
-// (how its status icon is drawn, when not as the dot: 'playback', 'leds', 'marker'),
-// statusRefresh (true: its press has its status read again soon)
+// A plain button, a grid button or one of a window's own, drawn from its config: its id,
+// icon, label and class, its spinner and its status icons.
+// See www/CLAUDE.md, *The shared helpers*.
 export function gridButtonTemplate(config) {
   const labelMarkup = buttonLabelMarkup(config.icon, config.label, config.iconId);
   let buttonClass = buttonClassNames(config.buttonClass);
@@ -143,8 +138,8 @@ export function gridButtonTemplate(config) {
 }
 
 // A window's title: a group label (.btn-group-label, groups.css) centred over the window
-// as .win-title, its icon then its text in capitals. setWindowTitle() changes it later.
-// config: text, optional icon, titleId, iconId, titleClass, trailing (markup after the text)
+// as .win-title, its icon then its text in capitals, which setWindowTitle() changes later.
+// See www/CLAUDE.md, *Styling*, *Window titles*.
 // windowTitleTemplate({ icon: 'fad fa-stars', text: 'Pixels' })
 export function windowTitleTemplate(config) {
   let titleClass = 'btn-group-label win-title';
@@ -220,15 +215,9 @@ export function spinnerIds(name) {
   return { textId: `${name}-text`, spinnerId: `${name}-spinner` };
 }
 
-// A grid button with the dropdown under it.
-// config: buttonId, menuId, optional icon, iconId, label, buttonClass,
-// textId + spinnerId (the label and its spinner), iconSpinner (the spinner the icon's
-// size), statusIds (the devices whose status icons it shows, statusIconsTemplate()),
-// statusKind (how its status icon is drawn, when not as the dot: 'playback', 'leds',
-// 'marker'),
-// statusRefresh (true: a pick in its menu has its status read again soon, as one
-// in the menu of a button with status icons always does), menuClass ("ind-button" by
-// default or "dd-button"), menuContent (rows held from the start)
+// A grid button with the dropdown under it: gridButtonTemplate()'s config, plus its
+// menu's id, its class and any rows it holds from the start (menuId, menuClass,
+// menuContent). See www/CLAUDE.md, *The shared helpers*.
 export function dropdownButtonTemplate(config) {
   const labelMarkup = buttonLabelMarkup(config.icon, config.label, config.iconId);
   const buttonClass = buttonClassNames(config.buttonClass);
@@ -271,10 +260,9 @@ export function registerListeners(listeners) {
 // the Close / Cancel button's icon
 const CLOSE_BUTTON_ICON = 'fas fa-times';
 
-// The site's one Close or Cancel button: an icon-only ✕ whose press calls onClose, through
-// the page's delegated listener. Unlike registerListeners(), a button drawn again takes its
-// newest onClose, so a window drawn on each opening may close over its own state.
-// config: buttonId, onClose, optional buttonClass
+// The site's one Close or Cancel button: an icon-only ✕ whose press calls config.onClose,
+// through the page's delegated listener. Unlike registerListeners(), a button drawn again
+// takes its newest onClose, so a window drawn on each opening may close over its own state.
 // closeButtonTemplate({ buttonId: 'pixels__btn-close', onClose: () => closePixelsWindow() })
 export function closeButtonTemplate(config) {
   DELEGATED_LISTENERS[config.buttonId] = config.onClose;

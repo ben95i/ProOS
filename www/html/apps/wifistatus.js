@@ -172,11 +172,10 @@ export function navIconClass(status) {
 
 //// the top bar icon ////
 
-// The Pi page's network icon in the top bar's right group.
+// The Pi page's network icon in the top bar's right group: activate() draws it and reads
+// the status, press() handles a press. openSelector(onStatus) opens the Wi-Fi selector,
+// which calls onStatus with each status it reads, or null when the Pi did not answer.
 // const icon = new WiFiNavIcon('wifi_anchor', 'wifi-menu', { openSelector });
-// icon.activate() draws it and reads the status; icon.press() on a press. openSelector
-// (onStatus) opens the Wi-Fi selector, which calls onStatus(status) with each status it
-// reads, or onStatus(null) when the Pi did not answer.
 export class WiFiNavIcon {
 
   // keeps the anchor's and menu's ids and what a press on the Wi-Fi icon does

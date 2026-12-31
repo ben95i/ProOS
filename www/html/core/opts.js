@@ -13,8 +13,8 @@ export const LED_PI = false;
 export const SITE_NAME = 'Automate';
 
 // The page's name, shown as its title and in the About window. It is SITE_NAME on the
-// server; a Pi's installer rewrites this line to its brand.txt name ('KitchenPi'), which
-// makes the page a Pi's. PAGE_NAME === SITE_NAME is the server.
+// server, and a Pi's installer rewrites this line to its brand.txt name ('KitchenPi'),
+// which makes the page a Pi's.
 export const PAGE_NAME = SITE_NAME;
 
 // the server's page, opened by a Pi menu's Home row
@@ -35,16 +35,14 @@ export const REFRESH_INTERVAL = 10;
 // open windows' polling pause until the next click (main.js).
 export const TIMEOUT_INTERVAL = 60;
 
-// The quick reads after an item is picked in the menu of a button with a status icon,
-// so the icon shows what the pick did as soon as the device has done it: the seconds
-// from the pick to the first read, then from each read landing to the next. After the
-// last, the reads are REFRESH_INTERVAL seconds apart again (status.js).
+// The quick status reads after a pick that changes a device: the seconds from the pick
+// to the first read, then from each read landing to the next. After the last, the reads
+// are REFRESH_INTERVAL seconds apart again (status.js).
 export const STATUS_QUICK_REFRESH_DELAYS = [0.5, 1, 5];
 
-// How many status reads in a row must go unanswered (a device its status marks
-// unanswered, or the whole request) before the failure is shown: the first ones are
-// quiet, the icons keeping their last state, and the last turns them red and shows the
-// popup (status.js).
+// How many status reads in a row must go unanswered before the failure is shown. The
+// first ones are quiet, the icons keeping their last state, and the last turns them red
+// and shows the popup (status.js).
 export const STATUS_READ_ATTEMPTS = 3;
 
 // the seconds from a status read that went unanswered to the one that tries again
@@ -80,9 +78,8 @@ export const THEME_DEFAULT_COLOR = '#1f2051';
 export const THEME_LIGHT_LUMA = 135;
 
 // The Pixels group's Effects menu, in menu order, one [command, name] per effect: the
-// command sent to the LED hosts and the name shown in the menu and the Pixels window.
-// Every command is a video in rpi/effects/videos or an effect program run by
-// rpi/ledparser.js; shuffle is picked on the server and textscroll opens the scroller.
+// command sent to the LED hosts and the name shown. Shuffle is picked on the server and
+// textscroll opens the scroller.
 export const LED_EFFECTS = [
   ['shuffle',    'Shuffle'],
   ['textscroll', 'Textscroll'],
@@ -121,10 +118,9 @@ export const LED_EFFECTS = [
   ['chase',      'Chase']
 ];
 
-// The bedroom's Relax menu, in menu order, one [sound, name] per relax sound: the sound
-// sent to the Bedroom Pi and the name shown in the menu. A sound is the name of its
-// file on the Media share, Sounds/Relaxation/<Sound>.mp3 with a capital first letter
-// ('rain-2' plays Rain-2.mp3), in lower-case letters, digits and dashes.
+// The bedroom's Relax menu, in menu order, one [sound, name] per relax sound. A sound is
+// the name of its file on the Media share with a capital first letter ('rain-2' plays
+// Rain-2.mp3), in lower-case letters, digits and dashes.
 export const RELAX_SOUNDS = [
   ['fan',       'Fan'],
   ['rain',      'Rain #1'],

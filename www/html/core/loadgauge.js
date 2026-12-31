@@ -1,28 +1,9 @@
 // Automate - the server windows' loading gauge (VMs, UPS, Disks and Status windows, and
-// the Server window's Archive attach and detach, which it follows step by step with no
-// parts to give way to): until a window's first read lands, the gauge stands alone between the window's border
-// and its buttons, its title and its parts hidden, the window the VMs window's size
-// (styles/loadgauge.css). A word with its icon over the site's progress bar (main.css
-// .progress_grid) and a line under it, in a grey-edged box. While the read waits the bar
-// fills ever slower towards WAIT_PERCENT, saying the host is slow after a while; once it
-// lands the bar fills, shows DONE_MS, and the title and parts take the gauge's place.
-// A read with no answer leaves the gauge up in a final state (No answer) until the
-// window reads again.
-//
-// const gauge = new LoadGauge({ win, gaugeId: 'ups__gauge', parts: [body],
-//   states: UPS_LOAD_STATES, expectedMs: 1500, slowMs: 5000 });
-// markup: loadGaugeTemplate('ups__gauge'), anywhere in the window above its buttons
-// gauge.start()                   a first read begins: the bar from empty, 'asking'
-// gauge.show('offline')           it failed: a final state at a full bar
-// gauge.finish('drawing', { count: 6 }, () => ...)   it landed: the parts in its place
-// gauge.step('unlocking', 50, { detail: '...' })      a step of a job it follows (the
-//                                 Server window's Archive): the bar at a percent
-// gauge.destroy()                 the window closed
-//
-// The states, by name, each { icon, word, line, tone }: 'asking' and 'slow' are drawn
-// while a read waits, the rest are the window's to show; a line's <name> is filled from
-// the fill given with the state, and tone 'failed' or 'warn' turns the bar red or
-// yellow. Imports nothing.
+// the Server window's Archive attach and detach). Until a window's first read lands the
+// gauge stands alone in the window, its title and parts hidden: a word with its icon over
+// the site's progress bar and a line under it. A state is { icon, word, line, tone },
+// 'asking' and 'slow' drawn while a read waits and the rest the window's to show.
+// Imports nothing. See www/CLAUDE.md, *Styling*, *Loading gauge*.
 
 //// settings ////
 
@@ -57,11 +38,9 @@ export function loadGaugeTemplate(gaugeId) {
 //// gauge ////
 
 export class LoadGauge {
-  // config: win (the window element), gaugeId (loadGaugeTemplate's), parts (the elements
-  // the gauge stands in place of), states (above), expectedMs (a usual read, which fills
-  // two thirds of the waiting bar), slowMs (a read waiting this long draws 'slow'), and
-  // optional keepSize (true: the window keeps the size it was given while the gauge shows,
-  // the gauge centred in it, as the backup wizard's drive view does)
+  // config: win (the window element), gaugeId, parts (the elements the gauge stands in
+  // place of), states, expectedMs (a usual read), slowMs (a read waiting this long draws
+  // 'slow') and keepSize. See www/CLAUDE.md, *Styling*, *Loading gauge*.
   constructor(config) {
     this.win = config.win;
     this.element = document.getElementById(config.gaugeId);
@@ -164,8 +143,8 @@ export class LoadGauge {
   }
 
   // A step of a job the gauge follows (the Server window's Archive attach and detach) at
-  // the percent the job has reached, the bar no longer moving on its own. Nothing once
-  // the parts are shown. step('unlocking', 60, { detail: 'Unlocking the Archive' })
+  // the percent the job has reached, the bar no longer moving on its own.
+  // step('unlocking', 60, { detail: 'Unlocking the Archive' })
   step(stateName, percent, fill = {}) {
     if (!this.shown) {
       return;

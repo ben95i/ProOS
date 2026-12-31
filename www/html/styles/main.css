@@ -60,9 +60,9 @@
   /* the theme colour darkened: the main grid's buttons while a window is open
      (groups.css) */
   --main-dim: color-mix(in srgb, var(--main-color) 45%, #000);
-  /* Layers. windows.js gives each window and floating menu its z-index as it is
-     shown, counting up from --stack-base-z, so the newest is always on top; no
-     window sets its own. The message and volume popups stand above them all. */
+  /* Layers: windows.js gives each window and floating menu its z-index as it is shown,
+     counting up from --stack-base-z, so no window sets its own. The message and volume
+     popups stand above them all. */
   --stack-base-z: 1000;
   --popup-z: 10000;
   /* Prompt windows stand in the space between the top bar and the screen's bottom
@@ -72,14 +72,9 @@
   --prompt-clear-bottom: 5px;
   /* that space's height; 100% is the screen's height where it is used */
   --prompt-space-height: calc(100% - var(--prompt-clear-top) - var(--prompt-clear-bottom));
-  /* Where a window stands in that space, by its own height: the share of the room it
-     leaves free that goes above it. 0.5 centres it, so a short window stands in the
-     middle and one filling the space starts just under the bar; 0 puts every window
-     just under the bar. A window's top is the space's top plus that share of the
-     space, lifted by the same share of the window's height:
-     70px - -1 * 0.5 * (screen - 75px), lifted by 0.5 * window. Both are rounded down
-     to whole pixels, so a window filling the space starts on the bar's line rather
-     than a pixel under it. */
+  /* Where a window stands in that space: the share of the room it leaves free that goes
+     above it, so a half centres it and none puts it just under the bar. See
+     www/CLAUDE.md, *Window placement*. */
   --prompt-place: 0.25;
   --prompt-top: calc(var(--prompt-clear-top) - -1 * round(down, var(--prompt-place) * var(--prompt-space-height), 1px));
   --prompt-lift: round(up, calc(-100% * var(--prompt-place)), 1px);
@@ -95,6 +90,23 @@
   --window-even-gap: var(--window-title-top);
   /* how far a .button's face sits up and left of its place, its walls filling the rest */
   --button-wall: 5px;
+  /* The greys of the windows' text and lines, lightest first: a caption or message
+     beside white text, a note under a value, a muted detail, something off or missing,
+     a line between rows, and the empty part of a bar. */
+  --grey-text: #c1c1c1;
+  --grey-sub: #a6a9ad;
+  --grey-muted: #8d8e94;
+  --grey-off: #6f7075;
+  --grey-line: #4a4a52;
+  --grey-track: #2a2a30;
+  /* What the server windows, the backup wizard, the LAN Scanner, the loading gauge and
+     the Wi-Fi selector share: every space in a window, and the least any text has.
+     Each sheet takes them as variables of its own. */
+  --window-gap: 10px;
+  --window-text-size: 16px;
+  /* the width of the VMs, UPS and Status windows, the backup wizard and the loading
+     gauge's window, so a window's first read changes no width */
+  --server-window-width: 420px;
 }
 
 body {
@@ -192,7 +204,7 @@ input[type="checkbox"] {
 }
 
 .text-box::placeholder {
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 /* selected: a 3px black edge (the border and a 2px inset shadow, which moves no
@@ -360,10 +372,9 @@ input[type="checkbox"] {
   }
 }
 
-/* Every icon in the bar (main menu, bookmarks and its add button, weather, a Pi's
-   network icon) has the one slot: one icon wide, centred, with half a gap each side, so
-   icons are always --nav-icon-gap apart and the bar never moves as an icon changes.
-   A glyph wider than the slot (the star, some weather icons) overhangs it evenly. */
+/* Every icon in the bar has the one slot: one icon wide, centred, with half a gap each
+   side, so the bar never moves as an icon changes. A glyph wider than the slot (the
+   star, some weather icons) overhangs it evenly. */
 .nav-icon {
   box-sizing: content-box;
   width: var(--nav-icon-size);
@@ -433,13 +444,9 @@ input[type="checkbox"] {
   padding: 0px;
 }
 
-/* Every prompt window: fixed, so it stays in view on a scrolled page, centred across
-   the screen and placed down the space under the top bar by its own height
-   (--prompt-top, --prompt-lift): a short window in the middle, a tall one nearer the
-   bar. Never taller than that space: a window that does not fit scrolls inside, so
-   its top never passes under the bar. margin-right keeps a window
-   sized by its content from shrinking to the half of the screen right of its left
-   edge. */
+/* Every prompt window: fixed, centred across the screen and placed down the space under
+   the top bar by its own height, scrolling inside when taller than that space.
+   margin-right keeps a window sized by its content from shrinking to half the screen. */
 .prompt_win {
   border-radius: 15px;
   background-color: #000;
@@ -456,21 +463,16 @@ input[type="checkbox"] {
   text-align: center;
 }
 
-/* A window holding sliders (the bathroom settings, Pixels and thermostat windows,
-   SNAPPED_WINDOW_CLASS in buttons.js), centred on whole pixels where the browser can round.
-   On a half pixel (an odd window or screen width) a slider's fill, which is its thumb's
-   wide box-shadow, can leave a light line along the slider. The top and lift
-   (--prompt-top, --prompt-lift) are rounded already. Two classes, so it wins over
-   .prompt_win wherever that is set. */
+/* A window holding sliders (SNAPPED_WINDOW_CLASS in buttons.js), centred on whole
+   pixels: on a half pixel a slider's fill can leave a light line along the slider.
+   Two classes, so it wins over .prompt_win wherever that is set. */
 .prompt_win.prompt_win--snapped {
   left: round(50%, 1px);
   transform: translate(round(-50%, 1px), var(--prompt-lift));
 }
 
-/* A window whose parts stand evenly (EVEN_WINDOW_CLASS, buttons.js: the guest Wi-Fi and
-   About windows): a column of its title and parts, one --window-even-gap
-   apart and as far from its edges, so the space over its title's capitals is the space
-   under its buttons' walls. */
+/* A window whose parts stand evenly (EVEN_WINDOW_CLASS in buttons.js): a column of its
+   title and parts, one --window-even-gap apart and as far from its edges. */
 .prompt_win.prompt_win--even {
   display: flex;
   flex-direction: column;
@@ -492,9 +494,8 @@ input[type="checkbox"] {
 }
 
 /* A button, or a row of them (.popup-actions), centred as it looks, faces and walls
-   together: its face sits a wall up and left of its place, so its place stands a wall
-   lower, the gap over it measuring to its face, and half a wall right. Its walls end at
-   its place's bottom, so the gap under it measures to them. */
+   together. Its face sits a wall up and left of its place, so its place stands a wall
+   lower and half a wall right. */
 .prompt_win--even > .button,
 .prompt_win--even > .popup-actions {
   position: relative;
@@ -740,12 +741,9 @@ html.theme-light .button:not(.red_btn_menu) {
   margin-bottom: 10px;
 }
 
-/* Progress bar, the volume popup's and the upload panel's (upload.css): a Mac OS 9
-   "barber pole" in a pill. The track is sunk into the page, a black outline in a grey
-   ring; the fill is banded top to bottom from the theme colour, with still diagonal
-   stripes over it. The track clips the fill, so a narrow fill keeps the pill's ends.
-   --bar-color is the fill's colour, the theme colour unless a window sets its own (the
-   backup wizard's result: green, red or yellow). */
+/* Progress bar (the volume popup's, the upload panel's): a Mac OS 9 "barber pole" in a
+   pill, whose track clips the fill so a narrow fill keeps the pill's ends. --bar-color
+   is the fill's colour, the theme colour unless a window sets its own. */
 .progress_grid {
   --bar-color: var(--main-color);
   margin-top: 8px;

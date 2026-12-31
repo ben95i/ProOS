@@ -2,16 +2,14 @@
 <html lang="en-US" class="notranslate" translate="no">
 <head>
   <meta charset="utf-8">
-  <!-- The page's scale on a phone or tablet: laid out 490px wide and fitted to the screen,
-       as a phone held upright needs. main.js sets the width for a phone held sideways
-       and for a tablet. A desktop browser ignores the tag. -->
+  <!-- The page's scale on a phone held upright: laid out at a fixed width and fitted to
+       the screen. main.js sets the width for a phone held sideways and for a tablet, and
+       a desktop browser ignores the tag. -->
   <meta name="viewport" content="width=490, shrink-to-fit=no"/>
   <link href="img/automate.png" rel="icon" type="image/x-icon">
-  <!-- One sheet per component. Order matters: main.css first, as later rules override
-       it at equal specificity; lists.css last, for the drag handle the bookmarks share.
-       icons.min.css is not in the repo: login.sh builds it on mgmt with
-       www/fontawesome/build-icons.py and adds it to every deploy. The deploy combines
-       them all into one file in this order (www/install.sh). -->
+  <!-- One sheet per component, in an order that matters, as a later rule overrides an
+       earlier one at equal specificity. icons.min.css is built at deploy, and the deploy
+       combines them all into one file: see www/CLAUDE.md, *Styling*. -->
   <link href="styles/icons.min.css" rel="stylesheet" type="text/css">
   <link href="styles/main.css" rel="stylesheet" type="text/css">
   <link href="styles/error.css" rel="stylesheet" type="text/css">
@@ -43,10 +41,9 @@
   <link href="styles/about.css" rel="stylesheet" type="text/css">
   <link href="styles/bookmarks.css" rel="stylesheet" type="text/css">
   <link href="styles/lists.css" rel="stylesheet" type="text/css">
-  <!-- The fonts the first drawing uses, asked for now: otherwise the browser asks for them
-       only once main.js has drawn the page's text. The text's two weights, and the
-       duotone icons (built at deploy, as icons.min.css is). crossorigin, as the
-       stylesheet's own font requests are made in that mode. -->
+  <!-- The fonts the first drawing uses (the text's two weights and the duotone icons),
+       asked for now rather than once main.js has drawn the page's text. crossorigin, as
+       the stylesheet's own font requests are made in that mode. -->
   <link rel="preload" href="fonts/JosefinSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/JosefinSans-Bold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/fa-duotone.woff2" as="font" type="font/woff2" crossorigin>
@@ -60,6 +57,7 @@
   <link rel="modulepreload" href="core/error.js">
   <link rel="modulepreload" href="core/opts.js">
   <link rel="modulepreload" href="core/windows.js">
+  <link rel="modulepreload" href="core/loadgauge.js">
   <link rel="modulepreload" href="core/volctrl.js">
   <link rel="modulepreload" href="core/dropdowns.js">
   <link rel="modulepreload" href="core/leds.js">
@@ -79,6 +77,7 @@
   <link rel="modulepreload" href="core/mainmenu.js">
   <link rel="modulepreload" href="core/topnav.js">
   <link rel="modulepreload" href="apps/weather.js">
+  <link rel="modulepreload" href="apps/wifistatus.js">
   <script type="module" src="main.js"></script>
 </head>
 <body class="scroll-bar-style" ontouchstart="">

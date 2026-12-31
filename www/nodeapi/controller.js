@@ -3,23 +3,10 @@
 ///////////// by Ben Provenzano III /////////////
 /////////////////////////////////////////////////
 //
-// The server's command routes, every one a GET answered as JSON (utilities.js):
-//   /api/<room>/status                 a room's devices, each under the id its button
-//                                      on the page names, and the thermostat:
-//                                      { devices: [{ id, name, value, status }], HVAC }
-//   /api/<room>/scenes/<scene>         on, off, lights-on, lights-off; answers "OK"
-//   /api/scenes/all-on · all-off       every room's on or off scene; answers "OK"
-//   /api/<room>/<device>/<command>     a device command (livingrm.js, bedrm.js, bathrm.js)
-//   /api/weather                       the weather widget's reading (weather.js)
-//   /api/sitelookup?url=<base64>       a page's title and favicon (sitelookup.js)
-//   /api/time                          the server's date, time and time zone (clock.js)
-// and the page's files, the two routes that are not command routes:
-//   GET  /api/read?file=&folder=       a file in the RAM disk's store/, or an edit lock
-//   POST /api/write?file=&folder=      writes one
-// <room> is livingrm, bedrm or bathrm, as the room's module is named. The LED routes
-// are ledparser.js's. runServerCommand() starts a host command for /api/svrcmd.
-// A Pi installs rpi/controller.js over this file, with the same two exports; it has no
-// file routes, as a Pi's page reads and writes no files.
+// The server's command routes, every one a GET answered as JSON: the rooms' status
+// and scenes, every room's device routes, weather, site lookup and the clock, with
+// the page's file routes, /api/read and /api/write. A Pi installs rpi/controller.js
+// over this file, with the same two exports. See www/CLAUDE.md, *Routes*.
 
 const path = require('path');
 const express = require('express');
@@ -83,8 +70,11 @@ async function readWeather() {
     }
 }
 
-// the most of a file /api/read answers, its end
-const maxReadSize = 256 * 256;
+// The most of a file /api/write takes, in bytes, and the most of one /api/read answers, its
+// end, in characters. The two are one size, so a file the page saved (the bookmarks, the
+// lists) always comes back whole; only a longer command output is cut to its end.
+const maxWriteSize = 5 * 1024 * 1024;
+const maxReadSize = maxWriteSize;
 // files the page writes but /api/read never answers: the passphrases the host's jobs
 // read (the backup drives' key, the Archive's gocryptfs passfile)
 const UNREADABLE_FILES = ['bkppwd', 'fusearch'];
@@ -114,11 +104,8 @@ const pagePath = (filename, folder = STORE_FOLDER) => {
 };
 
 /**
- * Adds the page's file routes to the app:
- *   GET  /api/read?file=&folder=   a saved file or a command's output (ram/store/), or one
- *                                  of the page's edit locks (folder=locks), as JSON text
- *   POST /api/write?file=&folder=  writes a saved file or an edit lock (text/plain body)
- * @param {object} app - the express app
+ * Adds the page's file routes, GET /api/read and POST /api/write, which reach the RAM
+ * disk's store/ and the page's own edit locks alone. See www/CLAUDE.md, *Routes*.
  */
 function registerFileRoutes(app) {
     app.get('/api/read', [
@@ -141,7 +128,7 @@ function registerFileRoutes(app) {
         }
     });
 
-    app.post('/api/write', express.text({ type: '*/*', limit: '5mb' }), [
+    app.post('/api/write', express.text({ type: '*/*', limit: maxWriteSize }), [
         query('file').notEmpty().matches(API_TEXT_PATTERN),
         query('folder').optional().matches(API_TEXT_PATTERN)
     ], (req, res) => {
@@ -166,10 +153,8 @@ function registerFileRoutes(app) {
 }
 
 /**
- * Adds every server command route to the app (listed at the top of the file).
- * Every route but a room's status drops the shared room statuses first, as the
- * command may change what they read.
- * @param {object} app - the express app
+ * Adds every server command route to the app. Every route but a room's status drops
+ * the shared room statuses first, as the command may change what they read.
  */
 function registerCommandRoutes(app) {
     registerFileRoutes(app);
@@ -197,17 +182,10 @@ function registerCommandRoutes(app) {
 }
 
 /**
- * Starts a host command for /api/svrcmd (svrcmd.js): drops a trigger file,
- * ram/<command>.txt, for the host's file-monitor to pick up, and answers "OK". The
- * command's output goes to the file its outputRoutes row names in store/
- * (ram/store/regions.txt). The Wi-Fi join runs on a Pi only.
- *
+ * Starts a host command for /api/svrcmd (svrcmd.js) by dropping its trigger file,
+ * ram/<command>.txt, for the host's file-monitor, and answers "OK". The Wi-Fi join
+ * runs on a Pi only, and commandArg is not used on the server.
  * runServerCommand('mnt_arch_region', '') -> "OK"
- * runServerCommand('', '')                -> "empty server command!"
- *
- * @param {string} command - the command, as its trigger file is named
- * @param {string} commandArg - not used on the server
- * @returns {Promise<string>}
  */
 async function runServerCommand(command, commandArg = '') {
     if (!command) {

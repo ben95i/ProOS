@@ -1,23 +1,10 @@
 // Automate - the windows: the window stack every window and floating menu is layered by,
 // and the window kit the server windows (VMs, UPS, Disks, Status) are built from.
-//
-// The window stack. Every window and floating menu on the page is given its z-index
-// here, in the order it was shown: the newest one shown is on top, so a window opened
-// from another (the colour prompt from the bed window, the bookmark edit window from the
-// bookmarks menu) always covers it, and none is ever left underneath. While any window is
-// shown, <body> has the window-active class, which dims the main grid (groups.css). The
-// message and volume popups (.popup-alert) are not in the stack: they stand above it at
-// --popup-z (main.css). Nothing has to tell the stack a window opened: it watches the
-// page and notices a window added, removed, shown or hidden by its own style or class
-// (display, a class, the hidden attribute). A new window takes part by having one of the
-// classes in WINDOW_SELECTOR (a promptWindow() is a .prompt_win). main.js calls
-// installWindowStack() once the page is drawn.
-//
-// The window kit. serverStatusWindow() opens a window built as title / loading gauge /
-// body / Close-Back-Refresh row (windows.css), owns its read-and-draw cycle (a press
-// while it reads joins that read; until the first read lands the gauge follows it) and
-// the window's close. loadStates() builds the gauge's standard states. Each window
-// describes itself (its markup, read and draw) and keeps its own drawing to itself.
+// The stack gives each window and menu its z-index in the order it was shown, by watching
+// the page, so a window takes part by having one of the classes in WINDOW_SELECTOR.
+// The kit's serverStatusWindow() opens a window built as title, loading gauge, body and
+// Close / Back / Refresh row, and owns its read-and-draw cycle and its close.
+// See www/CLAUDE.md, *Styling*, *Window stack*.
 // by Ben Provenzano III
 
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate, showSpinner,
@@ -69,11 +56,10 @@ function shownMembers() {
   return candidates.filter(element => isStackMember(element) && isShown(element));
 }
 
-// Brings the stack up to date: those still shown keep their order, those shown since
-// go on top (in page order when several came at once), those gone hand back their
-// own z-index, and each member is numbered up from the base, its z-index written only
-// when it changes, so an unchanged stack writes nothing:
-// [optionsWindow, outputWindow] -> z-index 1000, 1001
+// Brings the stack up to date: those still shown keep their order, those shown since go
+// on top and those gone hand back their own z-index. Each member is numbered up from the
+// base, its z-index written only when it changes, so an unchanged stack writes nothing.
+// [optionsWindow, outputWindow] -> z-index baseZ, baseZ + 1
 function refreshStack() {
   const shown = shownMembers();
   const stillShown = stackOrder.filter(element => shown.includes(element));
@@ -170,8 +156,7 @@ const LOAD_SLOW_MS = 5000;
 
 // The gauge's standard states (loadgauge.js): asking, slow, drawing and offline, each an
 // icon, a word and the given line, plus any states of the window's own in lines.extra.
-// loadStates('fad fa-car-battery', { asking: 'Submitted request', slow: 'Slow to
-//   answer', drawing: 'Processing the answer' })
+// loadStates('fad fa-car-battery', { asking: 'Asking', slow: 'Slow', drawing: 'Drawing' })
 export function loadStates(windowIcon, lines) {
   const states = {
     asking:  { icon: windowIcon, word: 'Loading', line: lines.asking },
@@ -216,9 +201,11 @@ export function miniBarMarkup(percent, barClass) {
   return `<span class="win-minibar ${barClass}"><span style="width: ${filledPercent}%"></span></span>`;
 }
 
-// The Close / Back / Refresh row: <prefix>__close, <prefix>__back and <prefix>__refresh
-// (Refresh with the spinner ids the kit holds), Close dismissing through onClose.
-function actionsTemplate(prefix, refreshButton, onClose) {
+// The Close / Back / Refresh row of a server window, its buttons <prefix>__close,
+// <prefix>__back and <prefix>__refresh, Refresh taking its spinner's ids. Close dismisses
+// through onClose.
+// windowActionsTemplate('bkp', spinnerIds('bkp__refresh'), () => closeBackupWizard())
+export function windowActionsTemplate(prefix, refreshButton, onClose) {
   return `
     <div class="win-actions">
       ${closeButtonTemplate({ buttonId: `${prefix}__close`, onClose: onClose, buttonClass: 'win-action' })}
@@ -235,30 +222,9 @@ function actionsTemplate(prefix, refreshButton, onClose) {
 
 //// the server status window ////
 
-// Opens a server window and starts its first read; while one is open (its App slot is
-// set) another press does nothing. The config names the window and says how to read and
-// draw it:
-//   appSlot      the window.App property holding the open window
-//   windowId     the window element's id             prefix  its ids' stem ('ups')
-//   icon, title  the title row's                     onBack  its Back's action, if any
-//   bodyMarkup   the window's parts, in .win-body    aboveGauge  markup over the gauge
-//   loadStates   the gauge's states                  gaugeParts(kitWin)  what the gauge
-//   read()       promise of the status               stands in for ([the body])
-//   readWhat     the failure report's gerund         draw(kitWin)  draws kitWin.status
-//   onButton(kitWin, button)  any buttons of the window's own
-//   backHandled(kitWin)  may take a Back press itself; true when it did
-//   onOpen(kitWin) / onClose(kitWin)  extra setup and teardown, if any
-//   onClosed()   runs after the Close button alone dismissed the window
-//   bareBody     true inserts bodyMarkup with no .win-body around it (a window whose
-//                body must be the frame's own flex child, as the Disks list is)
-//   keepSize     the gauge's: the window keeps its size while the gauge shows
-//   gaugeFinish(kitWin)  ends the gauge after a landed read in the window's own way
-//   gaugeAfterRead(kitWin)  replaces the kit's whole after-read gauge step
-//   pollMs       polls: a read books the next one this long after it lands, a read
-//                asked for while one is under way follows it at once, and a failed
-//                read is reported only as the window goes offline
-// Answers the kit window: { win, body, status, ... }; the window's own fields may be
-// added to it in onOpen.
+// Opens a server window from its config, which names the window and says how to read and
+// draw it, and starts its first read, or answers the one already open in its App slot.
+// See www/CLAUDE.md, *Window kit*.
 export function serverStatusWindow(config) {
   if (App[config.appSlot]) {
     return App[config.appSlot];
@@ -281,7 +247,7 @@ export function serverStatusWindow(config) {
     ${config.aboveGauge || ''}
     ${loadGaugeTemplate(gaugeId)}
     ${bodyMarkup}
-    ${actionsTemplate(config.prefix, refreshButton, close)}
+    ${windowActionsTemplate(config.prefix, refreshButton, close)}
   `, `prompt_win ${SERVER_WINDOW_CLASS}`);
   const kitWin = {
     config: config,
@@ -365,10 +331,9 @@ export function resumePolledWindow(appSlot) {
   readStatus(kitWin);
 }
 
-// Reads the status and draws it, Refresh's spinner turning meanwhile; a press while it
-// reads joins that read (on a polled window, one more read follows it at once). Until a
-// read lands the gauge follows it. A failed read is reported and leaves what was drawn;
-// a polled window reports only as it goes offline, so a dead API is reported once.
+// Reads the status and draws it, the gauge following the first read, and a press while
+// it reads joins that read. A failed read is reported and leaves what was drawn, a polled
+// window reporting only as it goes offline, so a dead API is reported once.
 export async function readStatus(kitWin) {
   const config = kitWin.config;
   if (config.pollMs) {

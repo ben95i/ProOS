@@ -1,25 +1,16 @@
-// Automate - backup wizard (Server > Options > Backup), titled Server Backup: a line of
-// stages over a gauge showing where the backup stands (Locked, Ready, the running job's
-// phase, the last job's result) over a progress bar of the whole process, each in a
-// grey-edged box as the thermostat's read-out. For external drives the stages are Type,
-// Attach drive(s), Unlock drives, Back-up and Eject drives; for VMs/LXCs, which need no
-// drives, Type, VMs backup and LXCs backup.
-// Every backup runs as a job on the host (pve tank-backup.sh) through the API's
-// /api/backup routes (nodeapi/backup.js); BackupFlow reads the pools' status and the job's
-// log (when the window opens, after an action, on Refresh, and every second only while
-// the host is busy) and works out the stage the window draws. The drives are looked for
-// only when asked, with Attach drive(s)' check button. The window shows one run of the
-// process at a time: a job's result stays on it until RESULT_KEEP_MS after the job ended,
-// until the check button is pressed, until another backup type is picked, or until a check
-// finds every drive of an external drive job unplugged, and then the window starts over at
-// 0% (clearResult()). Loaded on demand by server.js; App.backupWizard while open. A job goes
-// on when the window closes, and a window opened later picks it up from its log.
+// Automate - backup wizard (Server > Options > Backup): a line of stages over a gauge and
+// a progress bar of the whole process, for external drives or for VMs/LXCs.
+// Every backup runs as a job on the host through the API's /api/backup routes, and
+// BackupFlow reads the pools' status and the job's log to work out the stage drawn.
+// The window shows one run of the process at a time, and a job goes on when it closes.
+// Loaded on demand by server.js; App.backupWizard while open.
+// See www/CLAUDE.md, *Backup wizard*.
 
-import { makeElement, sizeText, onDemandModule } from '../core/utils.js';
+import { makeElement, sizeText, onDemandModule, setClassName, setText } from '../core/utils.js';
 import { apiURL, requestJSON } from '../core/api.js';
-import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
-  textBoxTemplate, showSpinner, windowTitleTemplate, setWindowTitle,
-  spinnerIds } from '../core/buttons.js';
+import { promptWindow, onButtons, gridButtonTemplate, textBoxTemplate,
+  showSpinner, windowTitleTemplate, setWindowTitle, spinnerIds } from '../core/buttons.js';
+import { windowActionsTemplate } from '../core/windows.js';
 import { removeDropdowns } from '../core/dropdowns.js';
 import { reportError, reportException, showPopup } from '../core/error.js';
 import ToggleSwitch from '../core/switch.js';
@@ -151,9 +142,7 @@ const STAGE_PHASES = { unlock: 'attach', backup: 'backup', vms: 'vms', lxcs: 'lx
 // the VM backup's stages (one phase each, VMs then LXCs) and what their steps back up
 const GUEST_STAGE_NOUNS = { vms: 'VM(s)', lxcs: 'LXC(s)' };
 // each stage's weight on the bar, its share being its weight over the weights of the
-// stages in the process: for external drives (100 in all) the three before Back-up 20%,
-// the backup itself 75%, Eject the last 5%; for VMs/LXCs (85 in all) Type 5 / 85 and the
-// VMs and LXCs 40 / 85 each
+// stages in the process (the external drives' five, or Type and the VMs' and LXCs')
 const STAGE_WEIGHTS = { type: 5, attach: 5, unlock: 10, backup: 75, vms: 40, lxcs: 40, eject: 5 };
 // the stage each job begins in: the stages before it were done for the job to start
 const JOB_FIRST_STAGES = {
@@ -440,20 +429,8 @@ function readLogLine(job, line) {
 //// flow ////
 
 /**
- * The window's view of the backup: reads the status and the job log, and works out the
- * stage to draw. It reads once on open(), again after every action and refresh(), and
- * every BUSY_POLL_MS while the host is busy (hostBusy()); idle, it reads nothing.
- * new BackupFlow(onChange) then open(); onChange(flow) is called after every read and
- * action. close() stops it.
- *
- * stage: loading   nothing read yet, or the host has not scanned the drives yet
- *        offline   the API did not answer
- *        running   a job runs, or one asked for has not begun yet (pending)
- *        finished  a job this window watched has ended, until acknowledge() or its result
- *                  expires (resultExpired)
- *        ready     no job runs and a drive is attached
- *        locked    no drive attached, one connected (or imported but not mounted)
- *        nodrives  no backup drive connected
+ * The window's view of the backup, from open() to close(): reads the status and the job log,
+ * works out the stage to draw and calls onChange(flow). See www/CLAUDE.md, *Backup wizard*.
  */
 class BackupFlow {
 
@@ -503,11 +480,9 @@ class BackupFlow {
     }
   }
 
-  // true while the host is working on something this window waits for: a job runs (or
-  // holds its lock after its last line, which a stale status keeps true through a
-  // dropped connection), it has let go of its lock and not yet written the drives'
-  // state, a job asked for has not begun, a drive scan is awaited, or the first status
-  // (the API asked for a scan)
+  // true while the host is working on something this window waits for: a job runs or holds
+  // its lock, the drives' state after a job is not yet written, a job asked for has not
+  // begun, or a drive scan or the first status is awaited
   hostBusy() {
     const lockHeld = this.status !== null && this.status.running !== null;
     const stage = this.stage;
@@ -518,9 +493,8 @@ class BackupFlow {
   }
 
   // True while the job on show has ended but the status is still the one it wrote when it
-  // began (statusBeforeJobEnd): the host writes the drives' state after a job only once
-  // its lock is gone, so the next reads bring it. Given up on after SETTLE_WAIT_MS, so a
-  // status the host never rewrites stops the reads.
+  // began, as the host writes the drives' state only once the job's lock is gone. Given up
+  // on after SETTLE_WAIT_MS, so a status the host never rewrites stops the reads.
   statusSettling() {
     if (!this.statusBeforeJobEnd) {
       this.settleSince = null;
@@ -627,13 +601,21 @@ class BackupFlow {
     }
   }
 
-  // Ends the wait for a job asked for: begun, or never started.
+  // Ends the wait for a job asked for: begun, or never started. A read can find the log
+  // begun and the status from just before the job's lock, so the wait ends only once the
+  // status shows the lock too, or the job is already over, or the reads would stop.
   settlePending() {
     if (this.pending === null) {
       return;
     }
-    if (this.job.started >= this.pending.requested) {
-      this.pending = null;
+    const jobBegun = this.job.started >= this.pending.requested;
+    if (jobBegun) {
+      const lockSeen = this.status !== null && this.status.running !== null;
+      const jobOver = this.job.done !== null;
+      if (lockSeen || jobOver) {
+        this.pending = null;
+      }
+      // otherwise the next read, a second on, brings the status that shows the lock
       return;
     }
     const waitedMs = Date.now() - this.pending.asked;
@@ -751,10 +733,9 @@ class BackupFlow {
     return expiresAt !== null && Date.now() >= expiresAt;
   }
 
-  // True when the status was written before the last job's result expired (or its time is
-  // unreadable): a drive it found connected may have been unplugged since, so it is not
-  // counted until a check looks again. A drive the host has imported (attached, unmounted)
-  // stays as it is.
+  // True when the status was written before the last job's result expired, or its time is
+  // unreadable. A drive it found connected (not imported) may have been unplugged since, so
+  // it is not counted until a check looks again.
   get statusStale() {
     const status = this.status;
     if (status === null || status.updated === null || !this.resultExpired) {
@@ -766,8 +747,7 @@ class BackupFlow {
 
   // The drives as they stand: the host's status, with the job's outcomes for each drive
   // (POOL_OUTCOME_STATES) applied while that status is from before the job ended, so an
-  // unlock or eject shows its result at once rather than when the host next writes; a
-  // drive a stale status (statusStale) found connected is counted absent.
+  // unlock or eject shows at once. A drive a stale status found connected counts as absent.
   // pools -> [{ name, state, lastBackup, shares, free, size }]
   get pools() {
     if (this.status === null) {
@@ -1001,20 +981,7 @@ export function openBackupWizard(actions = {}) {
       <div class="progress_grid"><div class="bar_progress" id="bkp__bar"></div></div>
       <div class="bkp__gauge-small bkp__small" id="bkp__gauge-small"></div>
     </div>
-    <div id="bkp__logslot"></div>
-    <div class="win-actions">
-      ${closeButtonTemplate({
-        buttonId: 'bkp__close', onClose: () => closeBackupWizard(), buttonClass: 'win-action'
-      })}
-      ${gridButtonTemplate({ buttonId: 'bkp__back', icon: 'fad fa-arrow-left', buttonClass: 'win-action' })}
-      ${gridButtonTemplate({
-        buttonId: 'bkp__refresh',
-        icon: 'fad fa-sync-alt',
-        buttonClass: 'win-action',
-        ...REFRESH_BUTTON,
-        iconSpinner: true
-      })}
-    </div>
+    <div id="bkp__logslot"></div>${windowActionsTemplate('bkp', REFRESH_BUTTON, () => closeBackupWizard())}
   `);
   const wizard = {
     win: win,
@@ -1158,17 +1125,9 @@ function stagesWeight(stageKeys) {
   return weightSum;
 }
 
-// How far the whole process has got, 0-100, each of its stages its share by weight
-// (STAGE_WEIGHTS): the stages of the backup type picked (all five for external drives;
-// Type, VMs backup and LXCs backup for VMs/LXCs), any not skipped.
-// While a job runs, or its result is on the gauge, the stages before the one it began in
-// count whole and each of its stages by how far its phase got (phaseFraction()), the
-// running step at its live percent, so the rsync's or vzdump's percent moves the bar
-// through Back-up's share (the VMs' and LXCs'), and a failed or cancelled job leaves the bar
-// where it stopped. Otherwise the stages done in a row from Type count whole, up to the first that
-// is not, Type (always picked) only with a stage after it, so a fresh start is at 0%.
-// With external drives, unlocked, and Data done of three shares with Regions at 45%:
-// (20 + 75 × (1 + 0.45) / 3) / 100 -> 56
+// How far the whole process has got, 0-100, each stage not skipped counting its share by
+// weight (STAGE_WEIGHTS), and a job's stages by how far their phases got (phaseFraction()).
+// See www/CLAUDE.md, *Backup wizard*.
 function processPercent(wizard, states) {
   const flow = wizard.flow;
   const processKeys = STAGES.map(([key]) => key).filter(key => states[key].state !== 'skipped');
@@ -1201,10 +1160,9 @@ function processPercent(wizard, states) {
   return Math.floor(processShare * 100);
 }
 
-// Draws the gauge over the bar, which shows how far the whole process has got
-// (processPercent()): the running job's phase with the percent under the bar, the last
-// job's result with its start time (the bar in the result's colour, stopped where the job
-// did), or where the drives stand with the last backup under the bar.
+// Draws the gauge over the bar of the whole process (processPercent()): the running job's
+// phase with the percent, the last job's result with its start time, or where the drives
+// stand with the last backup.
 function drawGauge(wizard, states) {
   const flow = wizard.flow;
   const stage = flow.stage;
@@ -1325,13 +1283,8 @@ function drivesUnknown(flow) {
 }
 
 // The attach stage: { state, text, open, hidden }. Its check button asks the host to look
-// for the drives, the one way the wizard learns of a drive plugged in or unplugged, and
-// starts the window over (clearResult()). Done once a drive is connected, or while a job
-// runs or this window shows one it watched end (it got past this stage), keeping the check
-// button while no job runs, so a drive added or unplugged since can be checked for;
-// otherwise open with the button, and failed (still open) when it looked and found none.
-// It says how many drives are connected until the backup or an eject begins
-// (pastUnlock), as they change the drives' state.
+// for the drives, the one way the wizard learns of a drive plugged in or unplugged, and its
+// line counts the drives connected until the backup or an eject begins (pastUnlock).
 function attachState(wizard, driveCount, pastUnlock) {
   const flow = wizard.flow;
   const stage = flow.stage;
@@ -1374,10 +1327,8 @@ function unlockFailureText(job) {
 }
 
 // The unlock stage: { state, text, open, hidden, listSpace }. Done once a drive is
-// unlocked, listing each one's free space (listSpace), with the passphrase box still there
-// for a drive left locked (one connected since) unless a job runs. Once the backup or an
-// eject begins (pastUnlock) it stays done, with neither the space, which the backup
-// changes, nor the box, as an eject leaves the drives locked; the check button starts over.
+// unlocked, listing each one's free space and keeping the passphrase box for a drive left
+// locked, until the backup or an eject begins (pastUnlock), which drops both.
 function unlockState(wizard, runningJob, attachedCount, lockedCount, pastUnlock) {
   const flow = wizard.flow;
   const job = flow.job;
@@ -1464,11 +1415,9 @@ function backupState(wizard, runningJob, attachedCount) {
   return { state: 'open', text: 'Choose Standard or Checksum' };
 }
 
-// How a VM backup's phase ended, for its stage: { result, summary }, ok when every guest
-// of the phase was backed up, cancelled when a step was, failed otherwise. A phase a
-// cancelled job never reached is Not started; any other with no step is Completed when the
-// job went well (a log from before the VMs and LXCs were apart), else takes the job's own
-// result and summary (a failure before it began).
+// How a VM backup's phase ended, for its stage: ok when every guest of the phase was backed
+// up, cancelled when a step was, failed otherwise. A phase a cancelled job never reached is
+// Not started, and any other with no step is Completed or takes the job's own result.
 // guestPhaseOutcome(job, 'vms') -> { result: 'failed', summary: '3 of 4 VM(s) completed' }
 function guestPhaseOutcome(job, stageKey) {
   const phase = jobPhase(job, STAGE_PHASES[stageKey]);
@@ -1498,10 +1447,9 @@ function guestPhaseOutcome(job, stageKey) {
   return { result: phaseResult, summary: phaseSummary };
 }
 
-// A VM backup stage (vms or lxcs): { state, text, open, hidden }; hidden for external
+// A VM backup stage (vms or lxcs): { state, text, open, hidden }, hidden for external
 // drives. While the VM backup runs, the phase running is working, one before it shows its
-// outcome and one after it waits. A result stays on the line, the VMs backup stage keeping
-// Start; with none, the VMs backup stage holds Start and the LXCs backup stage waits on it.
+// outcome and one after it waits; otherwise the VMs backup stage holds Start.
 function guestStageState(wizard, stageKey, runningJob) {
   const flow = wizard.flow;
   const stage = flow.stage;
@@ -1545,10 +1493,9 @@ function guestStageState(wizard, stageKey, runningJob) {
   return { state: 'open', text: '' };
 }
 
-// The eject stage: { state, text, open, hidden }; hidden for VMs/LXCs, which have nothing to
-// do with the drives. An eject that left every drive locked is done, saying how many it
-// ejected, until the result is cleared; one that left a drive unlocked (busy) stays red with
-// Eject now.
+// The eject stage: { state, text, open, hidden }, hidden for VMs/LXCs. An eject that left
+// every drive locked stays done, saying how many it ejected, until the result is cleared,
+// and one that left a drive unlocked (busy) stays red with Eject now.
 function ejectState(wizard, runningJob, attachedCount) {
   const flow = wizard.flow;
   const jobRunning = flow.stage === 'running';
@@ -1615,10 +1562,9 @@ function armResultExpiry(wizard) {
   }, msLeft);
 }
 
-// Starts the window over once a drive check (or any status read) finds every drive
-// unplugged after an external drive job (unlock, backup or eject), saying so in the log.
-// Once per job, and only from a status the host wrote after the job ended (not while a job
-// runs, while its status settles, or while the drives are unknown).
+// Starts the window over once a status read finds every drive unplugged after an external
+// drive job (unlock, backup or eject), saying so in the log. Once per job, and only from a
+// status the host wrote after the job ended.
 function resetWhenUnplugged(wizard, driveCount) {
   const flow = wizard.flow;
   const job = flow.job;
@@ -1640,10 +1586,9 @@ function pastUnlock(wizard, runningJob) {
   return driveJobRuns || wizard.lastBackupDone !== null || wizard.lastEjectDone !== null;
 }
 
-// Works out each stage's state: waiting, open (its controls), working, done, failed or
-// skipped, its line of text, and whether it is hidden. Each fact is shown in one place: a
-// working stage has no line, as the gauge names the phase over the bar, and the drives'
-// counts are on the stage that changes them (connected on Attach, unlocked on Unlock).
+// Works out each stage's state (waiting, open, working, done, failed or skipped), its line
+// of text, and whether it is hidden. Each fact is shown in one place: a working stage has
+// no line, as the gauge names the phase, and a count is on the stage that changes it.
 function stageStates(wizard) {
   const flow = wizard.flow;
   const attachedCount = flow.poolsIn('attached').length;
@@ -1675,7 +1620,8 @@ function stageStates(wizard) {
 }
 
 // Draws the gauge and the stages: each node's state and line, and the open or working
-// stages' bodies.
+// stages' bodies. While the host is busy this runs every second, so a stage's row is
+// written to only where its state, number or line changed.
 function drawWizard(wizard) {
   const flow = wizard.flow;
   const states = stageStates(wizard);
@@ -1688,12 +1634,18 @@ function drawWizard(wizard) {
     const row = document.getElementById(`bkp__stage-${key}`);
     const stageNumber = shownKeys.indexOf(key) + 1;
     const nodeIcon = NODE_ICONS[stageState.state] || '';
-    row.hidden = stageState.hidden === true;
-    row.className = `bkp__stage is-${stageState.state}`;
-    row.classList.toggle('is-last', key === lastShownKey);
-    row.querySelector('.bkp__num').textContent = String(stageNumber);
-    row.querySelector('.bkp__node-icon').className = `bkp__node-icon ${nodeIcon}`;
-    document.getElementById(`bkp__sub-${key}`).textContent = stageState.text || '';
+    const rowHidden = stageState.hidden === true;
+    if (row.hidden !== rowHidden) {
+      row.hidden = rowHidden;
+    }
+    let rowClass = `bkp__stage is-${stageState.state}`;
+    if (key === lastShownKey) {
+      rowClass = `${rowClass} is-last`;
+    }
+    setClassName(row, rowClass);
+    setText(row.querySelector('.bkp__num'), String(stageNumber));
+    setClassName(row.querySelector('.bkp__node-icon'), `bkp__node-icon ${nodeIcon}`);
+    setText(document.getElementById(`bkp__sub-${key}`), stageState.text || '');
   });
   drawDriveSpace(wizard, states);
   drawStageBodies(wizard, states);
@@ -1791,9 +1743,8 @@ function drawAttach(drivesConnected) {
 }
 
 // Opens an unlocked drive's details in the wizard's place: the Disks window as that
-// drive's view (disks.js), its last backup, space, mount point, pool health and SMART
-// data. The wizard is hidden meanwhile, still reading; Back shows it again, and Close
-// closes both, as does closing the wizard (closeBackupWizard()).
+// drive's view (disks.js), the wizard hidden meanwhile and still reading.
+// See www/CLAUDE.md, *Backup wizard*, *Drive details*.
 async function openDriveDetail(wizard, poolName) {
   const pool = wizard.flow.pools.find(flowPool => flowPool.name === poolName);
   if (pool === undefined || wizard.drivePressed) {
@@ -1927,11 +1878,9 @@ function resultClass(result) {
   return 'bkp__bad';
 }
 
-// One unlocked drive's space: its icon and name, a button opening its details
-// (openDriveDetail(), its pool's name in data-pool), "1.2 TB free of 3.6 TB" and a bar
-// of the space in use under them, yellow while less than LOW_SPACE_FRACTION of it is
-// free. A drive whose space the host has not read yet (free null) shows
-// CALCULATING_SPACE_TEXT over an empty bar.
+// One unlocked drive's space: its icon and name, a button opening its details, "1.2 TB
+// free of 3.6 TB" and a bar of the space in use, yellow while less than LOW_SPACE_FRACTION
+// is free. A drive whose space is not read yet (free null) shows CALCULATING_SPACE_TEXT.
 // driveSpaceRow({ name: 'hdd4tb-03', free: 1319413953331, size: 3985729650688 }, 0)
 function driveSpaceRow(pool, rowIndex) {
   const row = makeElement('div', 'bkp__drive bkp__small',
@@ -1966,9 +1915,8 @@ function hasSpaceReading(pool) {
 }
 
 // Lists each unlocked drive's free space under the unlock stage's line while the stage
-// lists it (listSpace). A drive the host has not read the space of yet, as an unlock shows its result
-// before the host writes the drives' state, says it is calculating while the host is busy
-// writing it (hostBusy(), given up on after SETTLE_WAIT_MS), and is left out after that.
+// lists it (listSpace). A drive whose space the host has not read yet says it is
+// calculating while the host is busy writing it (hostBusy()), and is left out after that.
 function drawDriveSpace(wizard, states) {
   const flow = wizard.flow;
   const driveList = document.getElementById('bkp__drives-unlock');

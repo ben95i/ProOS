@@ -1,18 +1,11 @@
 // Automate - Disks window (Server > Options > Disks): the Proxmox host's storage as a
-// tree in the LAN Scanner's list. Each pool opens to its vdevs, their disks and its
-// datasets, each ext4 file system to its disk, and a disk opens in place to its SMART
-// data, with every attribute a press further. The datastore's ZFS snapshots are a node
-// of its dataset, closed to begin with: one node per label (hourly, daily ...), each
-// snapshot a row in it, newest first, with when it was taken, when it rolls off and the
-// space it holds. Close, Back and Refresh under the list.
-// Everything comes from the host's disk-status.sh through GET /api/disks/status
-// (nodeapi/disks.js), read when the window opens and on Refresh, Refresh's spinner
-// turning while it reads. Until the first read lands, the server windows' loading gauge
-// (loadgauge.js) stands alone in the window, its title hidden, at the VMs window's size.
-// The backup wizard opens it as one backup drive's view (openDisksWindow's backupPool):
-// its last backup, free space, mount point and pool health first, then its pool alone,
-// each of its disks open to its SMART data.
+// tree, each pool opening to its vdevs, disks and datasets, each disk to its SMART data,
+// and the datastore's dataset to its ZFS snapshots.
+// Everything comes from the host's disk-status.sh through GET /api/disks/status, read
+// when the window opens and on Refresh.
+// The backup wizard opens it as one backup drive's view (openDisksWindow's backupPool).
 // Loaded on demand by server.js; App.disksWindow while open.
+// See www/CLAUDE.md, *Disks window*.
 
 import { escapeText, sizeText, fahrenheit, fahrenheitText } from '../core/utils.js';
 import { apiURL, requestJSON } from '../core/api.js';
@@ -54,8 +47,7 @@ const SSD_HOT_CELSIUS = 65;
 
 // A SMART attribute read in °C (Temperature_Celsius, Airflow_Temperature_Cel), whose raw
 // value ('39', '39 (Min/Max 18/49)') the table shows in °F, its name without the unit. A
-// Seagate's other packed fields after the reading ('44 (0 8 0 0 0)') are not
-// temperatures, and are left out.
+// Seagate's other packed fields after the reading ('44 (0 8 0 0 0)') are left out.
 const TEMPERATURE_ATTRIBUTE_PATTERN = /Temperature/i;
 const TEMPERATURE_RAW_PATTERN = /^(\d+)(?: \(Min\/Max (\d+)\/(\d+)\)| \([^)]*\))?$/;
 const TEMPERATURE_UNIT_PATTERN = / Cel(sius)?$/i;
@@ -400,11 +392,9 @@ function scanText(scan, now) {
 
 //// tree ////
 
-// A tree node: { key, row, children, defaultOpen, detail }. key names it in the open
-// state; row is what treeRowMarkup() draws: { state, icon, name, title, tag, sub, right,
-// top } (markup, title the name's tooltip, top a row with a line over it); detail draws
-// a disk's SMART data (or a backup drive's details) under its row, shaded with its row
-// unless plain is true.
+// A tree node: { key, row, children, defaultOpen, detail }, key naming it in the open
+// state, row what treeRowMarkup() draws and detail what draws a disk's SMART data (or a
+// backup drive's details) under its row. See www/CLAUDE.md, *Disks window*.
 
 // The tree: each pool, each file system, then any drive the host read in neither; or,
 // for a backup drive's view, its Backup node and its pool alone (backupDriveTree()).
@@ -790,7 +780,8 @@ function rightTwo(top, bottom, bottomClass = '') {
     `<span class="disks__right-sub ${bottomClass}">${bottom}</span>`;
 }
 
-// the LAN Scanner's and VMs window's indicator: green, a yellow !, a red ✕, a grey ring
+// A row's indicator, the server windows' round one (.win-ind, windows.css): green, a
+// yellow !, a red ✕, or a grey ring for off
 function indicatorMarkup(state) {
   const insides = {
     ok: '',
@@ -798,7 +789,7 @@ function indicatorMarkup(state) {
     fail: '<i class="fas fa-times"></i>',
     off: ''
   };
-  return `<span class="disks__ind disks__ind--${state}">${insides[state]}</span>`;
+  return `<span class="win-ind win-ind--${state}">${insides[state]}</span>`;
 }
 
 // A row's line under its name, each part between its ' · ' kept whole, so a line too
@@ -1091,9 +1082,8 @@ function attributesMarkup(disksWin, disk) {
 //// backup drive ////
 
 // A backup drive's tree: its pool, the Backup node first under it, then its devices with
-// each of its disks open to its SMART data; a pool the host does not list (detached
+// each of its disks open to its SMART data. A pool the host does not list (detached
 // meanwhile) is a row saying so, under the Backup node.
-// backupPool: the backup wizard's pool, { name, lastBackup, shares, free, size }
 function backupDriveTree(status, backupPool) {
   const backupNode = backupDriveNode(status, backupPool);
   const pool = status.pools.find(statusPool => statusPool.name === backupPool.name);
@@ -1476,11 +1466,9 @@ function snapshotNode(snapshots, group, snapshot, now) {
 
 //// window ////
 
-// Opens the window and reads the disks. actions.onBack is its Back (server.js: the
-// options window's main panel), actions.onClose runs after its Close, and
-// actions.backupPool makes it one backup drive's view (backup.js: the wizard's pool,
-// { name, lastBackup, shares, free, size }), and actions.frame gives it a fixed size in
-// px, { width, height }, which it keeps throughout, its loading gauge included:
+// Opens the window and reads the disks: actions.onBack is its Back, actions.onClose runs
+// after its Close, and actions.backupPool with actions.frame makes it one backup drive's
+// view at a fixed size. See www/CLAUDE.md, *Backup wizard*, *Drive details*.
 // openDisksWindow({ onBack }), openDisksWindow({ backupPool, frame, onBack, onClose })
 export function openDisksWindow(actions = {}) {
   const backupPool = actions.backupPool || null;
@@ -1518,6 +1506,9 @@ export function openDisksWindow(actions = {}) {
       disksWin.turned = new Set();
       // what each opening row's button toggles, by the number in its id, filled as drawn
       disksWin.toggles = [];
+      // the tree of the status last drawn, and that status (windowTree())
+      disksWin.tree = null;
+      disksWin.treeStatus = null;
       if (frame !== null) {
         disksWin.win.classList.add(FRAMED_CLASS);
         disksWin.win.style.width = `${frame.width}px`;
@@ -1541,10 +1532,20 @@ export function closeDisksWindow() {
   closeServerWindow('disksWindow');
 }
 
-// Widens the window to its widest row, measured with every node open so that opening one
-// never resizes it: at least its own width and at most the screen's (both in disks.css),
-// where a row's text wraps. Measured again after each read, as the rows'
-// text changes with it; the width is kept even, so the centred window sits on whole
+// The window's tree (diskTree()), built once for each status read and kept, as drawing
+// never changes it (what is open is kept in disksWin.turned). The draw of each row opened
+// or shut and the width measure share it rather than each walking every node again.
+function windowTree(disksWin) {
+  const treeIsOfThisStatus = disksWin.tree !== null && disksWin.treeStatus === disksWin.status;
+  if (!treeIsOfThisStatus) {
+    disksWin.tree = diskTree(disksWin.status, disksWin.backupPool);
+    disksWin.treeStatus = disksWin.status;
+  }
+  return disksWin.tree;
+}
+
+// Widens the window to its widest row, measured after each read with every node open so
+// that opening one never resizes it, and kept even so the centred window sits on whole
 // pixels. A window given its size (disksWin.frame) keeps it.
 function fitWindowWidth(disksWin) {
   if (disksWin.status === null || disksWin.frame !== null) {
@@ -1553,7 +1554,7 @@ function fitWindowWidth(disksWin) {
   const measureState = { allOpen: true, turned: new Set(), toggles: [] };
   const measurer = document.createElement('div');
   measurer.className = 'disks__list disks__measure scroll-bar-style';
-  measurer.innerHTML = treeMarkup(measureState, diskTree(disksWin.status, disksWin.backupPool), '', true);
+  measurer.innerHTML = treeMarkup(measureState, windowTree(disksWin), '', true);
   disksWin.win.append(measurer);
   const listWidth = measurer.getBoundingClientRect().width;
   measurer.remove();
@@ -1587,7 +1588,7 @@ function drawWindow(disksWin) {
   }
   disksWin.toggles = [];
   const scrollTop = disksWin.list.scrollTop;
-  disksWin.list.innerHTML = treeMarkup(disksWin, diskTree(status, disksWin.backupPool), '', true);
+  disksWin.list.innerHTML = treeMarkup(disksWin, windowTree(disksWin), '', true);
   disksWin.list.scrollTop = scrollTop;
 }
 

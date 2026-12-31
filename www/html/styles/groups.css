@@ -142,10 +142,8 @@
 }
 
 /* While a window is open (body.window-active, set by windows.js) the grid fades to
-   --main-dim, the theme colour darkened, so the window reads as the one in use. The
-   palette the buttons and outlines draw from is mixed again here from that colour, so
-   every face, wall and edge follows; the buttons' own transitions carry the change,
-   and the groups take the same time. */
+   --main-dim, so the window reads as the one in use. The palette is mixed again here
+   from that colour, so every face, wall and edge follows. */
 body.window-active .grid {
   --main-40-white: color-mix(in srgb, var(--main-dim) 40%, #fff);
   --main-white-20: color-mix(in srgb, var(--main-dim), #fff 20%);

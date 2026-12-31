@@ -7,10 +7,10 @@
    outer one. */
 
 #bkp__prompt {
-  --bkp-gap: 10px;
-  --bkp-text-size: 16px;
+  --bkp-gap: var(--window-gap);
+  --bkp-text-size: var(--window-text-size);
   /* the server windows' width (windows.css --win-width), and the loading gauge's */
-  width: 420px;
+  width: var(--server-window-width);
   max-width: 96vw;
   height: auto;
   padding: var(--bkp-gap);
@@ -53,7 +53,7 @@
 
 .bkp__info i {
   font-size: 22px;
-  color: #c1c1c1;
+  color: var(--grey-text);
   transition: color 0.15s ease, text-shadow 0.15s ease;
 }
 
@@ -120,7 +120,7 @@
 .bkp__gauge-small {
   line-height: 20px;
   min-height: 20px;
-  color: #c1c1c1;
+  color: var(--grey-text);
   text-align: center;
 }
 
@@ -209,16 +209,6 @@
   box-shadow: 0 0 12px var(--main-trans-50);
 }
 
-.bkp__stage.is-working .bkp__node {
-  animation: bkp-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes bkp-pulse {
-  50% {
-    box-shadow: 0 0 2px var(--main-trans-50);
-  }
-}
-
 .bkp__stage.is-done .bkp__node {
   border-color: var(--green-ind);
   background-color: color-mix(in srgb, var(--green-ind), #000 55%);
@@ -266,7 +256,7 @@
 
 .bkp__sub {
   margin-top: 2px;
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 /* a stage with no line of text (Backup type, a stage waiting on an earlier one, an open
@@ -312,7 +302,7 @@
   width: 18px;
   font-size: 14px;
   text-align: center;
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 /* the drive's icon and name: a button opening its details (the Disks window as that
@@ -364,7 +354,7 @@
 
 .bkp__drive-free {
   white-space: nowrap;
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 .bkp__drive-bar {
@@ -410,7 +400,7 @@
 
 .bkp__prompt {
   flex: 1;
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 .text-box--prompt.bkp__pass {
@@ -488,10 +478,8 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
   opacity: 0.7;
 }
 
-/* the Eject when finished row: 14 px clear of the chips above and of the Start button's
-   face below, the space the stage's line of text leaves above the chips (its baseline
-   to their top: the body's 10 px and the line's 4 px under the baseline); the face sits
-   5 px above its box, whose margin is 6 px, so 13 px under the row */
+/* the Eject when finished row, as clear of the chips above as of the Start button's
+   face below. The face sits above its box, so the margin under the row is the less. */
 .bkp__switchrow {
   display: flex;
   align-items: center;
@@ -616,7 +604,7 @@ html.theme-light .button.bkp__chip:not(.is-picked) {
 }
 
 .bkp__muted {
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 /* text sized here, and the least any text in the window has but the log's monospace

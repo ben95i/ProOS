@@ -3,21 +3,13 @@
 // from its row object (createListItem()). A menu's rows are an array of row objects,
 // one per row in menu order, written by the module that opens the menu. A row's kind
 // names the builder that fills it in (ROW_BUILDERS), and its other properties say what
-// the row shows and what a pick of it does.
-//
+// the row shows and what a pick of it does. See www/CLAUDE.md, *Dynamic menus*.
 //   { kind: 'item', label: 'USB', indicator: 'grnind',
-//     send: { route: 'livingrm/stereo', command: 'usb' } }         a label, sent or called on a pick
-//   { kind: 'slider', level: 128,
-//     send: { route: 'livingrm/lamp', command: 'wl1_dual_set' } }   a 0-255 slider
-//   { kind: 'toggle', on: true,
-//     send: { route: 'livingrm/lamp', command: 'wl1_dual' } }       an on / off switch
-//
-// The properties any row takes are listed above createListItem(), and each kind's own
-// above its builder.
+//     send: { route: 'livingrm/stereo', command: 'usb' } }
 
 import { classDisplay, makeElement } from './utils.js';
 import { sendCmd, requestThrottle, newestLevelSender } from './api.js';
-import { addThumbIcon, SLIDER_ICONS } from './widgets.js';
+import { addThumbIcon, followSliderLevels, SLIDER_ICONS } from './widgets.js';
 import { reportException, logError } from './error.js';
 import { reportStatusPick, STATUS_NO_REFRESH_CLASS } from './status.js';
 import ToggleSwitch, { toggleSwitchCallback } from './switch.js';
@@ -83,9 +75,9 @@ export function openDropdown(menuId) {
 // the space left clear under a menu cut to fit, as under the prompt windows
 const WINDOW_MENU_CLEAR_BOTTOM = 5;
 
-// A prompt window stays put as the page scrolls, so a menu hanging from one past the
-// screen's bottom edge could never be reached: it is cut to the height left on screen
-// and scrolls inside. Answers whether the menu is in a window. Run after it is shown:
+// Cuts a menu hanging from a prompt window to the height left on screen, to scroll
+// inside, as the window stays put while the page scrolls and the menu's end could never
+// be reached. Answers whether the menu is in a window, and is run after the menu is shown.
 // fitWindowMenu(document.getElementById('textscrollcolor-menu'))
 function fitWindowMenu(menuElement) {
   menuElement.style.maxHeight = '';
@@ -224,18 +216,8 @@ const ROW_BUILDERS = {
 // on a row a press of which must not close the menu it sits in (handleClicks() in main.js)
 const KEEP_MENU_OPEN_CLASS = 'nohide';
 
-// Builds one row of a menu from its row object, and answers its element. rowIndex is the
-// row's place in its menu, which names its element (menu-0). Any row takes:
-//   kind             'item', 'slider' or 'toggle' (ROW_BUILDERS)
-//   label            the row's text
-//   icon             an icon's classes, drawn before the label ('fad fa-turntable')
-//   endIcon          an icon's classes, drawn after the label ('fad fa-cog')
-//   id               the element's id in place of menu-<rowIndex>, for a row its module
-//                    registered a listener for (registerListeners())
-//   rowClass         a class for the row's element
-//   keepMenuOpen     true for a row whose press leaves its menu open
-//   noStatusRefresh  true for a row that turns nothing on or off, in the menu of a
-//                    button whose picks have a status read again (STATUS_NO_REFRESH_CLASS)
+// Builds one row of a menu from its row object and answers its element, which rowIndex,
+// the row's place in its menu, names (menu-0). See www/CLAUDE.md, *Dynamic menus*.
 // createListItem({ kind: 'item', label: 'Phono', icon: 'fad fa-turntable' }, 2)
 function createListItem(row, rowIndex) {
   const rowElement = document.createElement('a');
@@ -285,15 +267,9 @@ function iconLabel(iconClasses, labelText) {
 
 //// rows: item ////
 
-// An item row: a label, and what a pick of it does. It takes:
-//   indicator  an indicator type, drawn after the label (indicator() in utils.js,
-//              'ylwind', 'redind', PLAYING_INDICATOR); none when left out
-//   send       { route, command, value }: the command a pick sends to the device's
-//              route, with its value when it has one
-//   onPick     () => void: called on a pick, for a row that does something else
-// A row with neither send nor onPick only shows its label (Error, Offline, Muted).
-// { kind: 'item', label: 'Stay On', indicator: 'grnind',
-//   send: { route: 'bathrm/light', command: 'bthr-light1_main_mode_set', value: '2' } }
+// Fills in an item row: its indicator after the label, and the command a pick sends
+// (send) or the function it calls (onPick), a row with neither only showing its label.
+// See www/CLAUDE.md, *Dynamic menus*.
 // { kind: 'item', label: 'More...', endIcon: 'fad fa-cog', onPick: () => openPixelsWindow() }
 function buildItemRow(row, rowElement) {
   if (row.indicator) {
@@ -336,17 +312,9 @@ const SLIDER_WHILE_ON_CLASS = 'slider-while-on';
 // rows are taken down (forgetDrawnSliders()).
 let drawnSliders = [];
 
-// A slider row, 0-255, its thumb carrying an icon. It takes:
-//   level    where the thumb starts
-//   send     { route, command }: each level is sent as the command's value to the
-//            device's route, while dragged, throttled, and once more on release so the
-//            last one lands. The release counts as a pick of the menu's item
-//            (reportStatusPick()).
-//   onLevel  (level) => void: handed each level as a number at the same pace, for a
-//            browser-side setting, which sends nothing
-//   icons    the thumb's icons (SLIDER_ICONS in widgets.js); the bulbs when left out
-//   whileOn  true for a slider that is there only while its menu's switch is on, and is
-//            taken out when the switch is turned off
+// Fills in a slider row: a level slider with an icon on its thumb, which sends each
+// level to the device (send) or hands it to a function (onLevel), and is kept for its
+// menu's switch to find. See www/CLAUDE.md, *Dynamic menus*.
 // { kind: 'slider', level: 128, send: { route: 'livingrm/lamp', command: 'wl1_dual_set' } }
 function buildSliderRow(row, rowElement) {
   const slider = document.createElement('input');
@@ -387,25 +355,29 @@ function buildSliderRow(row, rowElement) {
 // dragged, throttled, and once more on release so the last one lands, always after the
 // ones before it. The release counts as a pick of the menu's item (reportStatusPick()).
 function sendSliderLevel(slider, sliderSend, rowElement) {
-  slider.addEventListener('input', (event) => {
-    throttledSliderSend(sliderSend.route, sliderSend.command, event.target.value);
-  });
-  slider.addEventListener('change', (event) => {
-    throttledSliderSend.cancel();
-    sendNewestLevel(sliderSend.route, sliderSend.command, event.target.value);
-    reportStatusPick(rowElement);
+  followSliderLevels(slider, {
+    throttle: throttledSliderSend,
+    whileDragged: (level) => {
+      throttledSliderSend(sliderSend.route, sliderSend.command, level);
+    },
+    onRelease: (level) => {
+      sendNewestLevel(sliderSend.route, sliderSend.command, level);
+      reportStatusPick(rowElement);
+    }
   });
 }
 
 // Hands a slider's level to onLevel as a number while dragged, throttled, and once more
 // on release so the last one lands.
 function handSliderLevel(slider, onLevel) {
-  slider.addEventListener('input', (event) => {
-    throttledLevelHandler(onLevel, Number(event.target.value));
-  });
-  slider.addEventListener('change', (event) => {
-    throttledLevelHandler.cancel();
-    onLevel(Number(event.target.value));
+  followSliderLevels(slider, {
+    throttle: throttledLevelHandler,
+    whileDragged: (level) => {
+      throttledLevelHandler(onLevel, Number(level));
+    },
+    onRelease: (level) => {
+      onLevel(Number(level));
+    }
   });
 }
 
@@ -436,12 +408,9 @@ function forgetDrawnSliders() {
 
 //// rows: toggle ////
 
-// A toggle row: an on / off switch. It takes:
-//   on    true while the switch starts on
-//   send  { route, command }: a flip sends <command>on or <command>off to the device's
-//         route, and turning it off takes the menu's whileOn sliders out. A flip counts
-//         as a pick of the menu's item (reportStatusPick()): the switch keeps its click
-//         from the page.
+// Fills in a toggle row: an on / off switch whose flip sends <command>on or <command>off
+// and is reported as a pick of the menu's item (reportStatusPick()), as the switch keeps
+// its click from the page. See www/CLAUDE.md, *Dynamic menus*.
 // { kind: 'toggle', on: true, send: { route: 'bedrm/hub', command: 'brlamp1' } }
 function buildToggleRow(row, rowElement) {
   rowElement.classList.add('no-hover');

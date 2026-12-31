@@ -172,9 +172,14 @@ export default class Uploader {
         entry.state = ROW_DONE;
         done += 1;
       } else {
-        entry.state = ROW_FAILED;
-        failed += 1;
-        // a file that failed part way is not counted in the bar
+        if (this.cancelled === true) {
+          // Cancel stopped this file: it is not sent, as the files after it, and no failure
+          entry.state = ROW_WAITING;
+        } else {
+          entry.state = ROW_FAILED;
+          failed += 1;
+        }
+        // a file that stopped part way is not counted in the bar
         this.sentBytes -= entry.sent;
         entry.sent = 0;
       }
@@ -195,7 +200,8 @@ export default class Uploader {
     }
     this.setTitle(heading);
     this.showCancel(false);
-    // a run that went well says so in the panel's heading alone
+    // a run that went well, or was cancelled, says so in the panel's heading alone; only
+    // a file that failed on its own is reported
     if (failed > 0) {
       reportException('uploading files',
         `${failed} of ${this.queue.length} file(s) failed to upload.`);
@@ -289,6 +295,9 @@ export default class Uploader {
       const answer = await this.call('chunk', { id: id, index: index }, chunk);
       if (answer !== null) {
         return true;
+      }
+      if (this.cancelled === true) {
+        return false; // Cancel dropped the request: no pause, no retry
       }
       if (attempt + 1 < CHUNK_ATTEMPTS) {
         await sleep(RETRY_PAUSE_MS);

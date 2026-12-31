@@ -18,32 +18,9 @@ const ROOM_ROUTE = 'bathrm';
 // the prefix of this room's command errors
 const ERROR_PREFIX = 'bthrXmit';
 
-// Bathroom light (Pico W) commands: command -> [Pico command, Pico value, reader].
-// A null value is the page's ?value= (the "_set" commands), and the log and status
-// answer several lines, so callPicoText() reads them.
-//
-// The Pico drives two LEDs, each with its own light mode (0 keep off, 1 automatic,
-// 2 stay on) and trigger distance (cm):
-//   accent: LED0, dimmable. "bthr-light1_accent" is its brightness, 1-255: the
-//           level it is at, or is fading to, while it is on, and the level it will
-//           come on at while it is off.
-//   main:   LED1, on / off only.
-// The accent's "_fade" is its fade time, 1-5 (about 1, 2, 3, 5 and 15 s from off to
-// full); setting it makes the light fade to the opposite state and back to show it.
-// An LED's "_state" is 1 or 0, and reports where a fade is heading from the moment
-// it starts. "bthr-light1on" / "off" and "_states" (accent~main) act on both.
-// "bthr-light1_delay" is the off delay (s), one for both LEDs: how long nobody must
-// be detected before an automatic light turns off.
-// "bthr-light1_config" reads the settings the two share a reply for:
-//   accent distance~accent mode~main distance~main mode~accent fade~off delay
-//
-// Day and night: each LED's "_range" is its day trigger distance, and its
-// "_night_range" the one used during the night while day and night mode
-// ("bthr-light1_daynight", 0 off, 1 on) is on and the light's clock is set. The
-// night runs from "_night_start" up to "_night_end", each a clock value, hours x
-// 100 + minutes with no leading zeros: 2230 is 22:30, 700 is 07:00, 0 midnight.
-// "bthr-light1_daynight_config" reads them all:
-//   mode~night start~night end~accent night distance~main night distance~night in effect
+// Bathroom light (Pico W) commands: command -> [Pico command, Pico value, reader], a
+// null value being the page's ?value= (the "_set" commands).
+// See www/CLAUDE.md, *Bathroom light*.
 const LIGHT_PICO_CODES = {
     "bthr-light1on":                 ["18", "1",  callPico],     // accent~main states after
     "bthr-light1off":                ["18", "0",  callPico],
@@ -128,12 +105,9 @@ async function sendLightCommand(command, value = '') {
     return await sendLightCode(command, value);
 }
 
-// Reads both lights and answers { devices }, each light under the id its button on the
-// page names (html/bathrm.js). A light is on whether motion or the website switched it
-// on. Both are read in one request as their on / off states ("accent~main"), not the
-// accent's brightness, which stays above 0 while it is off (it holds the level it will
-// come on at). A reply that is not two states (the light offline) goes on both devices
-// as it came.
+// Reads both lights' on / off states ("accent~main") and answers { devices }, each light
+// under the id its button on the page names. The accent's brightness is not read, as it
+// stays above 0 while off, and a reply that is not two states goes on both devices.
 async function bathroomStatus() {
     const room = new RoomManager();
     const reply = await sendLightCommand("bthr-light1_states");

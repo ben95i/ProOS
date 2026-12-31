@@ -1,41 +1,10 @@
 //// Automate REST API - Backup Wizard ////
 //
-// The backup wizard's routes. Its jobs run on the Proxmox host (pve/config/
-// tank-backup.sh), started as every server command is: an empty trigger file
-// ram/<command>.txt that the host's file-monitor claims and runs. The host
-// writes back three files into the same RAM disk, which these routes read:
-//   locks/bkpjob.txt   "<job>|<pid>" while a job runs; one job at a time
-//   store/bkpstatus.txt every backup pool's state
-//   store/bkplog.txt    the current job's log, begun afresh by each job: plain text
-//                       lines and "@" event lines (@JOB, @PHASE, @STEP, @PROGRESS,
-//                       @STEP_END, @FILE, @FILE_MORE, @POOL, @CANCEL, @REFUSED, @DONE;
-//                       their fields are listed at the top of tank-backup.sh). A backup
-//                       lists at most 1500 changed files per step, so it stays small
-// None of it touches another command's output file.
-//
-// Mounted with one line in server.js:
-//   const { registerBackupRoutes } = require('./backup');
-//   registerBackupRoutes(app);
-//
-// GET  /api/backup/status
-//   -> { running, state, updated, pools: [{ name, state, lastBackup, shares, free, size }] }
-//      running: the job holding the lock ("standard") or null; state and pools
-//      as the host last wrote them, a pool's state attached, unmounted,
-//      connected or absent, and an attached pool's free space and size in bytes
-//      (null for a pool not attached, or one ZFS gave no reading of). With no status file yet (the host rebooted) a scan
-//      is asked for, and updated is null until it lands.
-// GET  /api/backup/log?id=<log id>&offset=<bytes read>
-//   -> { id, offset, size, reset, text }
-//      The log from offset on, whole lines only. A new job's log is a new file
-//      with a new id; when the id asked for is not the current one, the answer
-//      starts from the beginning with reset true. id is null with no log yet.
-// POST /api/backup/<action>
-//   attach (body: the passphrase, text/plain), standard, checksum,
-//   standard_eject, checksum_eject, vms, detach, cancel, status
-//   -> { result: 'started', action, requested }  requested: epoch ms, which the
-//                                                job's @JOB line will not precede
-//      { result: 'busy', running }               another job runs
-//      { result: 'idle' }                        cancel with nothing running
+// The backup wizard's routes: /api/backup/status, /api/backup/log and the actions,
+// POST /api/backup/<action>. Each job runs on the Proxmox host (tank-backup.sh),
+// started by a trigger file in the RAM disk, and these routes read the lock, status
+// and log files the host writes back there.
+// See www/CLAUDE.md, *Route answers*, and README.md, *Backup jobs*.
 
 const fsPromises = require('fs/promises');
 const path = require('path');

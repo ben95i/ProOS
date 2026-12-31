@@ -1,12 +1,9 @@
 // Automate - what the rooms share (server page): what draws a room and keeps it
 // current, whichever room is on screen. A room itself, with its devices, menus and
 // windows, is a module of its own in apps/ (livingrm.js, bedrm.js, bathrm.js).
-//   the room grid      a room's button grid drawn and bound from its table of device
-//                      rows (roomGridTemplate(), registerRoomGrid())
-//   the room status    the status icons on the room's buttons, read with one request
-//                      (RoomStateManager)
-//   the room selector  the top bar's room name on a cube, turned by a swipe
-//                      (roomCubeTemplate(), RoomSwipe)
+// In three parts: the room grid, drawn and bound from a room's table of device rows, the
+// room status, which paints the status icons on the room's buttons, and the room
+// selector, the top bar's room name on a cube turned by a swipe.
 
 import { sendCmd } from './api.js';
 import { registerListeners, gridButtonTemplate,
@@ -21,42 +18,8 @@ import { ROOM_REST_MS } from './opts.js';
 
 // The room grid builder: draws a room's button grid and registers its listeners from
 // one table of device rows, so adding a device to a room is adding one row.
-//
-// A room module lists its grid as rows, in grid order:
-//   { kind: 'power', route: 'bedrm/hub', cmd: 'brlamp1', icon: 'fad fa-lamp-desk', label: 'Dresser',
-//     status: 'desk-lamp' }
-//     a power menu button (powerButtonTemplate / showPowerMenu in devicemenus.js); route
-//     is the device's API route, cmd the command its menu reads, and its switch sends
-//     <cmd>on / <cmd>off. slider gives the menu a slider under the switch, which sends
-//     its level as <cmd>_set: slider: 'always' for one that is always there (the floor
-//     lamp's), slider: 'while-on' for one there only while the device is on (the
-//     bedroom PC's display)
-//   { kind: 'volume' }  the room's volume cluster (volctrl.js), from the config's key
-//   { kind: 'sep' }     a grid separator line
-//   { kind: 'button', template: { buttonId, icon, label }, press }
-//     a plain grid button; template is gridButtonTemplate()'s options, press its handler
-//   { kind: 'dropdown', template: { buttonId, icon, label, menuId, ... }, press }
-//     a dropdown button; template is dropdownButtonTemplate()'s options, press its handler
-//
-// A power, button or dropdown row may name a status: the id of a device in the room's
-// status (the id the API's addDevice() gives it, nodeapi/<room>.js), or an array of
-// ids. Its button then shows that device's status icon in its upper right corner, which
-// RoomStateManager paints with every read of the room: status: 'desk-lamp', or
-// status: ['floor-lamp', 'floor-accent'] for two devices on one icon, split down the
-// middle: the first its left half, the second its right. A button or dropdown row with
-// one status may also name a statusKind, which draws its icon that kind's way in the
-// dot's place (STATUS_ICON_KINDS in status.js): status: 'relax', statusKind: 'playback'
-// is a player's, a green play while it plays and nothing while stopped, and
-// status: 'ambient', statusKind: 'leds' a set of LEDs', a green play while an effect
-// runs, the green dot while lit with none running and the black dot while off.
-//
-// A pick in the menu of a button with a status has the room's status read again soon
-// after (reportStatusPick() in status.js). A row with no status joins in with
-// refresh: true: a power or dropdown row for the items in its menu, a button row for
-// its own press: { kind: 'button', template: { ... }, press, refresh: true }
-//
-// The room's config.template calls roomGridTemplate(config, rows), and the module calls
-// registerRoomGrid(config, rows) once at load, beside the rows.
+// See www/CLAUDE.md, *Rooms and devices*, *Grid rows*.
+// { kind: 'power', route: 'bedrm/hub', cmd: 'brlamp1', icon: 'fad fa-lamp-desk', label: 'Dresser' }
 
 // A row's status as an array of device ids, empty for a row with none:
 // rowStatusIds({ status: 'desk-lamp' }) -> ['desk-lamp']
@@ -149,19 +112,9 @@ export function registerRoomGrid(config, rows) {
 
 //// the room status ////
 
-// Device status icons on the room's buttons. A button that names a device of the
-// room's status (a grid row's status, above) shows a status icon in its upper
-// right corner, drawn by the button templates (statusIconsTemplate(), status.js). This
-// reads the room on screen with one request, /api/<room>/status, which answers every
-// device as an array, and paints each device's icon: green on, black off, red an error,
-// and for a player on its way to playing, starting.
-// The reading, its timing, its retries and its failure reports are the shared status
-// refresher's (status.js); this adds the room on screen and the HVAC field.
-// new RoomStateManager(onHvac, roomRoute); showStatus() reads the room and re-arms
-// every REFRESH_INTERVAL seconds, hideStatus() stops, restartStatus() reads the room
-// just switched to, destroy() ends the instance. Each read hands onHvac the reply's HVAC
-// field ({ running, sensor, reply }), or null when the read failed. refreshSoon() reads
-// again shortly after something was picked in a menu.
+// Device status icons on the room's buttons: reads the room on screen with one request
+// and paints each device's icon, the timing and retries being the shared status
+// refresher's. Each read hands onHvac the reply's HVAC field, or null when it failed.
 
 // The room's status scope: the room group is drawn with it (statusScopeAttribute() in
 // main.js), so the room's status paints the icons of the room's grid alone.
@@ -217,17 +170,9 @@ export class RoomStateManager extends StatusRefresher {
 
 //// the room selector ////
 
-// The top bar's room selector drawn as a cube with a room name on each face.
-// Swiping the name left turns the cube to the next room, right to the previous one, wrapping
-// round; a tap still reaches the page's click listener, which opens the room menu.
-//   roomCubeTemplate(['Living Room', 'Bedroom', 'Bathroom'])  the cube's markup, put inside
-//     #room_anchor; its front face is #current-room-label, which selectRoom() names
-//   new RoomSwipe('room_anchor', { neighbourName, onTurn, onRest }) then .activate() to bind,
-//     .cancelRest() to drop a rest still to come, .destroy() to unbind:
-//     neighbourName(step)  the name of the room step places from the current one (1 or -1)
-//     onTurn(step)         a turn landed: step 1 for the next room, -1 for the previous
-//     onRest()             ROOM_REST_MS (opts.js) passed after the last turn with no new swipe: the user
-//                          has stopped on a room
+// The top bar's room selector, drawn as a cube with a room name on each face. A swipe
+// left turns it to the next room and right to the previous, wrapping round, and a tap
+// still reaches the page's click listener, which opens the room menu.
 
 const DRAG_THRESHOLD_PX = 3;
 // a release turns the cube once the drag is this share of a face's width
@@ -253,7 +198,9 @@ export function roomCubeTemplate(roomNames) {
 
 export class RoomSwipe {
 
-  // finds the cube's faces; see the top of this file
+  // Finds the cube's faces. callbacks: neighbourName(step) names the room step places
+  // away (1 or -1), onTurn(step) is called as a turn lands and onRest() once the user has
+  // rested on a room for ROOM_REST_MS.
   constructor(anchorId, callbacks) {
     this.anchor = document.getElementById(anchorId);
     this.front = this.anchor.querySelector('.room-cube__front');

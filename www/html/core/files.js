@@ -15,7 +15,6 @@ export const STORE_FOLDER = 'store';
 export const LOCKS_FOLDER = 'locks';
 
 // read / write URL for one file on the device, in store/ unless a folder is given:
-// fileURL('read', 'lists') -> '/api/read?file=lists&folder=store'
 // fileURL('write', 'lists', LOCKS_FOLDER) -> '/api/write?file=lists&folder=locks'
 export function fileURL(action, file, folder = STORE_FOLDER) {
   return apiURL(`api/${action}`, { file: file, folder: folder });
@@ -111,13 +110,27 @@ export function reportFileFailure(what) {
   reportError(doing, new HttpError(failure.status, failure.text));
 }
 
-// the file text, or null when the server cannot be reached; folder as fileURL()'s
+// The file's text as it was written, or null when the server cannot be reached or its
+// answer cannot be read; folder as fileURL()'s. The API answers the text as a JSON string,
+// which is decoded here, so a quote or a backslash in the file comes back as it was saved.
+// readFile('lists') -> '0|Shopping|0|Milk|0\n'
 export async function readFile(file, folder = STORE_FOLDER) {
   const answer = await fileRequest(fileURL('read', file, folder), { method: 'GET' });
   if (answer === null || answer.ok !== true) {
     return null;
   }
-  return answer.text;
+  let fileText = null;
+  try {
+    fileText = JSON.parse(answer.text);
+  } catch (error) {
+    fileText = null;
+  }
+  if (typeof fileText !== 'string') {
+    // not a file's text: reported as an unreadable answer, and never taken for the file
+    recordFileFailure(file, answer, 0);
+    return null;
+  }
+  return fileText;
 }
 
 // true only when the server confirms the write; folder as fileURL()'s
@@ -145,10 +158,9 @@ const LOCK_BEAT_MS = 15000;   // the owner re-stamps this often
 
 const LOCK_SETTLE_MS = 600;   // lets a competing claim land before checking
 
-// One editor at a time for a file several browsers open. The lock file, in the device's
-// locks/ (named as the file it guards: locks/lists.txt), holds one row,
-// OWNER_TOKEN|TIMESTAMP; a blank token or an expired stamp means free.
-// new FileLock({ file, onLost })
+// One editor at a time for a file several browsers open: the lock file, named as the file
+// it guards (locks/lists.txt), holds one row, OWNER_TOKEN|TIMESTAMP, free when its token is
+// blank or its stamp has expired. See www/CLAUDE.md, *The shared helpers*.
 
 export class FileLock {
 
@@ -160,6 +172,7 @@ export class FileLock {
     this.beatTimer = null;
     this.confirming = null;
     this.writing = null; // lock row on the wire, so writes cannot overtake
+    this.checkedAt = 0;  // when the row was last known to be this window's (ms)
     // identifies this window in the lock row
     this.token = Date.now().toString(36) + Math.random().toString(36).substring(2, 8);
   }
@@ -239,8 +252,25 @@ export class FileLock {
       this.owned = false;
       return false;
     }
+    this.checkedAt = Date.now();
     this.startBeat();
     return true;
+  }
+
+  // Does the lock file's text show the lock is no longer this window's? Text that could
+  // not be read (null) is nothing to go on, so the claim stands.
+  takenAway(text) {
+    if (text === null) {
+      return false;
+    }
+    return this.parse(text).token !== this.token;
+  }
+
+  // gives the lock up without writing: another window's row is in the file
+  standDown() {
+    this.stopBeat();
+    this.owned = false;
+    this.onLost();
   }
 
   // Reads the row back after the settle pause: of two windows that claimed together,
@@ -257,15 +287,10 @@ export class FileLock {
       return true; // released or abandoned during the pause
     }
     const text = await this.read();
-    if (text === null) {
-      return true; // nothing to go on, so the claim stands
-    }
-    if (this.parse(text).token === this.token) {
+    if (!this.takenAway(text)) {
       return true;
     }
-    this.stopBeat();
-    this.owned = false;
-    this.onLost();
+    this.standDown();
     return false;
   }
 
@@ -288,12 +313,42 @@ export class FileLock {
     }
   }
 
-  // re-stamps the lock so it does not expire under an open window
+  // Re-stamps the lock so it does not expire under an open window, reading the row back
+  // first, as a phone that slept may have lost the lock to another window, and re-stamping
+  // unread would take it back from under it. True while the lock is still this window's.
   async refresh() {
     if (this.owned !== true) {
+      return false;
+    }
+    // no row of this window's own on the wire while the file is read
+    await awaitQuiet(this.writing);
+    const text = await this.read();
+    if (this.owned !== true) {
+      return false; // released, or lost to another read, meanwhile
+    }
+    if (this.takenAway(text)) {
+      this.standDown();
+      return false;
+    }
+    if (text !== null) {
+      this.checkedAt = Date.now();
+    }
+    await this.write(this.line(true));
+    return this.owned === true;
+  }
+
+  // For the caller about to write the guarded file: true while the lock is this window's.
+  // The beat checks it every LOCK_BEAT_MS; only when no check ran for as long as a stamp
+  // lasts (the page slept) is the row read again first.
+  async stillOwned() {
+    if (this.owned !== true) {
+      return false;
+    }
+    const sinceCheck = Date.now() - this.checkedAt;
+    if (sinceCheck < LOCK_EXPIRE_MS) {
       return true;
     }
-    return await this.write(this.line(true));
+    return await this.refresh();
   }
 
   // writes the free row, after any confirm has settled

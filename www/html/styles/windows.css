@@ -7,16 +7,16 @@
 
 .server_win {
   /* every space in the window: its edge to its parts, the parts to each other */
-  --win-gap: 10px;
+  --win-gap: var(--window-gap);
   /* the backup wizard's window (backup.css) and the loading gauge's
      (loadgauge.css --load-gauge-window-width), so the first read changes no width */
-  --win-width: 420px;
+  --win-width: var(--server-window-width);
   /* a note or reading under a value */
-  --win-sub-color: #a6a9ad;
+  --win-sub-color: var(--grey-sub);
   /* the empty part of a small bar */
-  --win-track-color: #2a2a30;
+  --win-track-color: var(--grey-track);
   /* the least any text has */
-  --win-text-size: 16px;
+  --win-text-size: var(--window-text-size);
   display: flex;
   flex-direction: column;
   width: var(--win-width);
@@ -38,8 +38,9 @@
   text-align: left;
 }
 
-/* the LAN Scanner's round indicator (windows.js indicatorMarkup): green ok, yellow and
-   red with a ! inside */
+/* The round indicator of the UPS and Status windows (windows.js indicatorMarkup) and of
+   the Disks window's rows (disks.js): green ok, yellow and red with a mark inside, and a
+   grey ring for something off. */
 .win-ind {
   display: inline-flex;
   flex: none;
@@ -67,6 +68,10 @@
 
 .win-ind--fail {
   background-color: var(--alert-red);
+}
+
+.win-ind--off {
+  border: 3px solid var(--grey-off);
 }
 
 /* A reading tile (the UPS and Status windows'): its icon and name over its value, a bar

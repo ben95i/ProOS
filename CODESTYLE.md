@@ -17,6 +17,14 @@ These are the code style rules for everything in ProOS. Project structure (where
 - Give every function a comment describing what it does and how to use it, with a short data example where it helps.
 - Add why only when the reason is not obvious from the code.
 - Keep comments concise, and keep them describing what the code currently does.
+- In the Automate website (`www/`) a comment is at most two sentences: a function's, a constant's, a CSS rule's, or one inside a function, with one example line under it where that helps. A file's header is at most five sentences. A run of clauses joined by colons or brackets is not one sentence.
+- What a comment that short cannot hold goes in the doc (`www/CLAUDE.md`, or `README.md` for the host's side), and the comment ends by naming the section: `See www/CLAUDE.md, *Device status icons*.`
+
+### Documentation
+
+- A doc (`README.md`, `www/CLAUDE.md`, a firmware's reference) says what a thing does, how it connects to the rest and why it is built that way. It does not restate a value the code holds: a timing, a limit, a range, a size, a default, a count, a colour, a port. Name the constant and where it is (`STATUS_RETRY_DELAY` in `core/opts.js`), or say it in words ("a short wait"), so tuning the code leaves the doc true.
+- What stays written out is what the two sides of an interface must agree on: route and command names, the fields of a reply or a status file, and, in a firmware's own reference, its command numbers. So do a board's wiring and the one list of hosts and addresses in `README.md`.
+- A value's unit and what it is for go in a comment beside the constant, the one place it is written.
 
 ### Shell scripts
 
@@ -39,6 +47,9 @@ These are the code style rules for everything in ProOS. Project structure (where
 - Draw every Close or Cancel button that dismisses a window or dialog with `closeButtonTemplate({ buttonId, onClose, buttonClass })` (`buttons.js`): an icon-only ✕ (`fas fa-times`) whose press calls `onClose`. Give its action to `onClose`, not to the window's own button handler. A Cancel that stops a running job (the upload's, the backup's) is not one: it keeps its own icon.
 - Register a template's buttons with `registerListeners()` directly under the template.
 - Reuse the site's own helpers: `sendCmd`, `openDeviceMenu`, `drawMenu`, `promptWindow`, `onButtons`, `readFile` / `writeFile`, and `reportError` / `showPopup` from `error.js` for failures and notices. Build every API address with `apiURL()` (or `commandURL()` for a command), read a JSON-lines stream with `readEventStream()`, draw a row of colour swatches with `swatchesTemplate()` / `markSwatches()`, and a slider with an icon on its thumb with `makeIconSlider()` (`addThumbIcon()` for a slider already drawn): the bulbs (`SLIDER_ICONS.brightness`) on every brightness slider.
+- Wire a slider that sends its level while it is dragged with `followSliderLevels()` (`widgets.js`), so letting go always sends last, and draw a server window's Close / Back / Refresh row with `windowActionsTemplate()` (`windows.js`).
+- Close or pause a window whose module is loaded on demand from outside with the loader's `.ifLoaded('<function>')`, rather than a `.loaded()` check written out.
+- A window drawn again on every poll (VMs, the backup wizard) writes an element's class or text with `setClassName()` / `setText()` (`utils.js`), which leave an unchanged element alone, so a poll that brings nothing new restyles nothing.
 
 ### CSS (Automate website)
 
@@ -46,6 +57,7 @@ These are the code style rules for everything in ProOS. Project structure (where
 - No `+` inside `calc()`: yui-compressor strips the spaces around it. Write sums as `a - -1 * b`.
 - Wrap every `:hover` rule in `@media (hover: hover) and (pointer: fine)`, or iOS keeps the last tapped row lit.
 - Put translucency in the background colour, not `opacity`, on menus; iOS Safari repaints opacity layers poorly.
-- The palette lives once on `:root`, never on `*`.
+- The palette lives once on `:root`, never on `*`. A grey is one of the `:root` greys (`--grey-text`, `--grey-sub`, `--grey-muted`, `--grey-off`, `--grey-line`, `--grey-track`), never written out, and a window's gap, text size, width and button wall come from `--window-gap`, `--window-text-size`, `--server-window-width` and `--button-wall`.
+- An indicator dot in a window is `.win-ind` (`windows.css`) with its state's class, not a copy of its rules.
 - No z-index on a window or a floating menu: the window stack (`windows.js`) layers them in the order they are shown. A new window takes `.prompt_win` (or is drawn by `promptWindow()`) and is shown and hidden on its own element. Small z-indexes inside one component are fine.
 - No `backdrop-filter`, and no `transition: all`, on anything drawn many times: with the stars moving behind it, each blurred element is blurred again on every frame.

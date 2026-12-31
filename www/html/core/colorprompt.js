@@ -4,13 +4,17 @@
 // while dragging.
 
 import { hexToRgb, rgbToHex, rgbToHexFromStyle, hsvToRgb, rgbToHsv } from './utils.js';
-import { sendCmd, requestThrottle } from './api.js';
+import { sendCmd, requestThrottle, newestLevelSender } from './api.js';
 import { closeButtonTemplate, windowTitleTemplate, setWindowTitle } from './buttons.js';
 import { DEVICE_COLORS, COLOR_PICKED_MESSAGE_MS } from './opts.js';
 
 const PROMPT_ANCHOR_ID = 'color-popup';
 const TITLE_ID = 'color-popup-title';
 const HEX_COLOR = /^#[0-9A-F]{6}$/i;
+
+// Sends a device its colours in the order they were picked, one on its way at a time, so
+// a colour held up on the way never lands after the one picked last (api.js).
+const sendColorInOrder = newestLevelSender(sendCmd);
 
 // Destroys an open prompt, as one left mid-drag holds listeners on window.
 export function closeColorPrompt() {
@@ -33,13 +37,11 @@ export function showColorPrompt(startHex, onColorChange, options) {
 
 // Opens the prompt for a device and sends each colour picked, RRGGBB as the value of
 // the command on the device's route (/api/<route>/<command>?value=<RRGGBB>).
-// onColorSent, when given, is called as each colour is sent (the Pixels have their
-// status read again soon after).
-// openColorPrompt('bedrm/bed', 'bed_leds_hex_set', 'Bed Lights')
+// onColorSent, when given, is called as each colour is sent.
 // openColorPrompt('leds', 'color', 'Pixels', () => refreshPixelsStatus())
 export function openColorPrompt(route, command, title, onColorSent) {
   showColorPrompt('#000000', (strippedHex) => {
-    sendCmd(route, command, strippedHex);
+    sendColorInOrder(route, command, strippedHex);
     if (typeof onColorSent === 'function') {
       onColorSent();
     }
@@ -75,6 +77,9 @@ class ColorPrompt {
     this.currentSaturation = 1;
     this.currentValue = 1;
     this.isDraggingMap = false;
+    // the swatches drawn, each with its colour as it is compared with the one picked
+    // (buildPresetGrid()): [{ element, hex }]
+    this.swatches = [];
     // the wait that puts the title back after a picked colour's message, null with none
     this.titleRestoreTimer = null;
     // sends a colour at most once per THROTTLE_DELAY_MS, the newest always following
@@ -110,7 +115,7 @@ class ColorPrompt {
         <div class="color-popup-actions">
           ${closeButtonTemplate({
             buttonId: 'btn-color-close',
-            onClose: () => this.destroy(),
+            onClose: () => closeColorPrompt(),
             buttonClass: 'button_left_txtwin color-popup-btn'
           })}
         </div>
@@ -163,11 +168,15 @@ class ColorPrompt {
   // draws the swatches; an empty grid stands down
   buildPresetGrid() {
     this.presetGridElement.innerHTML = '';
+    this.swatches = [];
     this.presetColors.forEach(preset => {
       const colorHexCode = preset.color;
       const swatchElement = document.createElement('div');
       swatchElement.className = 'color-swatch';
       swatchElement.style.backgroundColor = colorHexCode;
+      // read back once here, as the browser holds it, rather than on every move of a drag
+      const swatchHex = rgbToHexFromStyle(swatchElement.style.backgroundColor);
+      this.swatches.push({ element: swatchElement, hex: swatchHex });
       swatchElement.addEventListener('click', () => {
         this.updateStateFromHex(colorHexCode, true);
       });
@@ -183,7 +192,7 @@ class ColorPrompt {
   // binds the prompt's own controls; they go with the markup
   bindEvents() {
     this.hueSliderElement.addEventListener('input', (event) => this.handleHueInput(event));
-    this.hueSliderElement.addEventListener('change', (event) => this.handleHueRelease(event));
+    this.hueSliderElement.addEventListener('change', () => this.handleHueRelease());
     this.colorMapElement.addEventListener('pointerdown', (event) => this.startMapDrag(event));
   }
 
@@ -207,10 +216,9 @@ class ColorPrompt {
     this.updateUIFromState(true);
   }
 
-  // the slider was released: the resting value goes out even inside the throttle
-  handleHueRelease(event) {
-    this.handleHueInput(event);
-    this.sendColor.flush();
+  // the slider was released on the hue its last move set
+  handleHueRelease() {
+    this.finishPick();
   }
 
   // a press on the map: follows the pointer until release
@@ -244,12 +252,25 @@ class ColorPrompt {
     this.updateUIFromState(true);
   }
 
-  // the map was released: the final colour goes out even inside the throttle
+  // the map was released on the colour its last move set
   stopMapDrag() {
     this.isDraggingMap = false;
-    this.updateUIFromState(true);
-    this.sendColor.flush();
+    this.finishPick();
     this.releaseDragListeners();
+  }
+
+  // A drag ended. Its colour is the last move's, which the sender already has, so it is
+  // not handed over again (that sent every released colour twice): the title's message
+  // starts over, and the sender lets go of the colour now, even inside the throttle.
+  finishPick() {
+    this.showPickedColor(this.currentHex());
+    this.sendColor.flush();
+  }
+
+  // the colour the state holds, as hex: '#FF9329'
+  currentHex() {
+    const rgbObject = hsvToRgb(this.currentHue, this.currentSaturation, this.currentValue);
+    return rgbToHex(rgbObject.red, rgbObject.green, rgbObject.blue);
   }
 
   // sets the state, the slider and the map pointer from a hex colour
@@ -271,12 +292,9 @@ class ColorPrompt {
   // Repaints the swatch highlight; a colour picked (triggerCallback) is also named in
   // the title and sent on.
   updateUIFromState(triggerCallback) {
-    const rgbObject = hsvToRgb(this.currentHue, this.currentSaturation, this.currentValue);
-    const hexString = rgbToHex(rgbObject.red, rgbObject.green, rgbObject.blue);
-    const allSwatches = this.anchorElement.querySelectorAll('.color-swatch');
-    allSwatches.forEach(swatchElement => {
-      const swatchColor = rgbToHexFromStyle(swatchElement.style.backgroundColor);
-      swatchElement.classList.toggle('active-swatch', swatchColor === hexString);
+    const hexString = this.currentHex();
+    this.swatches.forEach(swatch => {
+      swatch.element.classList.toggle('active-swatch', swatch.hex === hexString);
     });
     if (triggerCallback) {
       this.showPickedColor(hexString);

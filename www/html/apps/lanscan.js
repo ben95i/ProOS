@@ -1,12 +1,10 @@
 // Automate - LAN Scanner (server page only, from Server > Options > Network): a panel of
-// the options window (server.js) listing every host on the LAN, filled in live from the API's streamed scan
-// (GET /api/netscan, nodeapi/netscan.js), each host showing the moment it is found. Every
-// tracked host in the API's opts.json is listed, checked for SSH (a blue SSH indicator) before
-// a ping (green), and greyed out as Offline when neither answers. Drawn as the Disks window
-// (disks.js): four chips over the list count All, Online, Offline and Tracked, and pick
-// which the list shows; each row is a Disks row, the name over the maker with the address
-// over the MAC on the right; Close, Back and Refresh under it. State is on App.lanScanner
-// while open.
+// the options window (server.js) listing every host on the LAN, filled in live from the
+// API's streamed scan (GET /api/netscan), each host showing the moment it is found.
+// Every tracked host in the API's opts.json is listed, checked for SSH before a ping, and
+// greyed out as Offline when neither answers.
+// Drawn as the Disks window (disks.js), with filter chips over the list.
+// State is on App.lanScanner while open. See www/CLAUDE.md, *LAN Scanner*.
 
 import { makeElement } from '../core/utils.js';
 import { apiURL, readEventStream } from '../core/api.js';

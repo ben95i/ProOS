@@ -1,6 +1,6 @@
 /* Automate: temperature and thermostat window (hvac.js): two flat .btn-group
    panels over three buttons, the settings view standing in their place. Every space
-   is --hvac-gap, from walls or edges to faces; a .button's face sits --hvac-wall
+   is --hvac-gap, from walls or edges to faces; a .button's face sits --button-wall
    up and left. Resizing rules win by loading after main, dropdowns and groups. No
    "+" inside calc(). */
 
@@ -11,16 +11,14 @@
   --hvac-panels-height: 425px;
   --hvac-window-height: calc(var(--hvac-panels-height) - -1 * var(--hvac-button-height));
   --hvac-gap: 10px;
-  --hvac-wall: 5px;                /* a .button's walls */
   /* Widths chosen so every box lands on a whole pixel: the panels' sum is even and,
      less the two gaps, splits three ways (the buttons: (416 - 20) / 3 = 132), and the
      swatch row's space splits eight ways (see .hvac__swatches). */
   --hvac-climate-width: 216px;     /* the two thermometers and their readings */
   --hvac-tube-width: 25px;         /* border included */
-  /* Every reading's bubble is this wide, so the space from the panel's border to the
-     first, between the two and on to the border is one gap: (216 - -2 × 10 - 2 × 91) / 3
-     = 18. Odd, as the tube is, so a bubble centred on its tube lands on whole pixels;
-     the widest reading, "100.0°F", still fits inside it. */
+  /* Every reading's bubble is this wide, so the gaps from the panel's border to the
+     first bubble, between the two and on to the border are equal. Odd, as the tube
+     is, so a bubble centred on its tube lands on whole pixels. */
   --hvac-reading-width: 91px;
   /* the thermostat's display and buttons; even, so the mode and blower boxes are whole:
      (146 - 10) / 2 = 68 */
@@ -117,9 +115,8 @@
 }
 
 /* As tall as the panel leaves; below, room for the bulb or an empty tube's reading.
-   Each tube takes its bubble's width (.thermometer's margin), spread evenly over the
-   panel's whole inside, its padding included, so the bubbles have equal space from the
-   border, between them and on to the border. */
+   Each tube takes its bubble's width, spread evenly over the panel's whole inside, so
+   the bubbles have equal space from the border and between them. */
 #temp_therm_grid {
   display: flex;
   justify-content: space-evenly;
@@ -335,14 +332,14 @@ html.theme-light .thermometer .temperature:before {
 .hvac__caption {
   font-size: 14px;
   line-height: 1;
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 /* the setpoint buttons, the panel's width and their row's height to the end
    of their walls */
 #temp__prompt .hvac__controls > .button {
   grid-column: 1 / -1;
-  width: calc(100% - var(--hvac-wall));
+  width: calc(100% - var(--button-wall));
   height: auto;
   min-height: var(--hvac-button-height);
 }
@@ -369,8 +366,8 @@ html.theme-light .thermometer .temperature:before {
 /* the face starts at the cell's edge and the walls end at the other */
 #temp__prompt .hvac__actions .button {
   display: block;
-  margin: var(--hvac-wall) 0 0 var(--hvac-wall);
-  width: calc(100% - var(--hvac-wall));
+  margin: var(--button-wall) 0 0 var(--button-wall);
+  width: calc(100% - var(--button-wall));
   height: var(--hvac-button-height);
 }
 
@@ -579,10 +576,9 @@ html.theme-light .thermometer .temperature:before {
   min-height: 0;
 }
 
-/* The APT HVAC button (main.js): its flame, snowflake and fan in the button's own
-   text colour while nothing runs (white, or black with the light theme), each lit
-   as the thermostat window's icons are while it runs; the fan does not turn. On an
-   error the alert in the fan's place is red. */
+/* The APT HVAC button (apt.js): its flame, snowflake and fan in the button's own text
+   colour while nothing runs, each lit as the thermostat window's icons are while it
+   runs. On an error the alert in the fan's place is red. */
 .hvac__icon.is-heat {
   color: var(--orange-ind);
 }
@@ -596,9 +592,8 @@ html.theme-light .thermometer .temperature:before {
 }
 
 /* the fan an eighth of a turn round, as the thermostat window's still blower. Turned,
-   it draws 0.8em wide in its 1em box, while the flame, snowflake and alert fill theirs:
-   the margins take off the 0.1em left blank on each side, so the gaps between the
-   three icons are even and the row is centred on what is drawn. */
+   it draws narrower than its box, so the margins take off the blank on each side and
+   the gaps between the three icons stay even. */
 .hvac__icon.fa-fan {
   margin: 0 -0.1em;
   transform: rotate(45deg);

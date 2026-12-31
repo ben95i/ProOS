@@ -8,8 +8,8 @@
 :root {
   /* the backup wizard's window (backup.css), its border included, as the VMs, UPS and
      Status windows are */
-  --load-gauge-window-width: 420px;
-  --load-gauge-gap: 10px;
+  --load-gauge-window-width: var(--server-window-width);
+  --load-gauge-gap: var(--window-gap);
 }
 
 .load-gauge {
@@ -60,5 +60,5 @@
   font-size: 14px;
   line-height: 17px;
   min-height: 17px;
-  color: #c1c1c1;
+  color: var(--grey-text);
 }

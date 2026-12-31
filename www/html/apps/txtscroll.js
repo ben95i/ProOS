@@ -5,7 +5,7 @@
 // status icons read again soon after (pixels.js).
 // by Ben Provenzano III
 
-import { classDisplay, cleanString, base64URLSafeEncode } from '../core/utils.js';
+import { classDisplay, cleanString, base64URLSafeEncodeText } from '../core/utils.js';
 import { registerListeners, gridButtonTemplate, closeButtonTemplate,
   dropdownButtonTemplate, windowTitleTemplate, setWindowTitle } from '../core/buttons.js';
 import { statusScopeAttribute } from '../core/status.js';
@@ -135,7 +135,8 @@ function setTextScrollField(field, value) {
   setTextScrollTitle();
 }
 
-// sends the box's text to the LEDs as base64 of message|color|font|speed
+// Sends the box's text to the LEDs as base64 of message|color|font|speed, in UTF-8, as the
+// LED hosts decode it: any character may be typed, and one the LEDs' fonts lack shows as ?
 function sendTextScroll() {
   const textbox = document.getElementById('textScrollBox');
   const message = cleanString(textbox.value.replaceAll("|", "-"));
@@ -147,7 +148,7 @@ function sendTextScroll() {
   textbox.value = '';
   const [color, font, speed] = ledScrollData;
   const commands = `${message}|${color}|${font}|${speed}`;
-  sendLeds('textscroll', base64URLSafeEncode(commands)).then((data) => {
+  sendLeds('textscroll', base64URLSafeEncodeText(commands)).then((data) => {
     if (data === null || data == "") {
       textbox.placeholder = "Error sending message!";
     } else {

@@ -18,10 +18,9 @@ const DESKTOP_ROUTE = `${ROOM_API_NAME}/desktop`;
 const CEILING_ROUTE = `${ROOM_API_NAME}/ceiling`;
 const THERMOSTAT_ROUTE = `${ROOM_API_NAME}/thermostat`;
 
-// The room's config. key names the room on the page; apiName its routes (its status at
-// /api/livingrm/status, its scenes below /api/livingrm/scenes/). The amp counts its
-// volume 0-100. climate, set, makes the room a source in the temperature window's Source
-// menu: the thermostat's status, its temperature and humidity at places 3 and 4.
+// The room's config: key names the room on the page and apiName its routes. climate, set,
+// makes the room a source in the temperature window's Source menu, from the fields of the
+// thermostat's status that hold its temperature and humidity.
 export const LIVING_ROOM_CONFIG = {
   key: 'lr',
   apiName: ROOM_API_NAME,
@@ -87,9 +86,8 @@ const VOLUME_STEP_DOWN_BUTTON = 'btn-vol-dwnc';
 const VOLUME_STEP_UP_BUTTON = 'btn-vol-upc';
 
 // The room's grid, one row per device (rooms.js), in grid order. A row's status names
-// the devices of the room's status (nodeapi/livingrm.js, livingRoomStatus()) whose
-// status icons its button shows: the Floor button has the lamp's and the accent LED's,
-// as the left and right halves of one icon.
+// the devices of the room's status whose status icons its button shows, the Floor
+// button's two as the left and right halves of one icon.
 const LIVING_ROOM_DEVICES = [
   {
     kind: 'power',

@@ -1,30 +1,10 @@
-// Automate - animated stars background.
-// new AnimatedBackground('star-field', level) then .activate(). pause() stops the
-// stars (the slider's 0) and resume() starts them again; the page's activity timeout
-// leaves them alone. setLevel() is the main menu's stars slider (0-255): at 0
-// nothing moves, up to the middle of the range the twinkling builds, and past the middle
-// the twinkling gives way to every star streaming outward from the centre of the window,
-// the starfield screensaver's picture, faster up to full. destroy() ends it.
-// The still field is two square tiles of stars, each drawn once into a PNG and
-// repeated over the page as a background; their sides share no factor, so the pattern
-// does not visibly repeat, and a resize draws nothing. In the warp zone the field fades
-// away, so every star on screen is a moving one. Over it a few stars twinkle, or
-// in the warp zone a second set flies outward: each is a small glowing dot moved by one
-// compositor animation at a time (a flicker of opacity, or a flight of transform), so
-// nothing here runs per frame and the stars stay smooth while the page is busy. No
-// canvas stays on the page, so nothing can come back blank after a lost GPU context, a
-// hidden tab or a page the browser loaded ahead of time.
-// What a star's next run costs the page is kept as small as the picture allows: a star
-// keeps one Animation for life and plays it again with new keyframes, which are filled
-// into one shared set (the engine copies them), so a launch allocates nothing; a flying
-// star keeps its size and tint, so its launch changes no style and the page lays out,
-// paints and rasters nothing for it; and each kind of star sits in a layer of its own
-// that is rendered only while one of its stars is mid-run.
-// The end of a run wakes the page, which then looks over every running animation, so
-// ends scattered through time would keep the page awake on every frame. Every run is
-// therefore timed to end on a shared beat (LAUNCH_BEAT_MS): a flying star first rests
-// unseen at its start point for a part of a beat, and a twinkling star's wait moves by
-// a part of one. The page then wakes once a beat for all of them.
+// Automate - animated stars background. The still field is two tiles of stars, each
+// drawn once into a PNG and repeated over the page, and over it a few stars twinkle or,
+// in the slider's warp zone, fly outward from the centre. Each moving star is a dot run
+// by one compositor animation at a time, so nothing here runs per frame and no canvas
+// stays on the page. Every run is timed to end on a shared beat (LAUNCH_BEAT_MS), so the
+// page wakes for the stars once a beat, not on every frame.
+// See www/CLAUDE.md, *Stars*.
 
 import { makeElement } from './utils.js';
 import { logError } from './error.js';
@@ -39,9 +19,9 @@ const MAX_PIXEL_RATIO = 1.5;
 // in the stylesheet)
 const BG_TILES_ID = 'star-field-tiles';
 
-// How many stars can be mid-twinkle at once. With the waits between twinkles, about
-// half are visible at any moment, so the effect stays subtle. The warp zone's flying
-// stars count these in too, see warpStarCount().
+// How many stars can be mid-twinkle at once: with the waits between twinkles about half
+// are visible at any moment, so the effect stays subtle. The warp zone's flying stars
+// count these in too, see warpStarCount().
 const MAX_STARS = 24;
 const TW_STAR_CLASS = 'twinkle-star';
 const TW_LAYER_ID = 'twinkle-star-layer';
@@ -69,15 +49,9 @@ const TW_STAR_FRAME_VARIANCE = 210;
 const TW_STAR_MIN_DELAY_FRAMES = 30;
 const TW_STAR_DELAY_VARIANCE_FRAMES = 240;
 const TW_STAR_FIRST_DELAY_FRAMES = 180;
-// The stars slider's range, in two zones split at its middle. The twinkle zone, 0 to
-// TW_LEVEL_HALF: 0 is no twinkling, and above it the level sets the twinkle speed on a
-// logarithmic scale, 1x at the zone's own middle (the timings above as written) up to
-// TW_SPEED_REACH times as fast at the zone's top, and as slow again at its bottom.
-// Through the zone's upper half the stars also grow, to TW_SIZE_GROW_REACH times the
-// smallest dot and TW_SPREAD_GROW_REACH times the random spread above it, so full
-// twinkling is bigger and varies more in size. The warp zone, past the middle: every
-// star moves, the twinkling giving way to the flying stars below; a twinkle still
-// running when the slider crosses over only finishes, at the zone top's pace and size.
+// The stars slider's range, in two zones split at its middle, the warp zone past it. In
+// the twinkle zone the speed runs on a logarithmic scale up to TW_SPEED_REACH times the
+// written pace, and through its upper half the dots grow by the two GROW_REACH factors.
 const TW_LEVEL_OFF = 0;
 const TW_LEVEL_MAX = 255;
 // the slider's middle, the twinkle zone's top: the default level sits exactly here, at
@@ -87,13 +61,9 @@ const TW_SPEED_REACH = 6;
 const TW_SIZE_GROW_REACH = 1.5;
 const TW_SPREAD_GROW_REACH = 3;
 
-// The warp zone's flying stars, the starfield screensaver's picture: dots that set off
-// near the centre of the window and accelerate out past its edge, each flight one
-// compositor transform animation. The zone runs a flight's base length from
-// WARP_SLOWEST_FRAMES just past the slider's middle down to WARP_FASTEST_FRAMES at
-// full, and each flight's own length is spread around the base by WARP_LENGTH_SPREAD.
-// How many fly is worked out by warpStarCount(), at most this many: a very large
-// window stays within what the compositor moves smoothly.
+// The most flying stars the warp zone runs, so a very large window stays within what
+// the compositor moves smoothly. A flight's base length runs from WARP_SLOWEST_FRAMES
+// down to WARP_FASTEST_FRAMES at full, each flight's own spread by WARP_LENGTH_SPREAD.
 const WARP_MOST_STARS = 750;
 const WARP_STAR_CLASS = 'warp-star';
 const WARP_LAYER_ID = 'warp-star-layer';
@@ -128,8 +98,7 @@ const MS_PER_FRAME = 1000 / FRAMES_PER_SECOND;
 
 // Every run ends on a multiple of this on the page's animation timeline, so the page
 // wakes for the stars this often and no more. A longer beat wakes it less, but each
-// flight then rests longer before it sets off (half a beat on average), and fewer stars
-// are in flight at once.
+// flight then rests longer before it sets off and fewer stars are in flight at once.
 const LAUNCH_BEAT_MS = 250;
 
 // the pixel ratio the field's tiles are drawn at
@@ -137,10 +106,10 @@ function canvasPixelRatio() {
   return Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
 }
 
-// A slider level above 0 as a twinkle speed factor, every length and wait divided by
-// it. The level is capped at the twinkle zone's top, the pace a twinkle finishing in
-// the warp zone keeps: twinkleSpeedFactor(64) is about 1, and twinkleSpeedFactor(128)
-// and everything above it TW_SPEED_REACH.
+// A slider level above 0 as a twinkle speed factor, every length and wait divided by it.
+// The level is capped at the twinkle zone's top, the pace a twinkle finishing in the warp
+// zone keeps.
+// twinkleSpeedFactor(TW_LEVEL_HALF / 2) -> 1; twinkleSpeedFactor(TW_LEVEL_HALF) -> TW_SPEED_REACH
 function twinkleSpeedFactor(level) {
   const zoneMiddle = TW_LEVEL_HALF / 2;
   const cappedLevel = Math.min(level, TW_LEVEL_HALF);
@@ -150,8 +119,7 @@ function twinkleSpeedFactor(level) {
 
 // How far into the twinkle zone's upper half a level is, 0 at or below the zone's
 // middle up to 1 from the zone's top on: the fraction of the stars' size growth.
-// twinkleGrowFraction(64) is about 0, and twinkleGrowFraction(128) and everything
-// above it 1.
+// twinkleGrowFraction(TW_LEVEL_HALF / 2) -> 0; twinkleGrowFraction(TW_LEVEL_HALF) -> 1
 function twinkleGrowFraction(level) {
   const zoneMiddle = TW_LEVEL_HALF / 2;
   const cappedLevel = Math.min(level, TW_LEVEL_HALF);
@@ -175,9 +143,8 @@ function warpSpeedFraction(level) {
 }
 
 // How many stars the warp zone flies: the twinkling stars it takes over from, plus
-// roughly the still field's stars on the window (its density over both tiles), which
-// the zone fades away, so the sky stays about as full when every star moves. Capped at
-// WARP_MOST_STARS. warpStarCount() on a 1280 × 800 window is 24 + 445.
+// roughly the still field's stars on the window, which the zone fades away, so the sky
+// stays about as full when every star moves. Capped at WARP_MOST_STARS.
 function warpStarCount() {
   const windowArea = window.innerWidth * window.innerHeight;
   const fieldStars = Math.round(windowArea / BG_STAR_DENSITY);
@@ -185,10 +152,10 @@ function warpStarCount() {
   return Math.min(allStars, WARP_MOST_STARS);
 }
 
-// Draws one tile of the still field: starCount stars on a grid of roughly square cells, one
-// star per cell at a random place inside it, so no star is cut by the tile's edge. Answers
-// { url, size }, an object URL of the tile's PNG and its side in CSS pixels, or null when
-// the browser could not encode it. drawFieldTile(509, 1.5, 51)
+// Draws one tile of the still field: starCount stars, one per cell of a grid at a random
+// place inside it, so no star is cut by the tile's edge. Answers an object URL of the
+// tile's PNG and its side in CSS pixels, or null when the browser could not encode it.
+// drawFieldTile(509, 1.5, 51) -> { url, size }
 async function drawFieldTile(tileSize, pixelRatio, starCount) {
   // a whole number of canvas pixels, so the tile is shown at exactly one per device pixel
   const pixelSize = Math.round(tileSize * pixelRatio);
@@ -257,7 +224,7 @@ function restToBeat(nowMs, runMs) {
 // The wait nearest to waitMs that ends a twinkle of lengthMs, set off at nowMs, on a
 // beat: the wait moves at most half a beat either way, or to the next beat when the
 // nearer one would need a wait below nothing.
-// With a beat of 250, waitToBeat(1000, 400, 900) is 350, as 1000 + 350 + 900 is 2250.
+// waitToBeat(1000, 400, 900) -> 350 with a beat of 250, as 1000 + 350 + 900 is 2250
 function waitToBeat(nowMs, waitMs, lengthMs) {
   const longerByMs = restToBeat(nowMs, waitMs + lengthMs);
   const shorterByMs = LAUNCH_BEAT_MS - longerByMs;
@@ -268,11 +235,9 @@ function waitToBeat(nowMs, waitMs, lengthMs) {
   return shorterWaitMs;
 }
 
-// The keyframes and timing a launch hands the engine. The engine copies them as it takes
-// them, so every launch of every star fills in the same few objects again and none is
-// made per launch.
-// A flight's four keyframes: resting unseen at its start point, setting off, faded in,
-// arrived. The flight itself runs from the second to the last.
+// The keyframes a flight hands the engine, which copies them, so every launch fills in
+// the same few objects and none is made per launch. The four are resting unseen at the
+// start point, setting off, faded in and arrived.
 const WARP_KEYFRAMES = [
   {
     transform: '',
@@ -298,9 +263,8 @@ const WARP_KEYFRAMES = [
 // One launch's whole length, its rest or wait included, in ms.
 const LAUNCH_TIMING = { duration: 0 };
 // A twinkle's keyframes, one array per number of flickers it can hold, all sharing the
-// same keyframe objects: TW_KEYFRAME_SETS[3] is a twinkle of 3 flickers, the unseen
-// keyframe its wait begins at, the unseen one the twinkle begins at, 6 flicker keyframes
-// and its unseen last one.
+// same keyframe objects. TW_KEYFRAME_SETS[3] holds the wait's keyframe, the twinkle's
+// first, two per flicker and its last.
 const TW_KEYFRAME_SETS = twinkleKeyframeSets();
 
 // Builds TW_KEYFRAME_SETS. The most flickers one twinkle can hold is what
@@ -325,16 +289,9 @@ function twinkleKeyframeSets() {
   return keyframeSets;
 }
 
-// One twinkle's brightness over time, as opacity keyframes: a rise to a random peak
-// and back down (the sine envelope), with each flicker's random dip cut into it, and
-// both ends unseen. Eased per keyframe, so the flickers swing smoothly. Below the
-// written pace (speed under 1) the flicker eases off with the speed, in how many
-// swings a twinkle has and how deep they dip, so a slow sky swells and fades gently
-// instead of blinking. However many swings are picked, each must run at least
-// TW_FLICKER_MIN_FRAMES of the twinkle's `frames` (shortened in step with the
-// speed), so a short twinkle carries fewer flickers rather than quicker ones and no
-// star flickers faster than the set rate. Answers one of the shared TW_KEYFRAME_SETS
-// with its brightnesses filled in, for timeTwinkleKeyframes() to place in time:
+// One twinkle's brightness over time, filled into one of the shared TW_KEYFRAME_SETS: a
+// rise to a random peak and back, with each flicker's random dip cut into it. Below the
+// written pace the flicker eases off, and a short twinkle carries fewer flickers.
 // twinkleKeyframes(1, 200) -> [{ opacity: 0 }, { opacity: 0, easing }, { opacity: 0.31, easing }, ..., { opacity: 0 }]
 function twinkleKeyframes(speed, frames) {
   const peak = (Math.random() * TW_STAR_PEAK_VARIANCE) + TW_STAR_MIN_PEAK;
@@ -360,8 +317,7 @@ function twinkleKeyframes(speed, frames) {
 
 // Places a twinkle's keyframes (from twinkleKeyframes()) in time: the unseen wait of
 // waitMs first, then the twinkle's own keyframes spaced evenly over its lengthMs.
-// A twinkle of 1 flicker with waitMs 100 and lengthMs 300 gets the offsets
-// 0, 0.25, 0.5, 0.75, 1.
+// A twinkle of 1 flicker with waitMs 100 and lengthMs 300 gets the offsets 0, 0.25, 0.5, 0.75, 1.
 function timeTwinkleKeyframes(keyframes, waitMs, lengthMs) {
   const wholeMs = waitMs + lengthMs;
   const waitShare = waitMs / wholeMs;
@@ -380,10 +336,9 @@ function nextDelayFrames() {
   return Math.random() * TW_STAR_DELAY_VARIANCE_FRAMES + TW_STAR_MIN_DELAY_FRAMES;
 }
 
-// One kind of star's layer inside the field. It is rendered only while one of its
-// stars is mid-run: with none (the other zone's stars, a pause) it is display: none,
-// so stars between runs take no layout or paint and keep no layer. Its stars report
-// their runs with starBegan() and starEnded().
+// One kind of star's layer inside the field, rendered only while one of its stars is
+// mid-run, so stars between runs take no layout or paint and keep no layer. Its stars
+// report their runs with starBegan() and starEnded().
 class StarLayer {
   constructor(field, layerId) {
     this.element = makeElement('div');
@@ -411,12 +366,8 @@ class StarLayer {
 }
 
 // What both kinds of animated star share: a dot in its kind's layer, one compositor
-// animation kept for life and played again for each run, and the slider's tuning (the
-// object AnimatedBackground keeps up to date, see applyLevel()) read afresh at each
-// launch, so the slider steers every next run. A run is started at a time on the
-// page's timeline that its star gives, which is what lets it end exactly on a beat. A star is live from its launch until it
-// is stopped or refuses its next launch. The star is its animation's own finish
-// listener (handleEvent), so chaining the runs makes no function per star or per run.
+// animation kept for life, and the slider's tuning, read afresh at each launch. The star
+// is its animation's own finish listener, so chaining the runs makes no function per run.
 class AnimatedStar {
   constructor(layer, className, tuning) {
     this.layer = layer;
@@ -442,13 +393,9 @@ class AnimatedStar {
     return !this.live;
   }
 
-  // Starts the star's next run from the shared keyframes and timing, as begun at
-  // startMs on the page's timeline: the time now, or an earlier one for a run joined
-  // part of the way in. The first run makes the star's animation; every later one plays
-  // it again from the start with the new keyframes and timing. play() is what rewinds
-  // it, and only from its end or from idle, so a run cut short is cancelled first, and
-  // the timing is changed after the rewind: a longer length given to an animation
-  // resting at its end would resume it from there.
+  // Starts the star's next run, as begun at startMs on the page's timeline. A run cut
+  // short is cancelled first, as play() rewinds only a finished or idle animation, and the
+  // timing is set after the rewind, as a longer one given at the end would resume the run.
   run(keyframes, timing, startMs) {
     if (this.animation === null) {
       this.animation = this.element.animate(keyframes, timing);
@@ -493,9 +440,7 @@ class AnimatedStar {
 
 // One twinkling star: a dot that waits unseen at a random place, brightens out of the
 // field there, flickers and fades back to nothing, then does so again somewhere else.
-// The wait is the first part of the twinkle's own animation, and its stylesheet keeps
-// the dot unseen with no animation, so only the twinkle ever shows it.
-// launch(delayFrames) starts a twinkle and stop() ends it.
+// The wait is the first part of the twinkle's own animation.
 class TwinkleStar extends AnimatedStar {
   constructor(layer, tuning) {
     super(layer, TW_STAR_CLASS, tuning);
@@ -503,10 +448,9 @@ class TwinkleStar extends AnimatedStar {
     this.waitMs = 0;
   }
 
-  // Moves the star to a new random place, size and tint, the size drawn from the
-  // tuning's range, grown through the twinkle zone's upper half. The place is a
-  // percentage of the layer, so a resize keeps every star on the window without moving
-  // it by hand.
+  // Moves the star to a new random place, size and tint, the size drawn from the tuning's
+  // range. The place is a percentage of the layer, so a resize keeps every star on the
+  // window without moving it by hand.
   place() {
     this.paintDot(this.tuning.minSize, this.tuning.sizeSpread);
     const left = Math.random() * 100;
@@ -516,13 +460,9 @@ class TwinkleStar extends AnimatedStar {
     style.top = `${top}%`;
   }
 
-  // Twinkles once at a new random place after about delayFrames, unseen until then and
-  // after. In the warp zone (warpFrames set) it refuses, which ends the chain, so every
-  // star there is a flying one; restartWait() starts it again once the slider is back
-  // in the twinkle zone. The wait shrinks by the whole speed factor but the twinkle's
-  // length only by its square root, so a higher level quickens each twinkle and also
-  // lights more stars at once, instead of only playing the same picture faster. The
-  // wait then moves to the nearest one that ends the twinkle on a beat.
+  // Twinkles once at a new random place after about delayFrames, or refuses in the warp
+  // zone, which ends the chain. The wait shrinks by the whole speed factor but the length
+  // only by its square root, so a higher level also lights more stars at once.
   launch(delayFrames) {
     if (this.tuning.warpFrames !== 0) {
       this.stop();
@@ -547,10 +487,9 @@ class TwinkleStar extends AnimatedStar {
     this.launch(nextDelayFrames());
   }
 
-  // The slider moved: a star with no twinkle (the warp zone ended its chain) sets off
-  // again, and one still in its wait starts a fresh wait at the new speed, so the
-  // change is felt at once; one mid-twinkle finishes at its own pace and follows at its
-  // next launch.
+  // The slider moved: a star with no twinkle sets off again, and one still in its wait
+  // starts a fresh wait at the new speed, so the change is felt at once. One mid-twinkle
+  // finishes at its own pace.
   restartWait() {
     if (this.idle()) {
       this.launch(nextDelayFrames());
@@ -565,16 +504,8 @@ class TwinkleStar extends AnimatedStar {
 }
 
 // One flying star of the warp zone: a dot that sets off near the centre of the window
-// and accelerates out past its edge on a random heading, growing as a star passing the
-// viewer does, then sets off again on another heading. Its stylesheet pins the dot on
-// the window's centre, and the flight is one transform animation away from it. The dot
-// is given its random size and tint once, when the star is made: every flight changes
-// only the animation, so the page restyles, lays out, paints and rasters nothing for it.
-// Before it sets off the star rests unseen at its start point for a part of a beat,
-// as long as makes the flight end on one; the rest is the first part of the flight's
-// own animation.
-// launch() starts a flight; while the slider is out of the warp zone (no warpFrames) it
-// refuses one, which ends the chain, and syncFlights() starts it again.
+// and accelerates out past its edge on a random heading, then sets off again on another.
+// It keeps its size and tint for life, so a flight restyles, lays out and paints nothing.
 class WarpStar extends AnimatedStar {
   constructor(layer, tuning) {
     super(layer, WARP_STAR_CLASS, tuning);
@@ -644,9 +575,8 @@ export default class AnimatedBackground {
   constructor(fieldId, level) {
     this.twinkleLevel = TW_LEVEL_OFF;
     // What the level and the window set for the stars, read by each at its launch: the
-    // twinkle speed factor and size range, the flying stars' base flight length in
-    // frames (0 outside the warp zone), and how far from the window's centre a flight
-    // ends, in px.
+    // twinkle speed factor and size range, the flying stars' base flight length in frames
+    // (0 outside the warp zone) and how far from the window's centre a flight ends, in px.
     this.tuning = {
       speed: 1,
       minSize: TW_STAR_MIN_SIZE,
@@ -716,10 +646,9 @@ export default class AnimatedBackground {
     }
   }
 
-  // The user's setting, the main menu's stars slider. Each kind of star is set off
-  // where its zone allows it, so dragging the slider is felt at once and crossing the
-  // middle swaps the twinkling and the flights; a twinkle or flight under way finishes
-  // at its own pace.
+  // The user's setting, the main menu's stars slider. Each kind of star is set off where
+  // its zone allows it, so a drag is felt at once and crossing the middle swaps the
+  // twinkling and the flights.
   setLevel(level) {
     this.applyLevel(level);
     if (this.twinkleLevel === TW_LEVEL_OFF) {
@@ -761,11 +690,9 @@ export default class AnimatedBackground {
     });
   }
 
-  // Realigns the flying stars after a resize. Each flight is measured on the window at
-  // its launch, so the ones under way still head for the old window's centre and
-  // edges: every flight is relaunched on the new window, spread along its path, and
-  // syncFlights() adds the stars a grown window needs. Only the flights need this: the
-  // twinkling stars sit at percentages of the layer and move with it.
+  // Realigns the flying stars after a resize: a flight is measured on the window at its
+  // launch, so every one is relaunched on the new window, spread along its path. The
+  // twinkling stars sit at percentages of their layer and need none of this.
   refitFlights() {
     if (!this.running || this.tuning.warpFrames === 0) {
       return;
@@ -811,12 +738,9 @@ export default class AnimatedBackground {
     this.syncField();
   }
 
-  // Keeps enough flying stars for the window as it is now (a window grown since only
-  // adds) and sends off every one that is between flights, each a random way along its
-  // path so the field is filled at once. Outside the warp zone it leaves the set as it
-  // is: a flight still under way refuses its next launch and the stars sit idle until
-  // the slider returns, and a page that never enters the zone makes none at all, nor
-  // their layer.
+  // Keeps enough flying stars for the window as it is now and sends off every one that
+  // is between flights, each a random way along its path so the field is filled at once.
+  // Outside the warp zone it does nothing, so a page that never enters it makes none.
   syncFlights() {
     if (this.tuning.warpFrames === 0) {
       return;

@@ -48,15 +48,9 @@ const THUMB_ICON_OFF_LEVEL = 0;
 // the input's own value property, which addThumbIcon() wraps on each slider it is given
 const INPUT_VALUE_PROPERTY = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
 
-// The icons a slider's thumb shows (addThumbIcon()), the low one on the
-// bottom half of its range and the high one from halfway up, and the off one, if given, at
-// level 0. Every brightness slider (the lamps, the bed, the Pixels, the thermostat's
-// backlight) shows the bulbs, struck through at 0. The twinkle icons are the main menu's
-// stars slider's, one per zone: the stars through the twinkle zone, struck through at no
-// twinkling (icon-slash in dropdowns.css, as the kit has no slashed stars), and a
-// meteor through the warp zone, where the stars fly outward. The meteor begins at the
-// warp zone's first level, just past the slider's middle, not at the icons' usual
-// halfway point, which the twinkle zone's top level still belongs to.
+// The icons a slider's thumb shows (addThumbIcon()): low, high and, if given, off, the
+// stars' off one struck through by icon-slash, as the kit has no slashed stars. The meteor
+// begins at the warp zone's first level, as halfway is still the twinkle zone's top level.
 const TWINKLE_HIGH_FRACTION = 129 / 255;
 
 export const SLIDER_ICONS = {
@@ -70,14 +64,24 @@ export const SLIDER_ICONS = {
   }
 };
 
-// Puts an icon on a wide slider's thumb, centred on it wherever it is dragged: the low
-// icon on the bottom half of the range, the high icon from halfway up (or from the
-// fraction `icons.highFraction`, when given, as the stars slider's zones ask), and the
-// off icon, if `icons` has one, at level 0. `container` is the slider's
-// .slider-wide_container, which the icon is placed in. The icon follows the slider
-// while it is dragged and when code sets its value.
-// addThumbIcon(row, slider, { off: 'fad fa-lightbulb-slash', low: 'fad fa-lightbulb',
-//   high: 'fad fa-lightbulb-on' })
+// Hands a slider's level, its value as text, on while it is dragged (whileDragged) and
+// once more as it is let go (onRelease), the release first dropping the move the caller's
+// throttle still holds, so it always lands last. See www/CLAUDE.md, *The shared helpers*.
+// followSliderLevels(slider, { throttle: paced, whileDragged: paced, onRelease: sendLevel })
+export function followSliderLevels(slider, handlers) {
+  slider.addEventListener('input', () => {
+    handlers.whileDragged(slider.value);
+  });
+  slider.addEventListener('change', () => {
+    handlers.throttle.cancel();
+    handlers.onRelease(slider.value);
+  });
+}
+
+// Puts an icon on a wide slider's thumb, in its .slider-wide_container (`container`),
+// centred on it wherever it is dragged or set by code. It is the low icon, the high one
+// from halfway up (or from `icons.highFraction`) and the off one, if given, at level 0.
+// addThumbIcon(rowElement, slider, SLIDER_ICONS.brightness)
 export function addThumbIcon(container, slider, icons) {
   const thumbIcon = makeElement('span', THUMB_ICON_CLASS);
   const iconElement = makeElement('i', icons.low);
@@ -125,10 +129,9 @@ export function addThumbIcon(container, slider, icons) {
 }
 
 // A wide slider (.slider-wide) in its track (.slider-wide_container), with `icons` on its
-// thumb (addThumbIcon()), built as nodes for a window. `trackClass`, if given, is added to
-// the track to size it. Answers { container, slider }; the caller adds its own listeners.
-// makeIconSlider({ icons: { low: 'fad fa-turtle', high: 'fad fa-rabbit-fast' },
-//   min: 0, max: 255, step: 1, value: 255, trackClass: 'pixels__slider' })
+// thumb (addThumbIcon()), built as nodes for a window, `trackClass`, if given, sizing the
+// track. Answers { container, slider }, for the caller to add its own listeners.
+// makeIconSlider({ icons: SLIDER_ICONS.speed, min: 0, max: 255, step: 1, value: 255 })
 export function makeIconSlider(config) {
   const container = makeElement('div', 'slider-wide_container');
   if (config.trackClass) {
@@ -179,14 +182,9 @@ export function searchMatches(text, term) {
   return String(text).toLowerCase().indexOf(term) !== -1;
 }
 
-// Builds the search row (styled in lists.css). options:
-//   tag        element to build the row from ('div', or 'a' in a menu)
-//   id, boxId  ids for the row and box
-//   rowClass   extra class on the row alone
-//   partClass  class on the row and both parts (the menu's "nohide")
-//   maxLength  longest term the box takes
-//   value      what the box opens with
-//   onSearch   called with the box's value on every change, clearing included
+// Builds the search row (styled in lists.css) from its options, calling options.onSearch
+// with the box's value on every change, clearing included.
+// See www/CLAUDE.md, *The shared helpers*.
 export function searchRowElement(options) {
   const row = document.createElement(options.tag || 'div');
   if (options.id) {
@@ -291,10 +289,9 @@ function verticalScroller(element) {
   return document.scrollingElement || document.documentElement;
 }
 
-// Pointer drag re-ordering: the row moves in the DOM while dragged, and the caller
-// reads the order back when onDrop fires. Held near the top or bottom of the box the rows
-// scroll in, or past it, the box scrolls that way, faster the further out the pointer is,
-// as an iOS list does. options: rowClass, onDrop
+// Pointer drag re-ordering of the rows of options.rowClass: a row moves in the DOM while
+// dragged, and the caller reads the order back when options.onDrop fires. Held near the top
+// or bottom of the box the rows scroll in, or past it, the box scrolls that way.
 export class DragSort {
 
   // no drag until start() takes one

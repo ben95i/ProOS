@@ -1,43 +1,9 @@
 //// Automate REST API - Disks window ////
 //
-// The Disks window's route. Everything comes from the Proxmox host's
-// pve/config/apiscripts/disk-status.sh, started as every server command is: an empty trigger file
-// ram/disks_status.txt that the host's file-monitor claims and runs. It writes back into
-// the same RAM disk's store/:
-//   diskstatus.txt        the pools, their devices, the datasets, the ext4 file systems,
-//                         each drive's SMART data and the datastore's snapshots (its rows
-//                         are listed at the top of disk-status.sh)
-//
-// Mounted with one line in server.js:
-//   const { registerDiskRoutes } = require('./disks');
-//   registerDiskRoutes(app);
-//
-// GET /api/disks/status
-//   Asks the host for a new status (disks_status) and answers it once written, so every
-//   answer is read now; requests made while one is awaited share it.
-//   -> { updated, pools, datasets, filesystems, disks, snapshots }
-//      updated   the host's epoch ms, when it began reading
-//      pools     [{ name, health, size, alloc, free, frag, cap, errors,
-//                   scan: { kind, state, time, errors, percent },
-//                   devices: [{ depth, name, state, read, write, cksum, note, disk }] }]
-//                sizes in bytes; scan.kind scrub, resilver or none; scan.state
-//                finished, running, paused, canceled or none; scan.time epoch ms (when
-//                it ended, or began while it runs); devices in zpool status' order, depth
-//                1 under the pool, disk the whole disk's kernel name (sda) or null
-//      datasets  [{ name, type, used, avail, refer, usedBySnapshots, mountpoint,
-//                   compressRatio }]
-//      filesystems [{ mount, source, type, size, used, avail, disk }]
-//      disks     [{ key, disk, power, serial, model, firmware, capacity, rotation, smart,
-//                   temp, hours, powerCycles, reallocated, pending, uncorrectable, crc,
-//                   loadCycles, wearUsed, errorCount, lastTest, attributes }]
-//                one per drive the host found: key its /dev/disk/by-id name; power
-//                active, standby or missing; rotation 0 for an SSD; smart PASSED,
-//                FAILED or null; a count the drive does not report null; lastTest
-//                { type, passed, hours, status } or null; attributes
-//                [{ id, name, value, worst, thresh, raw, failed }]
-//      snapshots { dataset, keep: { hourly: 24, ... }, list: [{ name, created, used,
-//                  refer }] }   list oldest first, created in epoch ms
-//   500 when the host has not written it within STATUS_WAIT_MS
+// The Disks window's route, GET /api/disks/status. Each request has the Proxmox host's
+// disk-status.sh write a new status into the RAM disk's store/diskstatus.txt, by a
+// trigger file, and answers it once written, requests made meanwhile sharing it.
+// See www/CLAUDE.md, *Route answers*, and README.md, *Disks window status*.
 
 const path = require('path');
 const { singleFlight, numberOrNull, textOrNull, parseStatusRows,
@@ -147,13 +113,9 @@ function parseFilesystem(fields) {
     };
 }
 
-// A DISK row's fields -> the drive, without its attributes yet.
-// ['DISK', 'ata-WDC_WD40EFZX-68AWUN0_WD-WX32D52LE3EX', 'sde', 'active', 'WD-WX32D52LE3EX',
-//  'WDC WD40EFZX-68AWUN0', '81.00A81', '4000787030016', '5400', 'PASSED', '39', '38920',
-//  '96', '8', '0', '0', '0', '2311', '', '2', 'Short offline', '1', '38836',
-//  'Completed without error'] -> { key, disk: 'sde', power: 'active', ..., reallocated: 8,
-//  wearUsed: null, errorCount: 2, lastTest: { type: 'Short offline', passed: true,
-//  hours: 38836, status: 'Completed without error' }, attributes: [] }
+// A DISK row's fields -> the drive, without its attributes yet. A count the drive does
+// not give is null, and so is lastTest for a drive with no self-test logged.
+// ['DISK', 'ata-WDC_...', 'sde', 'active', ...] -> { key, disk: 'sde', power: 'active', ... }
 function parseDisk(fields) {
     let lastTest = null;
     const testType = textField(fields, 20);

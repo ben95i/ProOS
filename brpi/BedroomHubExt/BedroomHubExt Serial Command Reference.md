@@ -6,14 +6,14 @@ Every serial command `BedroomHubExt.ino` answers, what it does and what it repli
 
 | | |
 | --- | --- |
-| Port | Hardware UART, 9600 baud, 8N1: pin 0 RX, pin 1 TX |
+| Port | Hardware UART, 8N1, at the hub's baud rate (`serialBaudRate` in the sketch): pin 0 RX, pin 1 TX |
 | Command | `<9,9,RRDDD>` then a line feed: a 2-digit register `RR` and 3-digit data `DDD` |
 | Reply | `\|text\|` then a line feed |
 | Registers | The hub sends registers 11–20 to this board; it uses 11, 12, 13, 14, 16 and 17 |
 
 `<9,9,11005>` is register 11, data 005 (start the rainbow effect), and its reply is `|BHE: OK|`.
 
-Each command gets exactly one reply. A command that changes the strip is answered first and acted on straight after, so the reply is never held up by the LEDs. A frame that stops arriving part-way is dropped after 100 ms.
+Each command gets exactly one reply. A command that changes the strip is answered first and acted on straight after, so the reply is never held up by the LEDs. A frame that stops arriving part-way is dropped once the link has been idle for a moment (`FRAME_ABANDON_MS` in the sketch), so it cannot absorb the retry that follows.
 
 ### From the Pi and from Automate
 
@@ -43,7 +43,7 @@ A command with no Automate name can still be sent through the Pi. A Pi route ans
 | Code | Automate | Does | Reply |
 | --- | --- | --- | --- |
 | `11000` | | Hello | `BHE: by Ben Provenzano III` |
-| `11001` | `bed_leds_off` | Stops any effect and fades the strip to black over 0.6 s | `BHE: OK` |
+| `11001` | `bed_leds_off` | Stops any effect and fades the strip to black (the fade's length is `STOP_FADE_MS` in the sketch) | `BHE: OK` |
 | `11002` | `bed_leds_pause` | Freezes the running effect on its current frame | `BHE: OK` |
 | `11003` | | Is the strip showing any light? | `1` lit, `0` blank |
 | `11004` | | The brightness level last set with register 16 | `0`–`255`, lit or blank (`11003` says which) |
@@ -70,17 +70,17 @@ A running effect can be on a dark frame for a moment, so `lit` may be `0` while 
 
 ### Effects
 
-Starting an effect replaces whatever the strip was showing, fading in over it in 0.8 s rather than cutting in. No effect jumps: whatever appears or changes colour in one eases in. The effects are in `effects.cpp`, with the constants that tune them. An effect runs until another one, a colour or `11001` replaces it; `11002` freezes it, and starting it again restarts it from the beginning.
+Starting an effect replaces whatever the strip was showing, fading in over it rather than cutting in (the fade's length is `EFFECT_START_FADE_MS` in `effects.cpp`). No effect jumps: whatever appears or changes colour in one eases in. The effects are in `effects.cpp`, with the constants that tune them. An effect runs until another one, a colour or `11001` replaces it; `11002` freezes it, and starting it again restarts it from the beginning.
 
 | Code | Automate | Pi API route | Effect |
 | --- | --- | --- | --- |
 | `11005` | `bed_leds_rb` |  | Rainbow: the whole colour wheel spread along the strip, turning |
 | `11006` | `bed_leds_cy` |  | Colour cycle: the whole strip one colour, moving round the wheel |
-| `11007` | `bed_leds_sw` |  | Loading bar: a bar with a soft front fills the strip from one end, then the other, in a new colour pair each time; between passes the full bar eases to the next background over 1.5 s |
+| `11007` | `bed_leds_sw` |  | Loading bar: a bar with a soft front fills the strip from one end, then the other, in a new colour pair each time; between passes the full bar eases to the next background |
 | `11008` | `bed_leds_st` | `/api/bed/leds/effect/stars` | Stars: single pixels fade up to a soft white and back on a faint blue |
 | `11009` | `bed_leds_au` | `/api/bed/leds/effect/aurora` | Aurora: green, teal and violet curtains drifting, with dark gaps |
-| `11010` | `bed_leds_cm` | `/api/bed/leds/effect/comet` | Comet: a wide bright head with a fading tail crosses the strip in 12 s over a dim glow of the opposite colour, each pass a new colour, the glow easing over from the last pass's as the pass begins |
-| `11011` | `bed_leds_rp` | `/api/bed/leds/effect/ripples` | Ripples: a ring of colour blooms at the middle every 3 s, easing up over its first second, and spreads to both ends, fading as it goes, each ring a new colour |
+| `11010` | `bed_leds_cm` | `/api/bed/leds/effect/comet` | Comet: a wide bright head with a fading tail crosses the strip over a dim glow of the opposite colour, each pass a new colour, the glow easing over from the last pass's as the pass begins |
+| `11011` | `bed_leds_rp` | `/api/bed/leds/effect/ripples` | Ripples: one ring of colour after another blooms at the middle, easing up from nothing as it starts, and spreads to both ends, fading as it goes, each ring a new colour |
 
 Each replies `BHE: OK`.
 
@@ -94,16 +94,16 @@ Each replies `BHE: OK`.
 
 | Code | Automate | Does | Reply |
 | --- | --- | --- | --- |
-| `11041` | `bed_adj_up` | Runs the motor forward for 1.2 s; sent again while running, it extends the run to 1.2 s from then | `BHE: OK`, `BHE: WAIT` or `BHE: COOLDOWN` |
+| `11041` | `bed_adj_up` | Runs the motor forward for one pulse (`MOTOR_PULSE_MS` in the sketch); sent again while running, it extends the run to one pulse from then, so the motor stops one pulse after the last command | `BHE: OK`, `BHE: WAIT` or `BHE: COOLDOWN` |
 | `11042` | `bed_adj_dwn` | The same, in reverse | `BHE: OK`, `BHE: WAIT` or `BHE: COOLDOWN` |
 | `11043` | `bed_adj_stop` | Stops the motor at once; always allowed | `BHE: OK` |
 | `11044` | `bed_adj_sts` | The motor's state | `0` idle, `1` forward, `2` reverse |
 
 The motor's protections:
 
-- **Reversing.** The opposite direction sent while the motor runs stops it and answers `BHE: WAIT`. The motor must then rest 1.5 s before it will start the other way; the same direction needs no rest.
-- **Run budget.** The motor may run for 60 s in total, and each second of running is earned back by 9 s of rest. With too little budget left for one 1.2 s run, a run command answers `BHE: COOLDOWN`.
-- **Cooldown.** Using the whole budget locks the run commands out for 5 minutes (`BHE: COOLDOWN`).
+- **Reversing.** The opposite direction sent while the motor runs stops it and answers `BHE: WAIT`. The motor must then rest for the settle time (`MOTOR_SETTLE_MS`) before it will start the other way; the same direction needs no rest.
+- **Run budget.** The motor's running time is metered against a budget (`MOTOR_DUTY_BUDGET_MS`), which is also the longest single run: running uses the budget up as fast as the motor runs, and rest earns it back more slowly (`MOTOR_DUTY_REST_RATIO`), which holds the motor to a low duty cycle. With too little budget left for one pulse, a run command answers `BHE: COOLDOWN`.
+- **Cooldown.** Using the whole budget stops the motor and locks the run commands out for the cooldown time (`MOTOR_LOCKOUT_MS`), each answered `BHE: COOLDOWN`.
 - **Both ways at once.** The two motor lines are never high together.
 
 ### Inputs (ports #1 and #2)
@@ -151,27 +151,27 @@ Automate's `bed_leds_hex_set?value=<RRGGBB>` sends the three for a colour.
 | --- | --- | --- | --- |
 | `16nnn` | `bed_leds_set?value=<n>` | Sets the brightness level, `000`–`255` | `BHE: OK` |
 
-The level is mapped on a curve, so equal steps look like equal changes in brightness, between the dimmest setting (level 0, never fully off) and the power mode's ceiling (level 255). It applies at once to a colour or an effect, running or paused, and is kept for whatever is shown next. It is not saved: the level is 255 after power-up. A value above 255 replies `BHE: ERROR!`.
+The level is mapped on a curve, so equal steps look like equal changes in brightness, between the dimmest setting (level 0, never fully off) and the power mode's ceiling (level 255). It applies at once to a colour or an effect, running or paused, and is kept for whatever is shown next. It is not saved: after power-up the level is back at the top of its range. A value above 255 replies `BHE: ERROR!`.
 
 ## Register 17: strip power mode
 
 | Code | Pi API route | Does | Reply |
 | --- | --- | --- | --- |
-| `17001` | `/api/bed/leds/power-mode?value=1` | 1x mode: one 60-LED strip on the output | `BHE: OK` |
-| `17002` | `/api/bed/leds/power-mode?value=2` | 2x mode: two 60-LED strips wired in parallel, showing the same picture | `BHE: OK` |
+| `17001` | `/api/bed/leds/power-mode?value=1` | 1x mode: one strip on the output | `BHE: OK` |
+| `17002` | `/api/bed/leds/power-mode?value=2` | 2x mode: two strips wired in parallel, showing the same picture | `BHE: OK` |
 
-The mode says how many strips the output drives, and the board works the brightness ceiling out from it, so that the LEDs never draw more than 3.75 A in all. It counts every LED as showing full white, 60 mA each, the most any picture can draw:
+The mode says how many strips the output drives, and the board works the brightness ceiling out from it, so that the LEDs never draw more than the current limit in all (`maxBrightnessForPowerMode()` in the sketch). It counts every LED of every strip (a strip's length is `NUM_LEDS` in `effects.h`) as showing full white, the most any picture can draw:
 
-| Mode | LEDs | Full white, no limit | Ceiling (of 255) | Most current |
-| --- | --- | --- | --- | --- |
-| 1x | 60 | 3.6 A | 255, no limit needed | 3.6 A |
-| 2x | 120 | 7.2 A | 132, 52% | 3.73 A |
+| Mode | Counts | Ceiling |
+| --- | --- | --- |
+| 1x | One strip's LEDs | Full brightness when that many LEDs at full white stay within the limit; otherwise the highest brightness at which they do, rounded down |
+| 2x | Two strips' LEDs | Worked out the same way for twice the current, so never above 1x's |
 
-Brightness level 255 (register 16) gives the ceiling; level 0 always gives the dimmest setting. The mode is saved in the EEPROM, so it survives the board being unplugged, and takes effect on the strip at once. `11024` reads it back. The current limit and the current of one LED are `STRIP_CURRENT_LIMIT_MA` and `LED_FULL_WHITE_CURRENT_MA` in the sketch.
+The top brightness level (register 16) gives the ceiling; level 0 always gives the dimmest setting. The mode is saved in the EEPROM, so it survives the board being unplugged, and takes effect on the strip at once. `11024` reads it back. The current limit and the current of one LED are `STRIP_CURRENT_LIMIT_MA` and `LED_FULL_WHITE_CURRENT_MA` in the sketch.
 
 Any other value replies `BHE: ERROR!` and changes nothing. The Pi's route refuses such a value itself, with an error text, and sends nothing.
 
-The mode is 2x, the one safe with either wiring, until one is saved, and whenever the saved setting is missing or does not check out (it is stored as a marker byte, the mode and an inverted copy of it, at EEPROM addresses 0–2, and is used only when all three agree and the mode is 1 or 2). A percentage saved by a sketch before v27 is not a mode, so it gives 2x as well.
+The mode is 2x (`DEFAULT_POWER_MODE`), the one with the lower ceiling and so safe with either wiring, until one is saved, and whenever the saved setting is missing or does not check out (it is stored as a marker byte, the mode and an inverted copy of it, from `POWER_MODE_EEPROM_ADDRESS` on, and is used only when all three agree and the mode is 1 or 2). A percentage saved by an older sketch, from before the power modes, is not a mode, so it gives 2x as well.
 
 ## Bedroom Pi API routes
 

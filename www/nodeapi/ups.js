@@ -1,32 +1,10 @@
 //// Automate REST API - UPS window ////
 //
-// The UPS window's route. Everything comes from the Proxmox host's
-// pve/config/apiscripts/ups-status.sh, started as every server command is: an empty trigger file
-// ram/ups_status.txt that the host's file-monitor claims and runs. It writes back into
-// the same RAM disk's store/:
-//   upsstatus.txt         apcupsd's readings of the APC UPS, as apcaccess prints them
-//                         (its rows are listed at the top of ups-status.sh)
-//
-// Mounted with one line in server.js:
-//   const { registerUpsRoutes } = require('./ups');
-//   registerUpsRoutes(app);
-//
-// GET /api/ups/status
-//   Asks the host for a new status (ups_status) and answers it once written, so every
-//   answer is read now; requests made while one is awaited share it.
-//   -> { updated, error, ups }
-//      updated   the host's epoch ms, when it began reading
-//      error     why apcaccess gave no reading, or null
-//      ups       { name, model, flags, lineV, outputV, lineFreq, load, charge, timeLeft,
-//                  battV, nomBattV, nomPower, loTrans, hiTrans, minCharge, minTime,
-//                  transfers, lastTransfer, onBattery, totalOnBattery, battDate,
-//                  selfTest, serial, firmware, started }
-//                flags STATUS' words (['ONLINE'], ['ONBATT', 'LOWBATT']); voltages in V,
-//                lineFreq in Hz, load, charge and minCharge in %, timeLeft and minTime in
-//                minutes, nomPower in W, onBattery (this time) and totalOnBattery in
-//                seconds; battDate and started epoch ms; a reading the UPS does not
-//                give null. null with an error
-//   500 when the host has not written it within STATUS_WAIT_MS
+// The UPS window's route, GET /api/ups/status. Each request has the Proxmox host's
+// ups-status.sh write a new status (apcupsd's readings, as apcaccess prints them) into
+// the RAM disk's store/upsstatus.txt, by a trigger file, and answers it once written,
+// requests made meanwhile sharing it.
+// See www/CLAUDE.md, *Route answers*, and README.md, *UPS window status*.
 
 const path = require('path');
 const { singleFlight, parseStatusRows } = require('./utilities');

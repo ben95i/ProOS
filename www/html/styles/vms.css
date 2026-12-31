@@ -8,16 +8,16 @@
 
 /* the shared frame (.server_win, windows.css) */
 #vms__prompt {
-  --vms-gap: 10px;
-  --vms-tile-gap: 10px;
+  --vms-gap: var(--window-gap);
+  --vms-tile-gap: var(--window-gap);
   /* a tile's height, 30px over what its parts once took (112.6px) */
   --vms-tile-height: 145px;
   /* the switch's height (SWITCH_HEIGHT in vms.js), and the reboot-only guest's Reboot's */
   --vms-control-height: 45px;
-  --vms-off-color: #6f7075;
-  --vms-sub-color: #a6a9ad;
+  --vms-off-color: var(--grey-off);
+  --vms-sub-color: var(--grey-sub);
   /* the least any text has, the indicator's and the switch's own letters aside */
-  --vms-text-size: 16px;
+  --vms-text-size: var(--window-text-size);
 }
 
 /* the tiles: three columns, as many rows as there are guests */

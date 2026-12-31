@@ -1,17 +1,9 @@
 // Automate - camera window: plays the API's relayed fragmented MP4 (nodeapi/camstream.js)
-// through Media Source Extensions, with no transcoding. The first frame shows as a still
-// while it loads; the camera's rotation is a CSS transform; the stream stops while the tab
-// is hidden, and only a few seconds of video are held.
-//
-// Video arrives a frame at a time but unevenly over Wi-Fi, so playback sits TARGET_DELAY_S
-// behind the newest frame. It (re)starts as soon as that cushion is in, checked on every
-// append, corrects drift by playing a few percent off speed on an averaged lag, and seeks
-// only when far behind.
-//
-// Until the video first plays, a black cover hides it, as iPhone Safari in Low Power Mode
-// draws its own play button there, under the status. Where the browser refuses to play
-// without a tap, the status asks for one and a tap on the picture starts it.
-//
+// through Media Source Extensions, with no transcoding. Video arrives unevenly over Wi-Fi,
+// so playback sits TARGET_DELAY_S behind the newest frame, corrects drift by playing a
+// little off speed and seeks only when far behind. Until the video first plays a black
+// cover hides it, as iPhone Safari in Low Power Mode draws its own play button there.
+// See www/CLAUDE.md, *Doorway camera*.
 // new CameraView(name) then .open() / .close() / .toggleFullscreen().
 
 import { apiURL } from '../core/api.js';

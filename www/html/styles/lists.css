@@ -225,7 +225,7 @@ html.theme-light .list__round--on:not(.list__round--del) i {
 
 /* the placeholder row, in the rename box's faded white */
 .list__label--new {
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 /* the rest of the row: opens the list / ticks the item off */
@@ -334,14 +334,14 @@ html.theme-light .list__round--on:not(.list__round--del) i {
   padding: 20px 10px;
   text-align: center;
   font-size: 20px;
-  color: #a6a9ad;
+  color: var(--grey-sub);
 }
 
 /* unchecked count on a list row */
 .list__count {
   flex-shrink: 0;
   font-size: 20px;
-  color: #a6a9ad;
+  color: var(--grey-sub);
 }
 
 .list__actions {
@@ -540,7 +540,7 @@ html.theme-light .list__round--on:not(.list__round--del) i {
 .list__rowlock + .list__label {
   font-style: italic;
   /* the faded white already used for a text box's placeholder */
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 /* wrong password, mismatched pair, or a write that did not land */

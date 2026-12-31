@@ -2,28 +2,12 @@
 """Automate - builds the site's icons from the full Font Awesome kit in this folder.
 
 Scans the site (www/html) for the icons and styles it names and writes only those into an
-output folder outside the site, laid out as the site is, so they can be copied over it:
-  styles/icons.min.css   their rules
-  fonts/fa-<style>.woff2 one font per style the site uses, holding its glyphs: fa-solid (fas),
-                         fa-regular (far), fa-light (fal), fa-duotone (fad), fa-brands (fab)
-A style is in use when a class names it with an icon ("fas fa-bell", 'fas'), or a sheet
-selects it (.fas); a style's font holds every icon the site names that the style draws.
+output folder outside the site: styles/icons.min.css and one fonts/fa-<style>.woff2 per style
+in use. --check only reports whether the site names an icon not built yet, exiting 1 when it
+does; a failed check or build exits 2. The built files are never kept in the repo.
+See www/CLAUDE.md, *Testing the site* and *Deployment and conventions*.
 
-  build-icons.py --out DIR            reads www/html, writes DIR/styles and DIR/fonts
-  build-icons.py --out DIR --site S   reads another copy of the site
-  build-icons.py --out DIR --check    only reports whether the site names an icon not built into
-                                      DIR yet
-
-The built files are never kept in the repo. login.sh builds them on mgmt into its cache,
-/tmp/proos-fontcache, and copies them into every deploy of the site; an agent testing the site
-builds them into its own /tmp folder and serves them over the site's (www/CLAUDE.md, Testing).
-
-Exit status: 0 built, or nothing new to build; 1 (--check) an icon, or a style's font, is not built yet;
-2 the check or the build failed.
-
-It needs fontTools and brotli: on mgmt its installer adds python3-fonttools and python3-brotli;
-elsewhere: python3 -m venv /tmp/fa && /tmp/fa/bin/pip install fonttools brotli
-then: /tmp/fa/bin/python www/fontawesome/build-icons.py --out /tmp/fa-icons
+  build-icons.py --out DIR [--site S] [--check]
 """
 
 import argparse

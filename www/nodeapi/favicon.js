@@ -2,16 +2,11 @@
 // by Ben Provenzano III //
 //
 // runFaviconLookup(pageUrl, html) -> a site's favicon as a URL-safe base64
-// PNG, 24x24 pixels and 32 colours or fewer, or "" when none could be built.
-// Never throws.
-//
-// The output is an indexed (colour type 3) PNG rather than a JPEG: at this
-// size a 32 entry palette plus deflate is roughly a third of the bytes, and
-// it holds the 32 colours exactly, which a JPEG's DCT cannot.
-//
-// Decoding is pure JavaScript, no native modules: ICO (BMP or embedded PNG),
-// PNG and JPEG. Anything else (SVG, GIF) is skipped and the next candidate
-// icon is tried instead.
+// PNG, ICON_SIZE square and MAX_COLORS colours at most, or "" when none could
+// be built; it never throws. The output is an indexed PNG rather than a JPEG,
+// as at this size a small palette plus deflate takes about a third of the
+// bytes and holds its colours exactly. Decoding is pure JavaScript (ICO, PNG
+// and JPEG), and anything else is skipped for the next candidate icon.
 
 const zlib = require('zlib');
 const jpeg = require('jpeg-js');
@@ -34,10 +29,9 @@ const OPAQUE_ALPHA = 128;   // alpha at or above this counts as opaque
 
 //// candidate icon URLs ////
 
-// Every <link rel="...icon"> in the page markup, best first, then the
-// well-known /favicon.ico. An icon at least as big as the target scales down
-// cleanly, so the smallest of those is preferred, then the largest of what is
-// left; SVG goes last because it cannot be decoded here.
+// Every <link rel="...icon"> in the page markup, best first, then
+// /favicon.ico. The smallest icon at least as big as the target is preferred,
+// then the largest of the rest, and SVG, which cannot be decoded, is left out.
 function iconCandidates(html, pageUrl) {
     const base = new URL(pageUrl);
     const found = [];
@@ -370,9 +364,8 @@ function pngChunk(type, data) {
 }
 
 // The palette indices, one scanline at a time, each with filter 0. The other
-// filters predict from neighbouring bytes, which is worthless once those
-// bytes are palette indices rather than colours -- measured, they cost 20-25%
-// more here.
+// filters predict from neighbouring bytes, which is worthless for palette
+// indices, and measured cost 20-25% more here.
 function pngScanlines(quantized, bitDepth) {
     const perByte = 8 / bitDepth;
     const rowBytes = Math.ceil(ICON_SIZE / perByte);

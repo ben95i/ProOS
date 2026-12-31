@@ -1,13 +1,10 @@
 // About window: GET /api/sysinfo answers the system details of the device the API
-// runs on (the automate server, or the Pi serving its own page) as one JSON object:
-// its operating system, kernel, CPU and how busy it is, load, memory and uptime.
-// Read anew on every request; requests made while one is read share it, as the CPU's
-// use is measured over CPU_SAMPLE_MS.
+// runs on (the automate server, or the Pi serving its own page) as one JSON object.
+// It is read anew on every request, requests made while one is read sharing it, as
+// the CPU's use is measured over CPU_SAMPLE_MS.
 //
 // { hostname: 'automate', arch: 'x64', kernel: '6.14.11-4-pve', uptime: 1051200,
-//   os: { name: 'Debian GNU/Linux', version: '13', codename: 'trixie',
-//         pretty: 'Debian GNU/Linux 13 (trixie)' },
-//   cpu: { model: 'Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz', cores: 2, percent: 12 },
+//   os: { name, version, codename, pretty }, cpu: { model, cores: 2, percent: 12 },
 //   load: [0.42, 0.38, 0.31], memory: { total: 2147483648, used: 641728512 } }
 
 const os = require('os');
@@ -143,9 +140,7 @@ async function cpuinfoModel() {
 
 /**
  * The CPU's model as node names it, else as /proc/cpuinfo names it (in an LXC), else
- * the board's name.
- * cpuModel() -> 'Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz', or on a Pi
- * 'Raspberry Pi 4 Model B Rev 1.4'
+ * the board's name: cpuModel() -> 'Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz'
  */
 async function cpuModel() {
     const cpus = os.cpus();

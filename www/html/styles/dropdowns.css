@@ -239,9 +239,8 @@
 }
 
 /* The icon on a slider's thumb (addThumbIcon() in widgets.js): a box the thumb's size,
-   moved with it (--thumb-fraction, 0 at the left end to 1 at the right), with the icon
-   in its middle. The * rule in main.css sets the size on every element, so it is set
-   here; the colour is the row's or box's own. */
+   moved with it by --thumb-fraction, with the icon in its middle. The size is set
+   here, as the * rule in main.css sets it on every element. */
 .slider-thumb-icon {
   position: absolute;
   top: 0;

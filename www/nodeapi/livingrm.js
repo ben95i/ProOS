@@ -1,16 +1,11 @@
 //// Automate API - Living Room ////
 //
-// The living room's devices, each on its own route (rooms.js, registerDeviceRoute):
-//   GET /api/livingrm/stereo/<command>              the stereo, over the LEDwall's serial line
-//   GET /api/livingrm/lamp/<command>[?value=]       the floor lamp (Pico W, lrmlamp1)
-//   GET /api/livingrm/desktop/<command>             the desktop PC
-//   GET /api/livingrm/thermostat/<command>[?value=] the SmartThermo (Pico W, lrthermo1)
-//   GET /api/livingrm/ceiling/<command>             the ceiling light, which has no
-//                                                   controller yet: every command is invalid
-// controller.js adds the room's status (/api/livingrm/status) and scenes
-// (/api/livingrm/scenes/<scene>) from LIVINGRM_ROOM. An unknown command answers
-// "lrXmit: invalid command", and a refused "_set" value "lrXmit: non-numeric value" or
-// "lrXmit: out-of-range value", which the page's thermostat window reads.
+// The living room's devices, each on its own route below /api/livingrm/ (rooms.js,
+// registerDeviceRoute): the stereo, the floor lamp, the desktop PC, the thermostat and
+// the ceiling light, which has no controller yet. controller.js adds the room's status
+// and scenes from LIVINGRM_ROOM. An unknown command answers "lrXmit: invalid command",
+// and a refused "_set" value "lrXmit: non-numeric value" or "lrXmit: out-of-range
+// value", which the page's thermostat window reads. See www/CLAUDE.md, *Commands*.
 
 const {
     DEVICE_ADDRESSES, callPico, callPicoText,
@@ -76,18 +71,21 @@ const LAMP_PICO_CODES = {
     wl1_led2on:   ["2", "1"],
     wl1_led2:     ["2", "2"]
 };
-// sets the accent LED's level (Pico command 3), the value sent as the page gave it
+// Sets the accent LED's level, in the form sendPicoCode() takes: the value is the page's,
+// a whole number, and is refused when it is not one, so it never reaches the lamp as 0.
 const LAMP_LEVEL_SET = 'wl1_dual_set';
-const LAMP_LEVEL_PICO_COMMAND = "3";
+const LAMP_LEVEL_PICO_CODES = ["3", null, callPico];
 
 // the table's commands, each a fixed Pico command and value
 const sendLampCode = tableDevice(LAMP_PICO_CODES, INVALID_COMMAND, ([picoCommand, picoValue]) =>
     callPico(DEVICE_ADDRESSES.lrmlamp1, picoCommand, picoValue));
 
-// sendLampCommand('wl1_dual') -> "1~128"; sendLampCommand('wl1_dual_set', '120')
+// sendLampCommand('wl1_dual') -> "1~128"; sendLampCommand('wl1_dual_set', '120');
+// sendLampCommand('wl1_dual_set', '') -> "lrXmit: non-numeric value"
 async function sendLampCommand(command, value = '') {
     if (command === LAMP_LEVEL_SET) {
-        return await callPico(DEVICE_ADDRESSES.lrmlamp1, LAMP_LEVEL_PICO_COMMAND, value);
+        return await sendPicoCode(LAMP_LEVEL_PICO_CODES, DEVICE_ADDRESSES.lrmlamp1, value,
+            ERROR_PREFIX);
     }
     return await sendLampCode(command);
 }
@@ -122,9 +120,7 @@ const sendDesktopCommand = pingSwitchedDevice({
 //// thermostat ////
 
 // Thermostat (SmartThermo, Pico W) commands, in the form sendPicoCode() takes:
-// command -> [Pico command, Pico value, reader]. A null value is the page's ?value=.
-// The log and the full status answer several lines, so callPicoText() reads them.
-//
+// command -> [Pico command, Pico value, reader], a null value being the page's ?value=.
 // The setpoint is "lr-thermo1_target", not "_setpoint", so its set command reads as
 // the others do ("lr-thermo1_target_set").
 const THERMOSTAT_PICO_CODES = {
@@ -161,12 +157,10 @@ const sendThermostatCommand = tableDevice(THERMOSTAT_PICO_CODES, INVALID_COMMAND
 const THERMO_STATUS_FIELDS = 10;
 const THERMO_SENSOR_FIELD = 5;
 
-// Reads the thermostat and answers its raw codes for every room status, for the
-// page to decode: running (0 idle, 1 heating, 2 cooling, 3 fan only) and sensor
-// (0 ok, 1 starting, 2 startup lockout, 3 stale, 4 failed). An answer that is not a
-// status (the Pico offline or refusing) leaves both null and is passed on as reply.
+// Reads the thermostat and answers its raw running and sensor codes for every room
+// status, for the page to decode. An answer that is not a status (the Pico offline or
+// refusing) leaves both null and is passed on as reply.
 // "1~0~70~69.4~41.0~0~1~0~0~1" -> { running: 1, sensor: 0, reply: null }
-// "commonAPIRequest exception: …" -> { running: null, sensor: null, reply: "commonAPIRequest exception: …" }
 async function thermostatState() {
     const reading = String(await sendThermostatCommand("lr-thermo1"));
     const fields = reading.split('~');
@@ -183,7 +177,7 @@ async function thermostatState() {
 //// status and scenes ////
 
 // Reads every living room device at once and answers { devices }, each device under
-// the id its button on the page names (html/livingrm.js).
+// the id its button on the page names (html/apps/livingrm.js).
 async function livingRoomStatus() {
     const [lamp, desktop, stereo] = await Promise.all([
         sendLampCommand("wl1_dual"),

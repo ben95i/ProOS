@@ -5,7 +5,7 @@
 
 import { html, cleanString, fileRows, boundedText, base64URLSafeEncode,
   base64URLSafeToStandard, makeElement } from '../core/utils.js';
-import { sendCmd, singleFlight } from '../core/api.js';
+import { sendCmd, singleFlight, awaitQuiet } from '../core/api.js';
 import { FileLock, readFile, writeFile, sendFileBeacon,
   reportFileFailure } from '../core/files.js';
 import { textBoxTemplate, closeButtonTemplate,
@@ -517,6 +517,9 @@ export default class Bookmarks {
 
   // the claim itself
   async runBeginLockedEdit() {
+    // a release still writing (the drag before this one) frees the lock when it ends, so
+    // the lock is taken afresh after it, never borrowed from it
+    await awaitQuiet(this.releasing);
     if (this.lock.owned === true) {
       return true; // already ours, an edit window is open
     }
@@ -565,7 +568,8 @@ export default class Bookmarks {
     // read before anything awaits: close() tears the menu down in this same tick
     const body = this.safeBody();
     await this.lock.settle();
-    if (this.lock.owned !== true) {
+    // a lock not checked since the page slept may be another window's by now
+    if (await this.lock.stillOwned() !== true) {
       return true; // the claim was lost, and lockLost() reported it
     }
     // the bookmarks first, while the lock is held
@@ -584,6 +588,8 @@ export default class Bookmarks {
     if (this.lock.owned !== true) {
       return false;
     }
+    // an add never saved is not a bookmark, as close() has it
+    this.discardPendingAdd();
     // the bookmarks first, as runRelease() writes them
     const body = this.safeBody();
     const handed = sendFileBeacon(FILE_NAME, body);
@@ -628,11 +634,16 @@ export default class Bookmarks {
     this.lockedElsewhere(text);
   }
 
-  // a row was dragged: takes the lock, writes the new order, hands it back
+  // A row was dragged: takes the lock, writes the new order, hands it back. With the add /
+  // edit window up the lock is the window's, which writes the order with the rest as it
+  // closes; handing the lock back here would leave its Save with nothing to write under.
   async dropMove() {
     if (!await this.beginLockedEdit()) {
       // could not take it: back to how the file has it
       await this.reload();
+      return;
+    }
+    if (this.isEditMode()) {
       return;
     }
     await this.endLockedEdit();
@@ -673,6 +684,9 @@ export default class Bookmarks {
 
   // opens the window on a row, from its icon or any row while the window is up
   async editItem(item) {
+    if (item === this.pendingAdd) {
+      return; // the add window is already on this row
+    }
     this.setRowLoading(item, true);
     try {
       if (!await this.beginLockedEdit()) {

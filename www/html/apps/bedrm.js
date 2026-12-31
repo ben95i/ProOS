@@ -28,10 +28,9 @@ const PC_ROUTE = `${ROOM_API_NAME}/pc`;
 const AMP_ROUTE = `${ROOM_API_NAME}/amp`;
 const RELAX_ROUTE = `${ROOM_API_NAME}/relax`;
 
-// The room's config. key names the room on the page; apiName its routes (its status at
-// /api/bedrm/status, its scenes below /api/bedrm/scenes/). The amp counts its volume
-// 0-192. climate, set, makes the room a source in the temperature window's Source menu:
-// the hub's temperature~humidity.
+// The room's config: key names the room on the page and apiName its routes. climate, set,
+// makes the room a source in the temperature window's Source menu, from the hub's
+// temperature~humidity.
 export const BEDROOM_CONFIG = {
   key: 'br',
   apiName: ROOM_API_NAME,
@@ -108,9 +107,8 @@ const BEDROOM_INPUT_MENU = 'brinpmenu';
 const BEDROOM_INPUT_SPINNER = 'ampinp';
 
 // The relax sounds: their menu's id, the device of the room's status that is their
-// player (nodeapi/bedrm.js), whose status icon the Relax button shows, the menu reads
-// and its rows paint, the relax routes' answer when a command worked, and the icon
-// after the label of the menu's Stop row
+// player, whose status icon the Relax button shows, the relax routes' answer when a
+// command worked, and the icon after the label of the menu's Stop row
 const RELAX_MENU = 'relaxmenu';
 const RELAX_STATUS_ID = 'relax';
 const RELAX_OK = 'OK';
@@ -119,15 +117,9 @@ const RELAX_STOP_ICON = 'fad fa-stop icon-red';
 // the Bed button's icon, which its window's title repeats
 const BED_ICON = 'fad fa-bed-alt';
 
-// The room's grid, one row per device (rooms.js), in grid order. A row's status names
-// the device of the room's status (nodeapi/bedrm.js, bedroomStatus()) whose status icon
-// its button shows. A pick in such a button's menu has the status read again soon, but
-// for the Ambient menu's Picker, which only opens the colour picker (its row's
-// noStatusRefresh).
-// The Ambient button's status is the ambient lights' LED state, drawn as a play while
-// an effect runs, the green dot while lit with none running and the black dot while off
-// (statusKind 'leds'). The Relax button's is the relax sounds' player, drawn as a play
-// while it plays and nothing while stopped (statusKind 'playback').
+// The room's grid, one row per device (rooms.js), in grid order: a row's status names
+// the device of the room's status whose status icon its button shows, drawn by its
+// statusKind. See www/CLAUDE.md, *Device status icons*.
 const BEDROOM_DEVICES = [
   {
     kind: 'dropdown',
@@ -236,9 +228,7 @@ registerListeners({
 });
 
 // The effects' rows, each starting its effect, with the indicator of what the lights do
-// (ledEffectIndicator() in leds.js, shared with the Pixels' Effects menu): a
-// green play on the effect that is running, a green dot on one paused with the lights
-// still lit, and a black dot on every other.
+// (ledEffectIndicator() in leds.js, shared with the Pixels' Effects menu).
 function ambientEffectRows(state) {
   const rows = [];
   AMBIENT_EFFECTS.forEach(([effectCommand, effectName]) => {
@@ -272,11 +262,8 @@ function ambientPickerRow(state) {
   };
 }
 
-// The Ambient menu's rows for an LED state (ledState() in leds.js): Off while
-// the lights are on and Pause while an effect is running (ledPowerRows() in
-// leds.js, shared with the Pixels' Controls menu), the brightness slider, kept
-// lit or off, the Picker, its palette green while the lights show a colour, and the
-// effects.
+// The Ambient menu's rows for an LED state (ledState() in leds.js): the Off and Pause
+// rows (ledPowerRows()), the brightness slider, the Picker and the effects.
 function ambientMenuRows(state) {
   const rows = ledPowerRows(state, BED_LEDS_POWER_PICKS);
   if (state.level !== null) {
@@ -295,11 +282,8 @@ function ambientMenuRows(state) {
 }
 
 // Ambient: one request reads the lights' state (bed_leds), which the API has decoded
-// and checked (nodeapi/bedrm.js, decodeLightsState()), and every row is drawn from it;
-// shown is the command of the effect selected (AMBIENT_EFFECTS), or the field for a
-// colour or for nothing. An answer that is no state shows Error over the rows of
-// LED_STATE_UNKNOWN (Off, Pause, the Picker and the effects, unmarked, with no slider),
-// so the lights can still be turned off or given an effect.
+// and checked, and every row is drawn from it. An answer that is no state shows Error
+// over the rows of LED_STATE_UNKNOWN, so the lights can still be turned off.
 function showAmbientMenu() {
   openDeviceMenu({
     menu: `${BED_LEDS_MENU}-menu`,
@@ -396,9 +380,8 @@ function relaxSoundRow(sound, soundName) {
 }
 
 // Relax: one row per sound in RELAX_SOUNDS (opts.js), which plays it, under a Stop row
-// while there is a sound to stop (relaxSoundToStop()). A pick shows on the Relax
-// button's status icon at once (showRelaxPick()). Nothing is read to draw the menu:
-// what the player does is on that status icon.
+// while there is a sound to stop (relaxSoundToStop()). Nothing is read to draw the menu,
+// as what the player does is on the Relax button's status icon.
 function showRelaxMenu() {
   if (!openDropdown(RELAX_MENU)) {
     return;

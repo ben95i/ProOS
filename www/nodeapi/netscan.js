@@ -72,9 +72,7 @@ async function resolveHost(name) {
 // The tracked hosts' names, resolved all at once, each with the host record
 // the page is sent, offline until a check or nmap finds it:
 // -> [{ name: 'ledwall.home', addresses: ['192.168.1.12'], matched: false,
-//       checked: null, host: { key: 'tracked:ledwall.home', ip: '192.168.1.12',
-//       hostname: 'ledwall.home', vendor: null, mac: null, online: false,
-//       tracked: true, ssh: false } }]
+//       checked: null, host: { key: 'tracked:ledwall.home', online: false, ... } }]
 async function resolveTrackedHosts() {
     const names = readTrackedHosts();
     return Promise.all(names.map(async name => {
@@ -250,15 +248,9 @@ async function runScan(scan) {
 }
 
 /**
- * Mounts GET /api/netscan, which answers a scan as JSON lines:
- *   {"type":"start","range":"192.168.1.0/24"}
- *   {"type":"host","host":{"key":"tracked:ledwall.home","ip":"192.168.1.12",
- *     "hostname":"ledwall.home","vendor":"Raspberry Pi Trading",
- *     "mac":"B8:27:EB:00:00:01","online":true,"tracked":true,"ssh":true}}
- *   {"type":"done"}  or  {"type":"error","message":"Network scan failed: ..."}
- * A host is sent again whenever it changes, under the same key. Untracked
- * hosts are not checked (ssh: false); their keys are "ip:<address>".
- * @param {object} app - the Express app
+ * Mounts GET /api/netscan, which answers a scan as JSON lines, a host sent
+ * again under the same key whenever it changes. See www/CLAUDE.md, *Modules*.
+ *   {"type":"host","host":{"key":"tracked:ledwall.home","online":true,...}}
  */
 function registerNetscanRoutes(app) {
     app.get(ROUTE, (req, res) => {

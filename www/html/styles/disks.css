@@ -1,24 +1,18 @@
-/* Automate: Disks window (disks.js), titled Disks: under the title, the list in a Pico
-   log box's black and grey edge (until the first read lands, the server windows' loading
-   gauge alone in the window, at the VMs window's size: loadgauge.css), then the Close /
-   Back / Refresh row. The list is a tree of the pools, their vdevs and disks, the
-   datasets and the datastore's snapshots, a disk opening in place to its SMART data. The
-   window is at least the page's width on a phone held upright (490 px, less the screen's
-   edge), wider when a row needs it (fitWindowWidth() in disks.js) up to 96% of the
-   screen, and most of the screen's height, the list taking what the buttons leave. Text
-   too long for its row wraps (a row's line between its parts) rather than ending in an
-   ellipsis. Every space is --disks-gap, and no text is smaller than --disks-text-size, a
-   row's name. */
+/* Automate: Disks window (disks.js): under the title, the list in a Pico log box's
+   edge, then the Close / Back / Refresh row. The list is a tree of the pools, their
+   vdevs and disks, the datasets and the datastore's snapshots, a disk opening in place
+   to its SMART data. The window is at least a phone's page width and widens when a row
+   needs it (fitWindowWidth() in disks.js). Text too long for its row wraps rather than
+   ending in an ellipsis. */
 
 /* the shared frame (.server_win, windows.css), wider and at a fixed height */
 #disks__prompt {
-  --disks-gap: 10px;
-  --disks-line-color: #4a4a52;
-  --disks-sub-color: #a6a9ad;
-  --disks-muted-color: #8d8e94;
-  --disks-off-color: #6f7075;
+  --disks-gap: var(--window-gap);
+  --disks-line-color: var(--grey-line);
+  --disks-sub-color: var(--grey-sub);
+  --disks-muted-color: var(--grey-muted);
   /* every text's size: a row's name, and the least any text has */
-  --disks-text-size: 16px;
+  --disks-text-size: var(--window-text-size);
   /* 96vw of a phone's 490 px page, its border included, at least; disks.js sets the
      width its widest row needs, which these bound */
   width: 470px;
@@ -172,41 +166,6 @@
   font-size: 15px;
 }
 
-/* the LAN Scanner's and VMs window's indicator (lanscan.css, vms.css), with red for
-   failing */
-.disks__ind {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  box-sizing: border-box;
-  border-radius: 50%;
-  color: #fff;
-}
-
-.disks__ind i {
-  font-size: 13px;
-}
-
-.disks__ind--ok {
-  background-color: var(--green-ind);
-}
-
-.disks__ind--warn {
-  background-color: var(--yellow-ind);
-  color: #000;
-}
-
-.disks__ind--fail {
-  background-color: var(--alert-red);
-}
-
-.disks__ind--off {
-  border: 3px solid var(--disks-off-color);
-}
-
 .disks__icon {
   flex: none;
   width: 24px;
@@ -304,7 +263,7 @@
   width: 70px;
   height: 5px;
   border-radius: 3px;
-  background-color: #2a2a30;
+  background-color: var(--grey-track);
   overflow: hidden;
 }
 
@@ -353,13 +312,13 @@
 
 .disks__detail-head span {
   font-size: var(--disks-text-size);
-  color: #c1c1c1;
+  color: var(--grey-text);
   overflow-wrap: anywhere;
 }
 
 .disks__detail-note {
   font-size: var(--disks-text-size);
-  color: #c1c1c1;
+  color: var(--grey-text);
 }
 
 /* name and value pairs, two to a line while each has --disks-pair-width, else one */

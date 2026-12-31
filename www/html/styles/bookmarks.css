@@ -11,7 +11,7 @@
 
 /* stand-in first row while the file is loading, swapped for the search box */
 #bookmark__loading {
-  color: #a6a9ad;
+  color: var(--grey-sub);
   user-select: none;
   -webkit-user-select: none;
 }

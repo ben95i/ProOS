@@ -36,15 +36,15 @@ Each boot of a scenario runs in a process of its own, so the firmware's variable
 | Scenario | What it runs |
 | --- | --- |
 | `boot` | Power-up from an erased flash, then every read command, the status (with and without the sensor read back) and the log |
-| `commands` | Every command number 0–27 with 18 values each, valid and refused, then requests that are not well formed, other methods and line endings, over-long requests, and clients that stall, hang up or send nothing |
+| `commands` | Every command number, the known ones and some past the last, each with a spread of values, valid and refused, then requests that are not well formed, other methods and line endings, over-long requests, and clients that stall, hang up or send nothing |
 | `fades` | LED0 on and off at each fade time, the fade preview, levels set directly, commands arriving during a fade, a preview cut short, LED1 and both LEDs |
 | `modes` | Each light mode of each LED against every on and off command, with the zone occupied and empty |
 | `motion` | Someone arriving, holding still, stepping back and leaving, in both report layouts and one the firmware does not know; reports with a bad checksum, noise, cut-off and odd frames; settings changed and lights switched off while someone is there |
 | `sensor-late` | A sensor silent at power-on, then one that rejects settings, a range change that needs a second try, and a sensor that stops answering |
 | `wifi` | No access point at power-on, then the connection dropping and returning |
-| `clock` | No time server at boot, a sync on command, the night starting and ending with someone there, night settings changed at night, a server failing in each way, a sync held back by a fade, refused values, then 40 hours with the retry schedule and a daylight saving change |
-| `eeprom` | Five boots on one flash: settings saved after 7 minutes, a change undone, a failed write, a change lost at power-off; the restart; one byte of the block flipped; another build's block; a flash that cannot be written |
-| `millis-wrap` | `millis()` wrapping 90 s after power-on, during an off delay, a fade, a pending save and a Wi-Fi outage |
+| `clock` | No time server at boot, a sync on command, the night starting and ending with someone there, night settings changed at night, a server failing in each way, a sync held back by a fade, refused values, then many hours with the retry schedule and a daylight saving change |
+| `eeprom` | Several boots on one flash: settings saved once the save interval has passed, a change undone, a failed write, a change lost at power-off; the restart; one byte of the block flipped; another build's block; a flash that cannot be written |
+| `millis-wrap` | `millis()` wrapping soon after power-on, during an off delay, a fade, a pending save and a Wi-Fi outage |
 
 ## After a change
 
