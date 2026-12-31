@@ -1,9 +1,11 @@
-// Automate - LED state: what a set of LEDs that plays effects and shows colours is
-// doing, and the marks it earns. The API answers it in one form for the bedroom's
-// ambient lights and for each LED host (nodeapi/ledstate.js), lit~level~shown~running,
-// so the bedroom's Ambient menu (rooms/bedrm.js), the Pixels' menus (core/dropdowns.js)
-// and the Pixels buttons' status icons (apps/pixelstatus.js) read it here and mark
-// what it shows by the same rules:
+// Automate - LEDs: what a set of LEDs that plays effects and shows colours is doing
+// (its LED state), the marks it earns, and the rows every LED menu shares, so every LED
+// menu and status icon goes by the same rules and changes in one place.
+//
+// The API answers the LED state in one form for the bedroom's ambient lights and for
+// each LED host (nodeapi/ledstate.js), lit~level~shown~running. The bedroom's Ambient
+// menu (apps/bedrm.js), the Pixels' menus and the Pixels buttons' status icons
+// (apps/pixels.js) read it here and mark what it shows by the same rules:
 //   an effect running            -> playing (a green play)
 //   an effect paused, still lit  -> paused (a green dot)
 //   a colour shown, lit          -> the colour picker's mark
@@ -13,8 +15,14 @@
 // request (LED_HOSTS_ROUTE): ledHostRows() and ledHostReadings() read its answer,
 // ledStatesTogether() says what the hosts do between them, and ledStateInSync()
 // whether they all do the same.
+// The LED menus (the bedroom's Ambient, the Pixels' Controls and Effects) write their
+// Off and Pause rows with ledPowerRows() and mark their effects with
+// ledEffectIndicator(), both from an LED state.
 
-import { replyFields, isNumeric } from './utils.js';
+import { replyFields, isNumeric, indicator } from './utils.js';
+import { PLAYING_INDICATOR } from './dropdowns.js';
+
+//// LED state ////
 
 // a field that is 1 or 0 (lit, running) while it is 1
 const LED_FLAG_ON = '1';
@@ -104,6 +112,8 @@ export function ledsShowColor(state) {
   return state.lit && state.shown === LED_SHOWN_COLOR;
 }
 
+//// several sets of LEDs: the LED hosts ////
+
 // The host rows of the LED hosts' status as the API answered it, or null for an
 // answer that holds no host list (a failed request, an error's text).
 // ledHostRows({ hosts: [{ name: 'LEDwall', value: '1~128~maze~1', … }] }) -> [{ name: 'LEDwall', … }]
@@ -192,4 +202,63 @@ export function ledStateInSync(states) {
     return null;
   }
   return firstState;
+}
+
+//// the rows every LED menu shares ////
+
+// The indicator of the effect an LED state shows, by its mark (ledEffectMark()): a
+// green play while it runs, a green dot while it is paused with the LEDs still lit
+const LED_EFFECT_INDICATORS = {
+  [LED_EFFECT_PLAYING]: PLAYING_INDICATOR,
+  [LED_EFFECT_PAUSED]: indicator(true)
+};
+
+// the icons after the labels of the Off and Pause rows
+const LED_OFF_ICON = 'fad fa-toggle-off';
+const LED_PAUSE_ICON = 'fad fa-pause';
+
+// The Off and Pause rows every LED menu opens with (the bedroom's Ambient, the Pixels'
+// Controls), from an LED state: Off only while the LEDs are on (lit, or an effect
+// running through a dark frame) and Pause only while an effect is running.
+// picks holds what a pick of each row does, a function each.
+// ledPowerRows(state, {
+//   off: () => sendCmd('bedrm/bed', 'bed_leds_off'),
+//   pause: () => sendCmd('bedrm/bed', 'bed_leds_pause')
+// })
+export function ledPowerRows(state, picks) {
+  const rows = [];
+  if (ledsAreOn(state)) {
+    rows.push({
+      kind: 'item',
+      label: 'Off',
+      endIcon: LED_OFF_ICON,
+      onPick: picks.off
+    });
+  }
+  if (state.running) {
+    rows.push({
+      kind: 'item',
+      label: 'Pause',
+      endIcon: LED_PAUSE_ICON,
+      onPick: picks.pause
+    });
+  }
+  return rows;
+}
+
+// The indicator type of an effect's row in an LED menu, from the LED state: a green
+// play on the effect that is running, a green dot on one paused with the LEDs still
+// lit, and a black dot on every other. effect is the name the LEDs' state knows the
+// row's effect by (shown): a command, 'bed_leds_au', or an effect's name, 'maze'.
+// ledEffectIndicator({ lit: true, level: '128', shown: 'maze', running: true }, 'maze') -> 'playind'
+// ledEffectIndicator({ lit: true, level: '128', shown: 'maze', running: true }, 'noise') -> 'blkind'
+export function ledEffectIndicator(state, effect) {
+  const effectMark = ledEffectMark(state);
+  if (effectMark === LED_EFFECT_NONE) {
+    return indicator(false);
+  }
+  if (state.shown !== effect) {
+    return indicator(false);
+  }
+  return LED_EFFECT_INDICATORS[effectMark];
 }

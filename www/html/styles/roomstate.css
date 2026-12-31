@@ -1,6 +1,6 @@
 /* Automate: device status icons, the small dots in a button's upper right corner
-   (statusIconsTemplate() in utils.js, painted by a status refresher, statusrefresh.js:
-   the room's, roomstate.js, and the Pixels', pixelstatus.js). An icon changes at once
+   (statusIconsTemplate(), painted by a status refresher, both in status.js:
+   the room's, rooms.js, and the Pixels', pixels.js). An icon changes at once
    as its reading lands, and only a player's pulses, while it is starting. */
 
 /* A button's icons, in its upper right corner; a .button is the box they are placed
@@ -85,7 +85,7 @@
   background-color: var(--red-ind);
 }
 
-/* An icon's kind (statusKind, STATUS_ICON_KINDS in utils.js) is made of the two parts
+/* An icon's kind (statusKind, STATUS_ICON_KINDS in status.js) is made of the two parts
    below, each a class:
      playback  plays, blank while off   a player's (the Relax sounds), and the Pixels'
                                         Effects: the play while an effect runs and

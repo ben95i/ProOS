@@ -14,8 +14,8 @@
 // each of its disks open to its SMART data.
 // Loaded on demand by server.js; App.disksWindow while open.
 
-import { apiURL, requestJSON, escapeText, sizeText,
-  fahrenheit, fahrenheitText } from '../core/utils.js';
+import { escapeText, sizeText, fahrenheit, fahrenheitText } from '../core/utils.js';
+import { apiURL, requestJSON } from '../core/api.js';
 import { serverStatusWindow, closeServerWindow, loadStates } from '../core/windows.js';
 
 //// settings ////

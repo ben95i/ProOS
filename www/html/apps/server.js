@@ -7,10 +7,12 @@
 // Backup button the backup wizard, its VMs button the VMs window, its Disks button the
 // Disks window and its Battery button the UPS window.
 
-import { classDisplay, writeFile, reportFileFailure,
-  setDisplayById, registerListeners, gridButtonTemplate, closeButtonTemplate,
-  dropdownButtonTemplate, textBoxTemplate, onDemandModule, apiURL,
-  readEventStream, windowTitleTemplate, setWindowTitle } from '../core/utils.js';
+import { classDisplay, setDisplayById, onDemandModule } from '../core/utils.js';
+import { apiURL, readEventStream } from '../core/api.js';
+import { writeFile, reportFileFailure } from '../core/files.js';
+import { registerListeners, gridButtonTemplate, closeButtonTemplate,
+  dropdownButtonTemplate, textBoxTemplate, windowTitleTemplate,
+  setWindowTitle } from '../core/buttons.js';
 import { removeDropdowns, openDropdown } from '../core/dropdowns.js';
 import { reportError, reportException, reportNotConnected } from '../core/error.js';
 import { LoadGauge, loadGaugeTemplate } from '../core/loadgauge.js';
@@ -133,7 +135,7 @@ export function openServerOptions() {
 }
 
 // Puts every Server window away: closes the options window, an Archive attach or detach
-// running on (its progress is shown again by Archive's Attach or Detach); main.js does
+// running on (its progress is shown again by Archive's Attach or Detach); apt.js does
 // this as it opens the camera.
 export function closeServerWindows() {
   closeServerOptions();

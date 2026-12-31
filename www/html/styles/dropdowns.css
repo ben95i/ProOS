@@ -1,4 +1,4 @@
-/* Automate: dropdown menus (dropdowns.js): containers, rows, indicator dots, setting
+/* Automate: dropdown menus (dropdowns.js): containers, rows, indicator dots,
    switches, sliders. Loads straight after main.css; later sheets override it by
    order, and the order inside matters. */
 
@@ -8,10 +8,6 @@
   .no-hover:hover {
     background-color: transparent !important;
   }
-}
-
-.norm-cursor {
-  cursor: default;
 }
 
 /*
@@ -98,20 +94,6 @@
     color: #fff;
     text-shadow: var(--menu-glow);
   }
-}
-
-/* A settings row: icon and switch in a box inset from the menu's edges, shaped as
-   the colour row. Beats .dd-content a's padding: 8px out and 8px in lines up with
-   other rows. */
-.dd-content a.menu-checkbox {
-  margin: 8px;
-  border-radius: 5px;
-  padding-left: 8px;
-  padding-right: 8px;
-}
-
-.menu-checkbox i {
-  font-size: 22px;
 }
 
 .icon-red {
@@ -256,7 +238,7 @@
   box-sizing: border-box;
 }
 
-/* The icon on a slider's thumb (addThumbIcon() in utils.js): a box the thumb's size,
+/* The icon on a slider's thumb (addThumbIcon() in widgets.js): a box the thumb's size,
    moved with it (--thumb-fraction, 0 at the left end to 1 at the right), with the icon
    in its middle. The * rule in main.css sets the size on every element, so it is set
    here; the colour is the row's or box's own. */

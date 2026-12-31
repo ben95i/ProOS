@@ -1,21 +1,4 @@
-/* Automate: ToggleSwitch: track, handle, lettering, drag state and the menu-checkbox
-   size. */
-
-/* Drops the wrapper's inline paint containment, which clips the handle's shadow;
-   inline needs !important. */
-.menu-checkbox .toggle-switch {
-  contain: layout !important;
-}
-
-/* no ON / OFF lettering at this size */
-.menu-checkbox .toggle-text-on,
-.menu-checkbox .toggle-text-off {
-  display: none;
-}
-
-.menu-checkbox .toggle-handle {
-  padding-top: 0;
-}
+/* Automate: ToggleSwitch: track, handle, lettering and drag state. */
 
 /* Toggle Switches */
 

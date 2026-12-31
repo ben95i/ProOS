@@ -9,7 +9,8 @@ const { execFile, spawn } = require('child_process');
 const path = require('path');
 const util = require('util');
 const execFileAsync = util.promisify(execFile);
-const { registerCommandRoute, queryText } = require('./apiroutes');
+const { registerCommandRoute, queryText, wait, padOctet, serialTaskQueue,
+    callGPIO } = require('./utilities');
 
 const PROCESS_TIMEOUT = 4500;
 const MAX_QUEUE_SIZE = 8;
@@ -65,32 +66,8 @@ let relaxQueue = Promise.resolve();
 // asked for after it ends it.
 let relaxStarting = null;
 
-const fifoQueue = [];
-let isQueueProcessing = false;
-
-async function processQueue() {
-    if (isQueueProcessing) return;
-    isQueueProcessing = true;
-    while (fifoQueue.length > 0) {
-        const { executeTask, resolve, reject } = fifoQueue.shift();
-        try {
-            resolve(await executeTask());
-        } catch (error) {
-            reject(error);
-        }
-    }
-    isQueueProcessing = false;
-}
-
-function enqueueTask(executeTask) {
-    return new Promise((resolve, reject) => {
-        if (fifoQueue.length >= MAX_QUEUE_SIZE) {
-            return reject(new Error("Server busy: serial queue limit reached"));
-        }
-        fifoQueue.push({ executeTask, resolve, reject });
-        processQueue();
-    });
-}
+// The serial lines' queue: one request at a time, at most MAX_QUEUE_SIZE waiting
+const enqueueTask = serialTaskQueue(MAX_QUEUE_SIZE);
 
 function processProgramError(error, separator = ' : ') {
     if (!error) return 'Unknown error occurred';
@@ -121,16 +98,6 @@ async function ztermCom(port, cmd) {
     return enqueueTask(executeTask);
 }
 
-async function callGPIO(pin, state) {
-    try {
-        await fetch(`http://127.0.0.1:8770/gpio?pin=${pin}&state=${state}`, { 
-            signal: AbortSignal.timeout(500) 
-        });
-    } catch (error) {
-        console.error(`GPIO request failed for pin ${pin}: ${error.message}`);
-    }
-}
-
 async function flashLED() {
     if (isLEDflashing) return;
     isLEDflashing = true;
@@ -138,10 +105,6 @@ async function flashLED() {
     await new Promise(resolve => setTimeout(resolve, LED_FLASH_TIME));
     await callGPIO(LED_PIN, "LOW");
     isLEDflashing = false;
-}
-
-function padOctet(value) {
-  return String(value).padStart(3, "0");
 }
 
 function hexToRgb(hex_in) {
@@ -154,11 +117,6 @@ function hexToRgb(hex_in) {
 }
 
 //// relax sounds ////
-
-// Resolves after a time: await wait(500)
-function wait(milliseconds) {
-    return new Promise(resolve => setTimeout(resolve, milliseconds));
-}
 
 // Runs a relax task once every one asked for before it has finished, and answers what
 // it answers, so no two ever overlap: runRelaxTask(() => stopRelaxPlayer())

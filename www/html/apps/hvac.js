@@ -7,13 +7,16 @@
 // resumeHvacRefresh(), called from main.js).
 // openHvacWindow() and closeHvacWindow(); state is on App.hvacWindow while open.
 
-import { registerListeners, gridButtonTemplate, closeButtonTemplate, dropdownButtonTemplate,
-  promptWindow, sendCmd, cleanString, isNumeric, makeElement,
-  requestThrottle, picoReplyError, picoRequestQueue, parsePicoNumber, readPicoLog,
-  setDisplayById, showSpinner, swatchesTemplate, markSwatches, SNAPPED_WINDOW_CLASS,
-  windowTitleTemplate, addThumbIcon, PICO_REFUSED, PICO_NO_REPLY } from '../core/utils.js';
-import { openDropdown, removeDropdowns, beginMenuRequest,
-  menuRequestCurrent, spinnerIds, SLIDER_ICONS } from '../core/dropdowns.js';
+import { cleanString, isNumeric, makeElement, setDisplayById } from '../core/utils.js';
+import { sendCmd, requestThrottle, picoReplyError, picoRequestQueue, parsePicoNumber,
+  readPicoLog, PICO_REFUSED, PICO_NO_REPLY } from '../core/api.js';
+import { registerListeners, gridButtonTemplate, closeButtonTemplate,
+  dropdownButtonTemplate, promptWindow, showSpinner, SNAPPED_WINDOW_CLASS,
+  windowTitleTemplate, spinnerIds } from '../core/buttons.js';
+import { swatchesTemplate, markSwatches, addThumbIcon,
+  SLIDER_ICONS } from '../core/widgets.js';
+import { openDropdown, removeDropdowns,
+  beginMenuRequest, menuRequestCurrent } from '../core/dropdowns.js';
 import { reportNotConnected, reportException } from '../core/error.js';
 
 //// thermostat API ////

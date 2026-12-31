@@ -1,6 +1,6 @@
 //// Automate API - LED Pixels (server) ////
 //
-// The server's LED routes, every one a GET answered as JSON (apiroutes.js). Each
+// The server's LED routes, every one a GET answered as JSON (utilities.js). Each
 // sends to every LED host in opts.json (ledHosts), which answers the same route
 // (rpi/ledparser.js), or reads the hosts:
 //   /api/leds/play/<effect>[?value=]   plays an effect or video (textscroll's settings
@@ -23,7 +23,7 @@
 // The Pis install rpi/ledparser.js over this file, with the same routes for their own
 // pixels. The Shuffle list is the same one the Pis pick from.
 const { LED_HOSTS, LED_SHUFFLE } = require('./options');
-const { registerCommandRoute, queryText, heldReads } = require('./apiroutes');
+const { registerCommandRoute, queryText, heldReads } = require('./utilities');
 const { checkedHostStatus, answeredHostRow, failedHostRow } = require('./ledstatus');
 
 // Every other device call in the API gives up after 3 s as well.
@@ -36,7 +36,7 @@ const STATUS_READ_TIMEOUT = 1500; // in (ms)
 const ANSWER_WAIT = 1500; // in (ms)
 
 // The page reads this prefix as "some hosts did not answer" and shows the message
-// (LED_NO_ANSWER in dropdowns.js). The Pis' own replies never start with it.
+// (LED_NO_ANSWER in pixelsmenu.js). The Pis' own replies never start with it.
 const NO_ANSWER_PREFIX = "No answer from";
 
 // A host's LED routes, below its URL: /api/leds/<route>

@@ -13,13 +13,15 @@
 //   apd                  starts the Pi's hotspot
 // From the hotspot, joining a network is how a new Pi first gets onto the Wi-Fi: the
 // page loses the Pi once it has joined, so the window says where to find it.
-// Loaded on demand by main.js; App.wifiSelector while open. Each status it reads is handed
+// Loaded on demand by topnav.js; App.wifiSelector while open. Each status it reads is handed
 // to the top bar icon (actions.onStatus), so the icon follows what the window shows.
 
+import { makeElement, base64URLSafeEncode } from '../core/utils.js';
+import { readEventStream } from '../core/api.js';
 import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
-  windowTitleTemplate, setWindowTitle, makeElement, showSpinner, readEventStream,
-  base64URLSafeEncode } from '../core/utils.js';
-import { removeDropdowns, spinnerIds } from '../core/dropdowns.js';
+  windowTitleTemplate, setWindowTitle, showSpinner,
+  spinnerIds } from '../core/buttons.js';
+import { removeDropdowns } from '../core/dropdowns.js';
 import { reportError, reportException, showPopup } from '../core/error.js';
 import { parseWifiLine, emptyStatus, readStatusField, wifiCommandURL, readWiFiStatus,
   signalIcon, MODE_CLIENT, MODE_HOTSPOT, MODE_JOINING, MODE_OFF } from './wifistatus.js';

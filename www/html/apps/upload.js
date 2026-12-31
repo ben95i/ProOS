@@ -5,9 +5,11 @@
 // and .destroy() is the teardown. Close and Back leave an upload running. One file and one
 // chunk at a time, in order, so the API can append each as it lands.
 
-import { html, makeElement, onButtons, base64URLSafeEncode, sleep,
-  gridButtonTemplate, closeButtonTemplate, apiURL, windowTitleTemplate,
-  setWindowTitle, sizeText, boundedText } from '../core/utils.js';
+import { html, makeElement, base64URLSafeEncode, sleep, sizeText,
+  boundedText } from '../core/utils.js';
+import { apiURL } from '../core/api.js';
+import { onButtons, gridButtonTemplate, closeButtonTemplate, windowTitleTemplate,
+  setWindowTitle } from '../core/buttons.js';
 import { showPopup, reportException } from '../core/error.js';
 
 const CHUNK_BYTES = 1024 * 1024;

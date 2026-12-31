@@ -5,10 +5,11 @@
 // Refresh under the box; Refresh reads the details again. Loaded on its first use by
 // mainmenu.js: openAboutWindow() opens it, closeAboutWindow() takes it down.
 
-import { apiURL, requestJSON, promptWindow, gridButtonTemplate, closeButtonTemplate,
-  windowTitleTemplate, registerListeners, showSpinner, singleFlight, uptimeText, sizeText,
-  cpuShortName, EVEN_WINDOW_CLASS, TRIMMED_TEXT_CLASS } from '../core/utils.js';
-import { spinnerIds } from '../core/dropdowns.js';
+import { uptimeText, sizeText, cpuShortName } from '../core/utils.js';
+import { apiURL, requestJSON, singleFlight } from '../core/api.js';
+import { promptWindow, gridButtonTemplate, closeButtonTemplate, windowTitleTemplate,
+  registerListeners, showSpinner, EVEN_WINDOW_CLASS, TRIMMED_TEXT_CLASS,
+  spinnerIds } from '../core/buttons.js';
 import { reportError } from '../core/error.js';
 
 const ABOUT_WIN_ID = 'about__prompt';

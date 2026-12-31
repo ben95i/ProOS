@@ -40,7 +40,7 @@
   color: #fff;
 }
 
-/* the window's title (windowTitleTemplate(), utils.js), as on every window; the range
+/* the window's title (windowTitleTemplate(), buttons.js), as on every window; the range
    scanned after its name */
 #lanscan__prompt > .win-title {
   flex-shrink: 0;

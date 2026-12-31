@@ -2,14 +2,15 @@
 // font and speed menus, sent to the LED pixels as the textscroll effect. main.js draws it
 // into the page with textScrollTemplate() and opens it with openTextScroll(). The window
 // is part of the Pixels' status scope, so its Send and Clear have the Pixels buttons'
-// status icons read again soon after (pixelstatus.js).
+// status icons read again soon after (pixels.js).
 // by Ben Provenzano III
 
-import { classDisplay, cleanString, base64URLSafeEncode, registerListeners,
-  gridButtonTemplate, closeButtonTemplate, dropdownButtonTemplate,
-  windowTitleTemplate, setWindowTitle, statusScopeAttribute } from '../core/utils.js';
-import { removeDropdowns, openDropdown, sendLeds } from '../core/dropdowns.js';
-import { PIXELS_STATUS_SCOPE } from './pixelstatus.js';
+import { classDisplay, cleanString, base64URLSafeEncode } from '../core/utils.js';
+import { registerListeners, gridButtonTemplate, closeButtonTemplate,
+  dropdownButtonTemplate, windowTitleTemplate, setWindowTitle } from '../core/buttons.js';
+import { statusScopeAttribute } from '../core/status.js';
+import { removeDropdowns, openDropdown } from '../core/dropdowns.js';
+import { sendLeds, PIXELS_STATUS_SCOPE } from './pixels.js';
 
 // the text scroller's menus: [row id suffix, label, the value a row sets]
 const TEXT_SCROLL_COLORS = [['1', 'Green', '00FF00'], ['2', 'Red', 'FF0000'], ['3', 'Blue', '0000FF'],

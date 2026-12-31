@@ -12,8 +12,9 @@
 // gauge (loadgauge.js) stands alone in the window, its title hidden. Temperatures are read in °C and shown in °F.
 // Loaded on demand by server.js; App.pveStatusWindow while open.
 
-import { apiURL, requestJSON, escapeText, uptimeText,
-  sizeText, cpuShortName, fahrenheitText } from '../core/utils.js';
+import { escapeText, uptimeText, sizeText, cpuShortName,
+  fahrenheitText } from '../core/utils.js';
+import { apiURL, requestJSON } from '../core/api.js';
 import { serverStatusWindow, closeServerWindow, loadStates, toneClass, indicatorMarkup,
   miniBarMarkup as sharedBarMarkup } from '../core/windows.js';
 

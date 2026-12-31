@@ -99,7 +99,7 @@
   text-box: trim-both cap alphabetic;
 }
 
-/* A window's title (windowTitleTemplate(), utils.js): the label centred over its
+/* A window's title (windowTitleTemplate(), buttons.js): the label centred over its
    window, --window-title-gap (main.css) under its capitals; the window's top padding
    is --window-title-top, so the capitals sit as far from every window's edge. */
 .win-title {

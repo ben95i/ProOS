@@ -3,9 +3,10 @@
 // title for a few seconds. Colours reach onColorChange as hex without the "#", throttled
 // while dragging.
 
-import { hexToRgb, rgbToHex, rgbToHexFromStyle, hsvToRgb, rgbToHsv,
-    sendCmd, closeButtonTemplate, windowTitleTemplate, setWindowTitle, requestThrottle } from './utils.js';
-import { DEVICE_COLORS } from './opts.js';
+import { hexToRgb, rgbToHex, rgbToHexFromStyle, hsvToRgb, rgbToHsv } from './utils.js';
+import { sendCmd, requestThrottle } from './api.js';
+import { closeButtonTemplate, windowTitleTemplate, setWindowTitle } from './buttons.js';
+import { DEVICE_COLORS, COLOR_PICKED_MESSAGE_MS } from './opts.js';
 
 const PROMPT_ANCHOR_ID = 'color-popup';
 const TITLE_ID = 'color-popup-title';
@@ -50,10 +51,10 @@ export function openColorPrompt(route, command, title, onColorSent) {
 class ColorPrompt {
 
   static THROTTLE_DELAY_MS = 50;
-  // the title's message for a colour picked, and how long it stands in the title's place
+  // the title's message for a colour picked, which stands in the title's place for
+  // COLOR_PICKED_MESSAGE_MS (opts.js)
   static PICKED_NAME_TEXT = 'color set to ';
   static PICKED_HEX_TEXT = 'color set to hex: ';
-  static PICKED_MESSAGE_MS = 4500;
   // the hex digits in that message
   static HEX_CLASS = 'color-popup-hex';
 
@@ -77,7 +78,7 @@ class ColorPrompt {
     // the wait that puts the title back after a picked colour's message, null with none
     this.titleRestoreTimer = null;
     // sends a colour at most once per THROTTLE_DELAY_MS, the newest always following
-    // (utils.js requestThrottle); a release flushes the one it is holding back
+    // (api.js requestThrottle); a release flushes the one it is holding back
     this.sendColor = requestThrottle(
       hexString => this.onColorChangeCallback(hexString),
       ColorPrompt.THROTTLE_DELAY_MS
@@ -309,7 +310,7 @@ class ColorPrompt {
     this.titleElement.querySelector('span').appendChild(hexElement);
   }
 
-  // Names a picked colour in the title for PICKED_MESSAGE_MS, then puts the title back;
+  // Names a picked colour in the title for COLOR_PICKED_MESSAGE_MS, then puts the title back;
   // a colour picked meanwhile replaces the message and starts the wait over.
   showPickedColor(hexString) {
     this.cancelTitleRestore();
@@ -317,7 +318,7 @@ class ColorPrompt {
     this.titleRestoreTimer = setTimeout(() => {
       this.titleRestoreTimer = null;
       setWindowTitle(this.titleElement, this.promptTitle);
-    }, ColorPrompt.PICKED_MESSAGE_MS);
+    }, COLOR_PICKED_MESSAGE_MS);
   }
 
   // drops the wait that would put the title back

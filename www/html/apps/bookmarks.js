@@ -4,10 +4,14 @@
 // taken only while an edit window is open or a row is moved.
 
 import { html, cleanString, fileRows, boundedText, base64URLSafeEncode,
-  base64URLSafeToStandard, sendCmd, dragGripElement, DragSort, FileLock,
-  readFile, writeFile, sendFileBeacon, searchRowElement, searchTerm,
-  searchMatches, makeElement, singleFlight, reportFileFailure,
-  textBoxTemplate, closeButtonTemplate, windowTitleTemplate } from '../core/utils.js';
+  base64URLSafeToStandard, makeElement } from '../core/utils.js';
+import { sendCmd, singleFlight } from '../core/api.js';
+import { FileLock, readFile, writeFile, sendFileBeacon,
+  reportFileFailure } from '../core/files.js';
+import { textBoxTemplate, closeButtonTemplate,
+  windowTitleTemplate } from '../core/buttons.js';
+import { dragGripElement, DragSort, searchRowElement, searchTerm,
+  searchMatches } from '../core/widgets.js';
 import { showPopup, reportException } from '../core/error.js';
 import { removeDropdowns } from '../core/dropdowns.js';
 

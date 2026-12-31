@@ -1,27 +1,32 @@
 // Automate - bedroom: button grid and what it opens (bed adjustment window, bed
 // lights menu, relax sounds menu, power menus, the amp's volume and inputs).
 
-import { registerListeners, sendCmd, requestThrottle, promptWindow,
-  onButtons, gridButtonTemplate, closeButtonTemplate, windowTitleTemplate,
-  onDemandModule, menuRow } from '../core/utils.js';
-import { ledState, ledsShowColor, LED_STATE_UNKNOWN } from '../core/ledstate.js';
-import { spinnerIds, showRelaxMenu, RELAX_STATUS_ID, openDeviceMenu, ledPowerRows,
-  ledEffectIndicator, menuErrorRow, showInputMenu, removeDropdowns, INPUT_ICONS,
-  COLOR_PICKER_ROW } from '../core/dropdowns.js';
-import { roomGridTemplate, registerRoomGrid } from './roomgrid.js';
+import { onDemandModule } from '../core/utils.js';
+import { sendCmd, requestThrottle, isOfflineReply } from '../core/api.js';
+import { registerListeners, promptWindow, onButtons, gridButtonTemplate,
+  closeButtonTemplate, windowTitleTemplate, spinnerIds } from '../core/buttons.js';
+import { statusIcon, statusIconState, showStatusIcon } from '../core/status.js';
+import { reportException, reportNotConnected } from '../core/error.js';
+import { RELAX_SOUNDS } from '../core/opts.js';
+import { ledState, ledsShowColor, LED_STATE_UNKNOWN, ledPowerRows,
+  ledEffectIndicator } from '../core/leds.js';
+import { removeDropdowns, openDropdown, drawMenu } from '../core/dropdowns.js';
+import { openDeviceMenu, menuErrorRow, showInputMenu,
+  INPUT_ICONS } from '../core/devicemenus.js';
+import { roomGridTemplate, registerRoomGrid } from '../core/rooms.js';
 
 // the colour picker, loaded by its first use
 const loadColorPrompt = onDemandModule(() => import('../core/colorprompt.js'), 'the colour picker');
 
 // The room's API routes (nodeapi/bedrm.js), one per device below /api/bedrm/: the hub's
 // relays and temperature, the bed's motor and the ambient lights, the PC and its display
-// and the amp (on the Bedroom Pi); the relax sounds' routes are in dropdowns.js, with
-// their menu
+// the amp and the relax sounds (both on the Bedroom Pi)
 const ROOM_API_NAME = 'bedrm';
 const HUB_ROUTE = `${ROOM_API_NAME}/hub`;
 const BED_ROUTE = `${ROOM_API_NAME}/bed`;
 const PC_ROUTE = `${ROOM_API_NAME}/pc`;
 const AMP_ROUTE = `${ROOM_API_NAME}/amp`;
+const RELAX_ROUTE = `${ROOM_API_NAME}/relax`;
 
 // The room's config. key names the room on the page; apiName its routes (its status at
 // /api/bedrm/status, its scenes below /api/bedrm/scenes/). The amp counts its volume
@@ -71,17 +76,21 @@ const BEDROOM_INPUTS = [
 // the amp's answer in place of an input while off
 const BEDROOM_AMP_OFF_CODE = 0;
 
-// The ambient lights: bed_leds is the command that reads their state and, with _set,
-// sets their brightness, and names their menu and its button's spinner
+// The ambient lights: bed_leds is the command that reads their state, and names their
+// menu and its button's spinner
 const BED_LEDS_MENU = 'bed_leds';
-// the commands the Ambient menu's Off and Pause rows send (ledPowerRows())
-const BED_LEDS_POWER_COMMANDS = {
-  route: BED_ROUTE,
-  off: 'bed_leds_off',
-  pause: 'bed_leds_pause'
+// the command the Ambient menu's slider sends its level with
+const BED_LEDS_LEVEL_COMMAND = 'bed_leds_set';
+// what a pick of the Ambient menu's Off and of its Pause row does (ledPowerRows())
+const BED_LEDS_POWER_PICKS = {
+  off: () => sendCmd(BED_ROUTE, 'bed_leds_off'),
+  pause: () => sendCmd(BED_ROUTE, 'bed_leds_pause')
 };
-// the Ambient menu's Picker row, which openBedColors() is registered for
+// the Ambient menu's Picker row, which openBedColors() is registered for, and the
+// palette after its label, green while the lights show a colour
 const BED_LEDS_PICKER_ID = 'bed_leds-colorprompt';
+const BED_LEDS_PICKER_ICON = 'fad fa-palette';
+const BED_LEDS_PICKER_ACTIVE_ICON = 'fad fa-palette icon-green';
 
 // The ambient lights' effects in menu order, [command, name]: the command starts the
 // effect, and is what the lights' state names it as while it is the one shown.
@@ -95,20 +104,26 @@ const AMBIENT_EFFECTS = [
   ['bed_leds_sw', 'Sweep']
 ];
 
-// the Picker row's first field, 1 while the lights show a colour (COLOR_PICKER_ROW)
-const AMBIENT_PICKER_ACTIVE = '1';
-const AMBIENT_PICKER_IDLE = '0';
 const BEDROOM_INPUT_MENU = 'brinpmenu';
 const BEDROOM_INPUT_SPINNER = 'ampinp';
+
+// The relax sounds: their menu's id, the device of the room's status that is their
+// player (nodeapi/bedrm.js), whose status icon the Relax button shows, the menu reads
+// and its rows paint, the relax routes' answer when a command worked, and the icon
+// after the label of the menu's Stop row
+const RELAX_MENU = 'relaxmenu';
+const RELAX_STATUS_ID = 'relax';
+const RELAX_OK = 'OK';
+const RELAX_STOP_ICON = 'fad fa-stop icon-red';
 
 // the Bed button's icon, which its window's title repeats
 const BED_ICON = 'fad fa-bed-alt';
 
-// The room's grid, one row per device (roomgrid.js), in grid order. A row's status names
+// The room's grid, one row per device (rooms.js), in grid order. A row's status names
 // the device of the room's status (nodeapi/bedrm.js, bedroomStatus()) whose status icon
 // its button shows. A pick in such a button's menu has the status read again soon, but
-// for the Ambient menu's Picker, which only opens the colour picker (a COLOR_PICKER_ROW,
-// dropdowns.js).
+// for the Ambient menu's Picker, which only opens the colour picker (its row's
+// noStatusRefresh).
 // The Ambient button's status is the ambient lights' LED state, drawn as a play while
 // an effect runs, the green dot while lit with none running and the black dot while off
 // (statusKind 'leds'). The Relax button's is the relax sounds' player, drawn as a play
@@ -136,7 +151,7 @@ const BEDROOM_DEVICES = [
       buttonId: 'btn-dyn-relaxmenu',
       icon: 'fad fa-snooze',
       label: 'Relax',
-      menuId: 'relaxmenu',
+      menuId: RELAX_MENU,
       menuClass: 'dd-button'
     },
     press: () => showRelaxMenu()
@@ -152,11 +167,12 @@ const BEDROOM_DEVICES = [
   { kind: 'sep' },
   { kind: 'volume' },
   { kind: 'sep' },
-  // the bedroom PC with its display
+  // the bedroom PC with its display, whose brightness the slider sets while the PC is on
   {
     kind: 'power',
     route: PC_ROUTE,
     cmd: 'brpc_dual',
+    slider: 'while-on',
     icon: 'fad fa-tv-retro',
     label: 'TV',
     status: 'tv'
@@ -220,34 +236,61 @@ registerListeners({
 });
 
 // The effects' rows, each starting its effect, with the indicator of what the lights do
-// (ledEffectIndicator() in dropdowns.js, shared with the Pixels' Effects menu): a
+// (ledEffectIndicator() in leds.js, shared with the Pixels' Effects menu): a
 // green play on the effect that is running, a green dot on one paused with the lights
 // still lit, and a black dot on every other.
 function ambientEffectRows(state) {
-  let rows = '';
+  const rows = [];
   AMBIENT_EFFECTS.forEach(([effectCommand, effectName]) => {
-    const rowIndicator = ledEffectIndicator(state, effectCommand);
-    rows += menuRow(`cmd~${BED_ROUTE}~${effectCommand}`, rowIndicator, effectName);
+    rows.push({
+      kind: 'item',
+      label: effectName,
+      indicator: ledEffectIndicator(state, effectCommand),
+      send: {
+        route: BED_ROUTE,
+        command: effectCommand
+      }
+    });
   });
   return rows;
 }
 
-// The Ambient menu's rows for an LED state (ledState() in ledstate.js): Off while
+// The Ambient menu's Picker row, its palette green while the lights show a colour. The
+// row takes the id openBedColors() is registered for, so a pick opens the colour
+// picker, and it is left out of the status refresh, as it only opens a window.
+function ambientPickerRow(state) {
+  let paletteIcon = BED_LEDS_PICKER_ICON;
+  if (ledsShowColor(state)) {
+    paletteIcon = BED_LEDS_PICKER_ACTIVE_ICON;
+  }
+  return {
+    kind: 'item',
+    label: 'Picker',
+    id: BED_LEDS_PICKER_ID,
+    endIcon: paletteIcon,
+    noStatusRefresh: true
+  };
+}
+
+// The Ambient menu's rows for an LED state (ledState() in leds.js): Off while
 // the lights are on and Pause while an effect is running (ledPowerRows() in
-// dropdowns.js, shared with the Pixels' Controls menu), the brightness slider, kept
+// leds.js, shared with the Pixels' Controls menu), the brightness slider, kept
 // lit or off, the Picker, its palette green while the lights show a colour, and the
 // effects.
 function ambientMenuRows(state) {
-  let rows = ledPowerRows(state, BED_LEDS_POWER_COMMANDS);
+  const rows = ledPowerRows(state, BED_LEDS_POWER_PICKS);
   if (state.level !== null) {
-    rows += menuRow(`${state.level}~${BED_ROUTE}~${BED_LEDS_MENU}`, 'slider', '');
+    rows.push({
+      kind: 'slider',
+      level: state.level,
+      send: {
+        route: BED_ROUTE,
+        command: BED_LEDS_LEVEL_COMMAND
+      }
+    });
   }
-  let pickerFlag = AMBIENT_PICKER_IDLE;
-  if (ledsShowColor(state)) {
-    pickerFlag = AMBIENT_PICKER_ACTIVE;
-  }
-  rows += menuRow(`${pickerFlag}~${BED_LEDS_PICKER_ID}`, COLOR_PICKER_ROW, 'Picker');
-  rows += ambientEffectRows(state);
+  rows.push(ambientPickerRow(state));
+  rows.push(...ambientEffectRows(state));
   return rows;
 }
 
@@ -266,7 +309,8 @@ function showAmbientMenu() {
     build: (reply) => {
       const state = ledState(reply);
       if (state === null) {
-        return menuErrorRow(BED_LEDS_MENU) + ambientMenuRows(LED_STATE_UNKNOWN);
+        const unknownRows = ambientMenuRows(LED_STATE_UNKNOWN);
+        return [menuErrorRow(), ...unknownRows];
       }
       return ambientMenuRows(state);
     }
@@ -279,6 +323,94 @@ async function openBedColors() {
   if (colorPromptModule) {
     colorPromptModule.openColorPrompt(BED_ROUTE, 'bed_leds_hex_set', 'Bed Lights');
   }
+}
+
+// Sends a relax command and reports any other answer than "OK": Not connected when the
+// Bedroom Pi did not answer, otherwise the Pi's reason (a sound with no file, a player
+// that did not start). What the player does is shown by the Relax button's status icon.
+// sendRelax('play', { sound: 'rain' }); sendRelax('stop')
+async function sendRelax(command, values = '') {
+  const reply = await sendCmd(RELAX_ROUTE, command, values);
+  // null: sendCmd() has reported the failure itself
+  if (reply === null || reply === RELAX_OK) {
+    return;
+  }
+  const what = `sending the relax command ${command}`;
+  if (isOfflineReply(reply)) {
+    reportNotConnected(what, 'No answer from the Bedroom Pi.');
+    return;
+  }
+  reportException(what, String(reply));
+}
+
+// The Relax button's status icon, or null while the bedroom is not on the page
+function relaxStatusIcon() {
+  return statusIcon(RELAX_STATUS_ID);
+}
+
+// Shows what a row asks of the player on the Relax button's status icon the moment it
+// is picked, 'starting' for a play and 'off' for a stop, ahead of the room status, which
+// is read again soon after the pick and shows what the player did:
+// showRelaxPick('starting')
+function showRelaxPick(state) {
+  const icon = relaxStatusIcon();
+  if (icon) {
+    showStatusIcon(icon, state);
+  }
+}
+
+// Is there a sound to stop, by the Relax button's status icon: one playing or starting.
+// With nothing read yet, or an error, the page cannot tell, so it says yes.
+function relaxSoundToStop() {
+  const icon = relaxStatusIcon();
+  if (!icon) {
+    return true;
+  }
+  const iconState = statusIconState(icon);
+  return iconState !== 'off';
+}
+
+// The Relax menu's Stop row, which stops whatever is playing
+function relaxStopRow() {
+  return {
+    kind: 'item',
+    label: 'Stop',
+    endIcon: RELAX_STOP_ICON,
+    onPick: () => {
+      showRelaxPick('off');
+      sendRelax('stop');
+    }
+  };
+}
+
+// One sound's row of the Relax menu, which plays it: relaxSoundRow('rain', 'Rain')
+function relaxSoundRow(sound, soundName) {
+  return {
+    kind: 'item',
+    label: soundName,
+    onPick: () => {
+      showRelaxPick('starting');
+      sendRelax('play', { sound: sound });
+    }
+  };
+}
+
+// Relax: one row per sound in RELAX_SOUNDS (opts.js), which plays it, under a Stop row
+// while there is a sound to stop (relaxSoundToStop()). A pick shows on the Relax
+// button's status icon at once (showRelaxPick()). Nothing is read to draw the menu:
+// what the player does is on that status icon.
+function showRelaxMenu() {
+  if (!openDropdown(RELAX_MENU)) {
+    return;
+  }
+  const rows = [];
+  if (relaxSoundToStop()) {
+    rows.push(relaxStopRow());
+  }
+  RELAX_SOUNDS.forEach(([sound, soundName]) => {
+    rows.push(relaxSoundRow(sound, soundName));
+  });
+  drawMenu(rows, RELAX_MENU);
 }
 
 // Inputs: the amp's inputs, green on the live one

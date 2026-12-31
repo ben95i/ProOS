@@ -29,8 +29,8 @@
 //   500 when the host has not written it within STATUS_WAIT_MS
 
 const path = require('path');
-const { singleFlight } = require('./apiroutes');
-const { STORE_DIR, parseRows, requestHostStatus, registerStatusRoute } = require('./ramdisk');
+const { singleFlight, parseStatusRows } = require('./utilities');
+const { STORE_DIR, requestHostStatus, registerStatusRoute } = require('./ramdisk');
 
 //// settings ////
 
@@ -166,30 +166,39 @@ function parseUps(fields) {
 
 // The status file's rows as { updated, error, ups } (see the top).
 function parseStatus(statusText) {
-    const status = { updated: null, error: null, ups: null };
-    const fieldsByName = new Map();
-    parseRows(statusText, fields => {
-        const rowType = fields[0];
-        if (rowType === 'UPDATED' && fields.length >= 2) {
-            const updated = Number(fields[1]);
-            if (!Number.isNaN(updated)) {
-                status.updated = updated;
-            }
-        }
-        if (rowType === 'ERROR') {
-            status.error = fields.slice(1).join(' ');
-        }
-        if (rowType === 'FIELD' && fields.length >= 3) {
-            const fieldName = fields[1];
-            const fieldValue = fields.slice(2).join(' ');
-            fieldsByName.set(fieldName, fieldValue);
-        }
-    });
+    const reading = { updated: null, error: null, fieldsByName: new Map() };
+    parseStatusRows(statusText, reading, STATUS_ROW_READERS);
+    const status = { updated: reading.updated, error: reading.error, ups: null };
     if (status.error === null) {
-        status.ups = parseUps(fieldsByName);
+        status.ups = parseUps(reading.fieldsByName);
     }
     return status;
 }
+
+// upsstatus.txt's rows, each read into the reading parseStatus() builds the status
+// from (parseStatusRows()): { updated, error, fieldsByName: apcaccess' fields by name }
+const STATUS_ROW_READERS = {
+    UPDATED: (reading, fields) => {
+        if (fields.length < 2) {
+            return;
+        }
+        const updated = Number(fields[1]);
+        if (!Number.isNaN(updated)) {
+            reading.updated = updated;
+        }
+    },
+    ERROR: (reading, fields) => {
+        reading.error = fields.slice(1).join(' ');
+    },
+    FIELD: (reading, fields) => {
+        if (fields.length < 3) {
+            return;
+        }
+        const fieldName = fields[1];
+        const fieldValue = fields.slice(2).join(' ');
+        reading.fieldsByName.set(fieldName, fieldValue);
+    }
+};
 
 //// status ////
 

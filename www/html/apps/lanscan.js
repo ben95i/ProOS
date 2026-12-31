@@ -8,9 +8,10 @@
 // over the MAC on the right; Close, Back and Refresh under it. State is on App.lanScanner
 // while open.
 
-import { makeElement, onButtons, gridButtonTemplate, closeButtonTemplate, showSpinner, apiURL,
-  readEventStream, windowTitleTemplate, setWindowTitle } from '../core/utils.js';
-import { spinnerIds } from '../core/dropdowns.js';
+import { makeElement } from '../core/utils.js';
+import { apiURL, readEventStream } from '../core/api.js';
+import { onButtons, gridButtonTemplate, closeButtonTemplate, showSpinner,
+  windowTitleTemplate, setWindowTitle, spinnerIds } from '../core/buttons.js';
 import { reportError, reportException, reportNotConnected } from '../core/error.js';
 
 // The scan, one JSON event per line:

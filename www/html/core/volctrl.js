@@ -1,13 +1,14 @@
 // Automate - the amp rooms' volume controls: button template and handlers, subwoofer
 // mode, sending a volume command and showing the level in the volume popup.
 
-import { html, sendCmd, cleanString, isNumeric, mapNumber,
-  gridButtonTemplate } from './utils.js';
+import { html, cleanString, isNumeric, mapNumber } from './utils.js';
+import { sendCmd } from './api.js';
+import { gridButtonTemplate } from './buttons.js';
 import { removeOnFade } from './error.js';
+import { VOLUME_POPUP_MS } from './opts.js';
 
 //// volume popup ////
 
-const VOLUME_POPUP_MS = 3000;
 const VOLUME_AMP_OFF = -1;
 const VOLUME_MUTED = 0;
 let volumePopupTimer = null;

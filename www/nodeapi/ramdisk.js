@@ -1,14 +1,17 @@
 //// Automate REST API - the host's RAM disk ////
 //
 // What the routes that work through the Proxmox host's scripts share: the RAM disk they
-// trade files in, the trigger file that starts a host command, and the wait for a status
-// file the host rewrites. The host's file-monitor claims each ram/<command>.txt and runs
-// the command (pve/config/file-monitor.sh, apicmds.sh), which writes its files back into
-// the same RAM disk's store/. Used by backup.js, vms.js, disks.js, ups.js and pvestatus.js:
+// trade files in, the trigger file that starts a host command, the answer to an action
+// started that way, and the wait for a status file the host rewrites. The host's
+// file-monitor claims each ram/<command>.txt and runs the command
+// (pve/config/file-monitor.sh, apicmds.sh), which writes its files back into the same
+// RAM disk's store/. Used by backup.js, vms.js, disks.js, ups.js and pvestatus.js:
 //   const { RAM_DIR, readTextOrNull, triggerCommand } = require('./ramdisk');
+// What reads a status file's rows (parseRows, numberOrNull, textOrNull) is in utilities.js.
 
 const fsPromises = require('fs/promises');
 const path = require('path');
+const { wait } = require('./utilities');
 
 // the host's RAM disk, bind-mounted into the automate LXC. It holds only the trigger
 // files; everything else is in a folder of its own, which file-monitor does not watch:
@@ -36,41 +39,18 @@ async function triggerCommand(command) {
     await fsPromises.writeFile(path.join(RAM_DIR, `${command}.txt`), '');
 }
 
-// a status field as a number, or null when empty: '3600' -> 3600
-function numberOrNull(field) {
-    if (field === undefined || field === '') {
-        return null;
-    }
-    const fieldNumber = Number(field);
-    if (Number.isNaN(fieldNumber)) {
-        return null;
-    }
-    return fieldNumber;
-}
-
-// a status field as text, or null when empty
-function textOrNull(field) {
-    if (field === undefined || field === '') {
-        return null;
-    }
-    return field;
-}
-
-// waits ms milliseconds
-function wait(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-// Calls onRow with each non-empty row's fields: the text's lines, each trimmed (so a
-// CR from a CRLF file goes too) and split on '|'.
-// parseRows('UPDATED|17652\nPOOL|tank|ONLINE\n', fields => { ... })
-function parseRows(text, onRow) {
-    text.split('\n').forEach(line => {
-        const row = line.trim();
-        if (row !== '') {
-            onRow(row.split('|'));
-        }
-    });
+// Starts an action's host command and answers that it started: drops the command's
+// trigger and answers { result: 'started' }, then the details (what the action is, and
+// what it is for), then requested, the epoch ms it was asked for at, which the host's
+// job will not begin before. A caller that has to note the time before the trigger is
+// dropped gives it; a trigger that cannot be dropped throws.
+// startHostAction('bkp_attach', { action: 'attach' })
+// -> { result: 'started', action: 'attach', requested: 1765200000000 }
+// startHostAction('vm_start_105', { action: 'start', id: 105 }, requested)
+// -> { result: 'started', action: 'start', id: 105, requested: 1765200000000 }
+async function startHostAction(command, details, requested = Date.now()) {
+    await triggerCommand(command);
+    return { result: 'started', ...details, requested: requested };
 }
 
 // Asks the host for a new status and answers it once written: drops the command's
@@ -116,10 +96,7 @@ module.exports = {
     LOCKS_DIR,
     readTextOrNull,
     triggerCommand,
-    numberOrNull,
-    textOrNull,
-    wait,
-    parseRows,
+    startHostAction,
     requestHostStatus,
     registerStatusRoute
 };

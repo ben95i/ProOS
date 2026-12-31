@@ -40,9 +40,9 @@
 //   500 when the host has not written it within STATUS_WAIT_MS
 
 const path = require('path');
-const { singleFlight } = require('./apiroutes');
-const { STORE_DIR, numberOrNull, textOrNull, parseRows, requestHostStatus,
-    registerStatusRoute } = require('./ramdisk');
+const { singleFlight, numberOrNull, textOrNull, parseStatusRows,
+    readUpdatedRow } = require('./utilities');
+const { STORE_DIR, requestHostStatus, registerStatusRoute } = require('./ramdisk');
 
 //// settings ////
 
@@ -240,47 +240,65 @@ function parseStatus(statusText) {
         disks: [],
         snapshots: { dataset: null, keep: {}, list: [] }
     };
-    parseRows(statusText, fields => {
-        const rowType = fields[0];
-        if (rowType === 'UPDATED') {
-            status.updated = numberField(fields, 1);
-        }
-        if (rowType === 'POOL' && fields.length >= 14) {
+    return parseStatusRows(statusText, status, STATUS_ROW_READERS);
+}
+
+// diskstatus.txt's rows, each read into the status (parseStatusRows()); a row with
+// fewer fields than its kind has is left out.
+const STATUS_ROW_READERS = {
+    UPDATED: readUpdatedRow,
+    POOL: (status, fields) => {
+        if (fields.length >= 14) {
             status.pools.push(parsePool(fields));
         }
-        if (rowType === 'DEVICE' && fields.length >= 10) {
-            const pool = status.pools.find(statusPool => statusPool.name === fields[1]);
-            if (pool) {
-                pool.devices.push(parseDevice(fields));
-            }
+    },
+    DEVICE: (status, fields) => {
+        if (fields.length < 10) {
+            return;
         }
-        if (rowType === 'DATASET' && fields.length >= 9) {
+        const pool = status.pools.find(statusPool => statusPool.name === fields[1]);
+        if (pool) {
+            pool.devices.push(parseDevice(fields));
+        }
+    },
+    DATASET: (status, fields) => {
+        if (fields.length >= 9) {
             status.datasets.push(parseDataset(fields));
         }
-        if (rowType === 'FS' && fields.length >= 8) {
+    },
+    FS: (status, fields) => {
+        if (fields.length >= 8) {
             status.filesystems.push(parseFilesystem(fields));
         }
-        if (rowType === 'DISK' && fields.length >= 24) {
+    },
+    DISK: (status, fields) => {
+        if (fields.length >= 24) {
             status.disks.push(parseDisk(fields));
         }
-        if (rowType === 'ATTR' && fields.length >= 9) {
-            const disk = status.disks.find(statusDisk => statusDisk.key === fields[1]);
-            if (disk) {
-                disk.attributes.push(parseAttribute(fields));
-            }
+    },
+    ATTR: (status, fields) => {
+        if (fields.length < 9) {
+            return;
         }
-        if (rowType === 'SNAPSET') {
-            status.snapshots.dataset = textField(fields, 1);
+        const disk = status.disks.find(statusDisk => statusDisk.key === fields[1]);
+        if (disk) {
+            disk.attributes.push(parseAttribute(fields));
         }
-        if (rowType === 'SNAPKEEP' && fields.length >= 3) {
+    },
+    SNAPSET: (status, fields) => {
+        status.snapshots.dataset = textField(fields, 1);
+    },
+    SNAPKEEP: (status, fields) => {
+        if (fields.length >= 3) {
             status.snapshots.keep[fields[1]] = numberField(fields, 2);
         }
-        if (rowType === 'SNAP' && fields.length >= 5) {
+    },
+    SNAP: (status, fields) => {
+        if (fields.length >= 5) {
             status.snapshots.list.push(parseSnapshot(fields));
         }
-    });
-    return status;
-}
+    }
+};
 
 //// status ////
 

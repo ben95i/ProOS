@@ -203,7 +203,7 @@ INSTALL_API_DEPENDENCIES() {
   echo "$packageChecksum" > "$hashFile"
 }
 
-## Minifies the site's *.js, main.js and the modules in its core, apps and rooms folders
+## Minifies the site's *.js, main.js and the modules in its core and apps folders
 ## (all but core/opts.js, which stays as written so an installer can rewrite its lines
 ## with sed), and styles/*.css in place, reusing the cached output of
 ## each file unchanged since the last deploy, and prints a table of what it compressed,
@@ -228,7 +228,7 @@ MINIFY_SITE() {
   echo "Compressing website components."
 
   for minFile in "$siteDir"/styles/*.css "$siteDir"/*.js "$siteDir"/core/*.js \
-                 "$siteDir"/apps/*.js "$siteDir"/rooms/*.js; do
+                 "$siteDir"/apps/*.js; do
     [ -e "$minFile" ] || continue
     case "$minFile" in *.min.js|*.min.css|*/"$CSS_COMBINED"|*/opts.js) continue ;; esac
 
@@ -289,7 +289,7 @@ MINIFY_SITE() {
   # Anything still in the backup but no longer in the deploy has been removed:
   # drop its stored source and minified copy, and report the size that went away.
   for oldFile in "$MIN_SRCDIR"/styles/*.css "$MIN_SRCDIR"/*.js "$MIN_SRCDIR"/core/*.js \
-                 "$MIN_SRCDIR"/apps/*.js "$MIN_SRCDIR"/rooms/*.js; do
+                 "$MIN_SRCDIR"/apps/*.js; do
     [ -e "$oldFile" ] || continue
     minName="${oldFile#"$MIN_SRCDIR"/}"
     [ -e "$siteDir/$minName" ] && continue
@@ -382,7 +382,6 @@ if [ -f "$siteDir/index.html" ]; then
   chown -R "$WWW_NAME":"$WWW_GROUP" "$siteDir"/*.js
   chown -R "$WWW_NAME":"$WWW_GROUP" "$siteDir"/core/*.js
   chown -R "$WWW_NAME":"$WWW_GROUP" "$siteDir"/apps/*.js
-  chown -R "$WWW_NAME":"$WWW_GROUP" "$siteDir"/rooms/*.js
 else
   echo "No website in $siteDir, nothing minified."
   installStatus=1

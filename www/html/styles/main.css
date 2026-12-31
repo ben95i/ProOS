@@ -457,7 +457,7 @@ input[type="checkbox"] {
 }
 
 /* A window holding sliders (the bathroom settings, Pixels and thermostat windows,
-   SNAPPED_WINDOW_CLASS in utils.js), centred on whole pixels where the browser can round.
+   SNAPPED_WINDOW_CLASS in buttons.js), centred on whole pixels where the browser can round.
    On a half pixel (an odd window or screen width) a slider's fill, which is its thumb's
    wide box-shadow, can leave a light line along the slider. The top and lift
    (--prompt-top, --prompt-lift) are rounded already. Two classes, so it wins over
@@ -467,7 +467,7 @@ input[type="checkbox"] {
   transform: translate(round(-50%, 1px), var(--prompt-lift));
 }
 
-/* A window whose parts stand evenly (EVEN_WINDOW_CLASS, utils.js: the guest Wi-Fi and
+/* A window whose parts stand evenly (EVEN_WINDOW_CLASS, buttons.js: the guest Wi-Fi and
    About windows): a column of its title and parts, one --window-even-gap
    apart and as far from its edges, so the space over its title's capitals is the space
    under its buttons' walls. */
@@ -665,7 +665,7 @@ input[type="checkbox"] {
   }
 }
 
-/* Light theme colour: MainMenu.apply() sets .theme-light above MainMenu.LIGHT_LUMA.
+/* Light theme colour: MainMenu.apply() sets .theme-light above THEME_LIGHT_LUMA (opts.js).
    Only what is drawn on the theme colour turns over; menus stay on their grey. */
 
 /* Only the text turns black. .red_btn_menu paints its own red, so it stays white. */

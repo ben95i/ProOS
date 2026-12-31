@@ -8,9 +8,10 @@
 // or "bthrXmit: out-of-range value", which the page's settings window reads.
 
 const {
-    DEVICE_ADDRESSES, isNumeric, splitByDelimiter, hasCommand, callPico, callPicoText,
+    DEVICE_ADDRESSES, callPico, callPicoText,
     sendPicoCode, tableDevice, RoomManager, startScene, registerDeviceRoute
 } = require('./rooms');
+const { isNumeric, splitByDelimiter, hasCommand } = require('./utilities');
 
 // this room's routes start /api/bathrm/
 const ROOM_ROUTE = 'bathrm';

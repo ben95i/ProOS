@@ -1,11 +1,11 @@
 // Automate - the list button's menu and the theme colour; its About row opens the About
 // window (about.js). new MainMenu({ isServer }) then .load() applies the saved colour;
-// showMenu() opens the menu. The stars row is a 'chkslider' row drawn by drawMenu(), the
+// showMenu() opens the menu. The stars row is a slider row drawn by drawMenu(), the
 // twinkle rate slider.
 
-import { hexToRgb, onDemandModule } from './utils.js';
+import { onDemandModule, hexToRgb } from './utils.js';
 import { openDropdown, drawMenu } from './dropdowns.js';
-import { THEME_COLORS } from './opts.js';
+import { THEME_COLORS, THEME_DEFAULT_COLOR, THEME_LIGHT_LUMA } from './opts.js';
 
 // the colour picker, loaded by its first use
 const loadColorPrompt = onDemandModule(() => import('./colorprompt.js'), 'the colour picker');
@@ -15,12 +15,11 @@ const loadAbout = onDemandModule(() => import('../apps/about.js'), 'the About wi
 export default class MainMenu {
 
   static STORAGE_KEY = 'main-color';
-  static DEFAULT_COLOR = '#1f2051';
 
   static MENU_ID = 'mainmenu';
 
   // Each model's written rows, icon last; the colour and stars rows go in after About.
-  // Their handlers are registered in main.js.
+  // Their handlers are registered in topnav.js.
   static MENU_HTML = `
     <a id="btn-about">About<i class="fad fa-info"></i></a>
   `;
@@ -29,9 +28,6 @@ export default class MainMenu {
     <a id="btn-about">About<i class="fad fa-info"></i></a>
     <a id="btn-home-pi">Home<i class="fad fa-home"></i></a>
   `;
-
-  // The stars twinkle slider as a file row: its icons ride on the slider's thumb.
-  static STARS_ROW = `stars|chkslider|\n`;
 
   // on the page while the theme colour is light, so its text can turn black
   static LIGHT_CLASS = 'theme-light';
@@ -48,13 +44,10 @@ export default class MainMenu {
   static LUMA_BLUE = 114;
   static LUMA_TOTAL = 1000;
 
-  // Above this brightness (0-255) the text on the theme colour goes black. Raise it to
-  // hold white longer; buttons are --main-trans-35, so they read about a third darker.
-  // black 0, blue 29, navy #1f2051 37, red 76, crimson 106, mid grey 128, orange 148, green 150
-  static LIGHT_LUMA = 135;
-
-  // isServer picks the menu's rows
-  constructor({ isServer }) {
+  // isServer picks the menu's rows; starsSetting is the stars twinkle level the page
+  // keeps, { get(), set(level), icons }, which the stars slider reads and sets
+  constructor({ isServer, starsSetting }) {
+    this.starsSetting = starsSetting;
     // the colour painted while the picker is open; saved when it closes
     this.pending = null;
     if (isServer) {
@@ -70,7 +63,7 @@ export default class MainMenu {
   current() {
     const saved = localStorage.getItem(MainMenu.STORAGE_KEY);
     if (saved === null || saved === '') {
-      return MainMenu.DEFAULT_COLOR;
+      return THEME_DEFAULT_COLOR;
     }
     return saved;
   }
@@ -104,7 +97,7 @@ export default class MainMenu {
     if (!Number.isFinite(luma)) {
       return false; // unreadable value: leave the text as it was
     }
-    return luma > MainMenu.LIGHT_LUMA;
+    return luma > THEME_LIGHT_LUMA;
   }
 
   // The list button: toggles the menu, drawn afresh each time it opens.
@@ -120,7 +113,7 @@ export default class MainMenu {
   // after About. removeDynMenus() takes both back out.
   drawRows(menuElement) {
     menuElement.innerHTML = this.menuTemplate;
-    drawMenu(MainMenu.STARS_ROW, menuElement.id);
+    drawMenu([this.starsRow()], menuElement.id);
     const starsRow = App.dynMenuNodes[0];
     const colorRow = this.colorRow();
     menuElement.querySelector('#btn-about').after(colorRow, starsRow);
@@ -128,6 +121,19 @@ export default class MainMenu {
     // the picker and the About window, so they are usually in by the time a row is pressed
     loadColorPrompt.preload();
     loadAbout.preload();
+  }
+
+  // The stars twinkle slider as a menu row (dropdowns.js), starting at the kept level:
+  // the setting's icons ride on its thumb, each level is saved and applied while it is
+  // dragged, nothing is sent, and a press on it leaves the menu open.
+  starsRow() {
+    return {
+      kind: 'slider',
+      level: this.starsSetting.get(),
+      icons: this.starsSetting.icons,
+      keepMenuOpen: true,
+      onLevel: (level) => this.starsSetting.set(level)
+    };
   }
 
   // The colour row: drawn in the theme colour, and opens the picker.

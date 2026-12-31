@@ -7,7 +7,7 @@
 const { execFile } = require('child_process');
 const util = require('util');
 const { shuffleLeds } = require('./ledparser');
-const { registerCommandRoute, queryText } = require('./apiroutes');
+const { registerCommandRoute, queryText, serialTaskQueue, callGPIO } = require('./utilities');
 
 const execFileAsync = util.promisify(execFile);
 
@@ -23,32 +23,7 @@ const PROCESS_TIMEOUT = 4500;
 const MAX_QUEUE_SIZE = 8;
 
 // The serial line's queue: one request at a time, at most MAX_QUEUE_SIZE waiting
-const fifoQueue = [];
-let isQueueProcessing = false;
-
-async function processQueue() {
-    if (isQueueProcessing) return;
-    isQueueProcessing = true;
-    while (fifoQueue.length > 0) {
-        const { executeTask, resolve, reject } = fifoQueue.shift();
-        try {
-            resolve(await executeTask());
-        } catch (error) {
-            reject(error);
-        }
-    }
-    isQueueProcessing = false;
-}
-
-function enqueueTask(executeTask) {
-    return new Promise((resolve, reject) => {
-        if (fifoQueue.length >= MAX_QUEUE_SIZE) {
-            return reject(new Error("Server busy: serial queue limit reached"));
-        }
-        fifoQueue.push({ executeTask, resolve, reject });
-        processQueue();
-    });
-}
+const enqueueTask = serialTaskQueue(MAX_QUEUE_SIZE);
 
 /**
  * Formats errors thrown by Node.js child_process operations
@@ -83,16 +58,6 @@ async function ztermCom(cmd) {
         }
     };
     return enqueueTask(executeTask);
-}
-
-async function callGPIO(pin, state) {
-    try {
-        await fetch(`http://127.0.0.1:8770/gpio?pin=${pin}&state=${state}`, { 
-            signal: AbortSignal.timeout(500) 
-        });
-    } catch (error) {
-        console.error(`GPIO request failed for pin ${pin}: ${error.message}`);
-    }
 }
 
 let isPcPowerToggling = false;

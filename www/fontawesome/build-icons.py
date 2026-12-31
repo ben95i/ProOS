@@ -40,7 +40,7 @@ KIT_CSS = os.path.join(KIT_DIR, 'css', 'all.min.css')
 OUT_CSS_NAME = os.path.join('styles', 'icons.min.css')
 OUT_FONT_DIR_NAME = 'fonts'
 # the site's folders of modules, read for icon names along with main.js in its root
-MODULE_DIR_NAMES = ('core', 'apps', 'rooms')
+MODULE_DIR_NAMES = ('core', 'apps')
 
 # the kit's font styles: class name -> family, weight and the font built for it
 ICON_STYLES = {

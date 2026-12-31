@@ -19,8 +19,9 @@
 // window closes.
 // Loaded on demand by server.js; App.vmsWindow while open.
 
-import { apiURL, requestJSON, makeElement, uptimeText, onButtons,
-  gridButtonTemplate } from '../core/utils.js';
+import { makeElement, uptimeText } from '../core/utils.js';
+import { apiURL, requestJSON } from '../core/api.js';
+import { onButtons, gridButtonTemplate } from '../core/buttons.js';
 import { serverStatusWindow, closeServerWindow, readStatus, pausePolledWindow,
   resumePolledWindow, loadStates } from '../core/windows.js';
 import { reportError, reportException, showPopup } from '../core/error.js';

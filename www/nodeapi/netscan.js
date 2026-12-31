@@ -9,8 +9,7 @@ const { execFile } = require('child_process');
 const dns = require('dns').promises;
 const net = require('net');
 const util = require('util');
-const { EventBroadcast, beginEventStream } = require('./eventstream');
-const { localPing } = require('./ping');
+const { EventBroadcast, beginEventStream, localPing } = require('./utilities');
 // The hosts every scan lists, up or down: ['ledwall.home', ...]
 const { TRACKED_HOSTS } = require('./options');
 const execFileAsync = util.promisify(execFile);
@@ -265,7 +264,7 @@ function registerNetscanRoutes(app) {
     app.get(ROUTE, (req, res) => {
         beginEventStream(res);
         if (runningScan === null) {
-            // one scan's events and the pages following it (eventstream.js)
+            // one scan's events and the pages following it (utilities.js)
             const scan = new EventBroadcast();
             runningScan = scan;
             runScan(scan)

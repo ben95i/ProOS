@@ -61,7 +61,7 @@
 
 /* The window's title between the two sides, centred on the header's buttons: the
    Lists button's icon, the header buttons' size, before the list's name, both in the
-   header buttons' colour. setWindowTitle() (utils.js) changes the name. */
+   header buttons' colour. setWindowTitle() (buttons.js) changes the name. */
 .list__title {
   display: flex;
   align-items: center;
@@ -137,7 +137,7 @@
   }
 }
 
-/* Shared drag handle (DragSort in utils.js). Here rather than main.css:
+/* Shared drag handle (DragSort in widgets.js). Here rather than main.css:
    .drag-row--active must come after .list__row to win its background. */
 .drag-grip {
   flex-shrink: 0;
@@ -265,7 +265,7 @@ html.theme-light .list__round--on:not(.list__round--del) i {
   overflow-wrap: anywhere;
 }
 
-/* Shared search box (searchRowElement() in utils.js). Everything is set here, type
+/* Shared search box (searchRowElement() in widgets.js). Everything is set here, type
    size included, so both hosts match; a host adds only its chrome. */
 .search-row {
   display: flex;

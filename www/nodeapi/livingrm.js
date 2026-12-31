@@ -13,10 +13,11 @@
 // "lrXmit: out-of-range value", which the page's thermostat window reads.
 
 const {
-    DEVICE_ADDRESSES, isNumeric, splitByDelimiter, callPico, callPicoText,
+    DEVICE_ADDRESSES, callPico, callPicoText,
     sendPicoCode, callPiRoute, tableDevice, pingSwitchedDevice, RoomManager, startScene,
     registerDeviceRoute
 } = require('./rooms');
+const { isNumeric, splitByDelimiter } = require('./utilities');
 const { sendLedCommand } = require('./ledparser');
 
 // this room's routes start /api/livingrm/

@@ -14,7 +14,7 @@
 //
 // new CameraView(name) then .open() / .close() / .toggleFullscreen().
 
-import { apiURL } from '../core/utils.js';
+import { apiURL } from '../core/api.js';
 
 export default class CameraView {
 

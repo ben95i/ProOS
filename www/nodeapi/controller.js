@@ -3,7 +3,7 @@
 ///////////// by Ben Provenzano III /////////////
 /////////////////////////////////////////////////
 //
-// The server's command routes, every one a GET answered as JSON (apiroutes.js):
+// The server's command routes, every one a GET answered as JSON (utilities.js):
 //   /api/<room>/status                 a room's devices, each under the id its button
 //                                      on the page names, and the thermostat:
 //                                      { devices: [{ id, name, value, status }], HVAC }
@@ -26,8 +26,8 @@ const express = require('express');
 const { readFileSync, writeFile } = require('fs');
 const { query } = require('express-validator');
 const { registerCommandRoute, queryText, UnknownCommandError,
-    API_TEXT_PATTERN, badRequest } = require('./apiroutes');
-const { sharedRoomStatus, forgetRoomStatus, hasCommand } = require('./rooms');
+    API_TEXT_PATTERN, badRequest, hasCommand } = require('./utilities');
+const { sharedRoomStatus, forgetRoomStatus } = require('./rooms');
 const { LIVINGRM_ROOM, registerLivingrmRoutes, thermostatState } = require('./livingrm');
 const { BEDRM_ROOM, registerBedrmRoutes } = require('./bedrm');
 const { BATHRM_ROOM, registerBathrmRoutes } = require('./bathrm');

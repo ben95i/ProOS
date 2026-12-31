@@ -3,10 +3,11 @@
 // What the room modules (livingrm.js, bedrm.js, bathrm.js) share: the device
 // addresses, the calls to Pico controllers and to other Automate devices, the room
 // status, and the routes a room's devices are reached on. Imports go downwards only:
-// controller.js -> livingrm.js, bedrm.js, bathrm.js -> rooms.js.
+// controller.js -> livingrm.js, bedrm.js, bathrm.js -> rooms.js -> utilities.js, which
+// holds the helpers any module may need (isNumeric, hasCommand, localPing ...).
 
-const { registerCommandRoute, queryText, heldReads } = require('./apiroutes');
-const { localPing } = require('./ping');
+const { registerCommandRoute, queryText, heldReads, isNumeric, hasCommand,
+    localPing } = require('./utilities');
 const { ledStateFields } = require('./ledstate');
 
 // every device call gives up after this long
@@ -30,37 +31,6 @@ const PICO_PORT = 4000;
 const AUTOMATE_DEVICE_PORT = 80;
 
 //// helpers ////
-
-// True for text that is a whole number: isNumeric('0128') -> true, isNumeric('1.5') -> false
-function isNumeric(value) {
-    if (typeof value !== 'string') {
-        return false;
-    }
-    if (value.trim() === '') {
-        return false;
-    }
-    const number = Number(value);
-    return Number.isInteger(number);
-}
-
-// Splits text at its first delimiter only: splitByDelimiter('a-b-c') -> ['a', 'b-c']
-function splitByDelimiter(text, delimiter = '-') {
-    if (!text) {
-        return ['', ''];
-    }
-    const parts = text.split(delimiter);
-    const before = parts[0] || '';
-    let after = '';
-    if (parts.length > 1) {
-        after = parts.slice(1).join(delimiter);
-    }
-    return [before, after];
-}
-
-// A level as the three digits a transmitter expects: padOctet(7) -> "007"
-function padOctet(value) {
-    return String(value).padStart(3, "0");
-}
 
 // Everything a failed child process can tell, on one line:
 // processProgramError(error) -> "Command failed with code 1 ,signal: NONE : Message: …"
@@ -93,12 +63,6 @@ function processProgramError(error, separator = ' : ') {
         lines.push(`stdout: ${stdout}`);
     }
     return lines.join(separator);
-}
-
-// True when table has its own entry for command (never one from Object's prototype):
-// hasCommand({ volup: '15011' }, 'volup') -> true
-function hasCommand(table, command) {
-    return Object.prototype.hasOwnProperty.call(table, command);
 }
 
 //// device calls ////
@@ -212,7 +176,7 @@ const PC_SLEEPING = 'sleeping';
 
 // How long a PC's state read waits for its ping, in (sec). A PC that is on answers within
 // a few milliseconds, so this is how long one that is off takes to show as off. The on and
-// off commands wait the longer time of ping.js, as they act on the answer.
+// off commands wait the longer time of localPing() (utilities.js), as they act on the answer.
 const PC_STATE_PING_WAIT = "0.35";
 
 // how the calls below word a command that never reached its device
@@ -539,11 +503,7 @@ function registerDeviceRoute(app, room, device, sendCommand) {
 module.exports = {
     PROCESS_TIMEOUT,
     DEVICE_ADDRESSES,
-    isNumeric,
-    splitByDelimiter,
-    padOctet,
     processProgramError,
-    hasCommand,
     callPico,
     callPicoText,
     sendPicoCode,

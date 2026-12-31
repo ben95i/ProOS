@@ -15,10 +15,12 @@
 // 0% (clearResult()). Loaded on demand by server.js; App.backupWizard while open. A job goes
 // on when the window closes, and a window opened later picks it up from its log.
 
-import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate, textBoxTemplate,
-  makeElement, showSpinner, apiURL, requestJSON, windowTitleTemplate, setWindowTitle,
-  sizeText, onDemandModule } from '../core/utils.js';
-import { removeDropdowns, spinnerIds } from '../core/dropdowns.js';
+import { makeElement, sizeText, onDemandModule } from '../core/utils.js';
+import { apiURL, requestJSON } from '../core/api.js';
+import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
+  textBoxTemplate, showSpinner, windowTitleTemplate, setWindowTitle,
+  spinnerIds } from '../core/buttons.js';
+import { removeDropdowns } from '../core/dropdowns.js';
 import { reportError, reportException, showPopup } from '../core/error.js';
 import ToggleSwitch from '../core/switch.js';
 

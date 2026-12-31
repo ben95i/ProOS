@@ -1,12 +1,13 @@
 // Automate - a Pi's network status and its top bar icon. The status is what netmode.sh's
 // wifistatus prints (and wifilist before its scan), read through /api/svrcmd; the Wi-Fi
-// selector (wifisel.js) reads the same lines. WiFiNavIcon, drawn by main.js on a Pi's
+// selector (wifisel.js) reads the same lines. WiFiNavIcon, started by topnav.js on a Pi's
 // page only, shows how the Pi is connected: an Ethernet connector on the wired LAN, or
 // the Wi-Fi signal as one to three bars. It reads the status once as the page loads,
 // and again only when pressed: the Ethernet connector opens a menu saying so, any other
 // icon opens the Wi-Fi selector, whose reads redraw it.
 
-import { apiURL, readEventStream, makeElement, menuRow } from '../core/utils.js';
+import { makeElement } from '../core/utils.js';
+import { apiURL, readEventStream } from '../core/api.js';
 import { openDropdown, drawMenu } from '../core/dropdowns.js';
 
 //// settings ////
@@ -246,7 +247,11 @@ export class WiFiNavIcon {
     if (onEthernet) {
       const shouldFill = openDropdown(this.menuId);
       if (shouldFill) {
-        drawMenu(menuRow(this.menuId, 'noind', ETHERNET_TEXT), this.menuId);
+        const ethernetRow = {
+          kind: 'item',
+          label: ETHERNET_TEXT
+        };
+        drawMenu([ethernetRow], this.menuId);
       }
       return;
     }

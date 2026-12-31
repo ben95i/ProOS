@@ -20,9 +20,9 @@
 // describes itself (its markup, read and draw) and keeps its own drawing to itself.
 // by Ben Provenzano III
 
-import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate,
-  showSpinner, windowTitleTemplate } from './utils.js';
-import { removeDropdowns, spinnerIds } from './dropdowns.js';
+import { promptWindow, onButtons, gridButtonTemplate, closeButtonTemplate, showSpinner,
+  windowTitleTemplate, spinnerIds } from './buttons.js';
+import { removeDropdowns } from './dropdowns.js';
 import { LoadGauge, loadGaugeTemplate } from './loadgauge.js';
 import { reportError } from './error.js';
 

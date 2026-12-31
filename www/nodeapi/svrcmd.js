@@ -41,8 +41,8 @@ const fsPromises = require('fs/promises');
 const path = require('path');
 const { query } = require('express-validator');
 const { runServerCommand } = require('./controller');
-const { API_TEXT_PATTERN, badRequest } = require('./apiroutes');
-const { EventBroadcast, beginEventStream, writeLine } = require('./eventstream');
+const { API_TEXT_PATTERN, badRequest, EventBroadcast, beginEventStream,
+    writeLine, wait } = require('./utilities');
 const { STORE_DIR } = require('./ramdisk');
 
 //// settings ////
@@ -54,7 +54,7 @@ const COMMAND_PATTERN = /^[A-Za-z0-9_]+$/;
 // (the saved state and passfiles share the folder): the Archive's on the server
 // (file-monitor.sh outputRoutes), the Wi-Fi selector's on a Pi (rpi/controller.js)
 const OUTPUT_FILES = ['regions', 'wifilist', 'wifistatus', 'wifijoin', 'apd'];
-// the API's character set for a query value (apiroutes.js); free text comes as
+// the API's character set for a query value (utilities.js); free text comes as
 // URL-safe base64
 const ARG_PATTERN = API_TEXT_PATTERN;
 // how often the output file is read while following a run
@@ -71,11 +71,6 @@ const END_MARK = '@END';
 const activeRuns = new Map();
 
 //// reading a run ////
-
-// Waits a while: await sleep(250)
-function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
 
 // Starts a command as the page's Server window would, and answers what the
 // controller does: "OK" from the server's trigger, the Pi's own answer, or a
@@ -194,7 +189,7 @@ function isMark(fields, mark, command) {
 
 /**
  * One run of a command on its output file, and the pages following it: an
- * EventBroadcast (eventstream.js) whose finish() also frees the output file for
+ * EventBroadcast (utilities.js) whose finish() also frees the output file for
  * its next run. `ended` settles once the run is over, which a request waiting
  * for the file awaits.
  */
@@ -242,7 +237,7 @@ class CommandRun extends EventBroadcast {
         const tail = new OutputTail(outputPath);
         let started = false;
         while (true) {
-            await sleep(POLL_MS);
+            await wait(POLL_MS);
             const { lines, restarted } = await tail.readLines();
             const elapsed = Date.now() - requested;
             if (started && restarted) {

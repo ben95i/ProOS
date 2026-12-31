@@ -3,7 +3,7 @@
 // What the server's and a Pi's LED routes share (ledparser.js, rpi/ledparser.js): the
 // check of a status pixelserver gave, and the rows of the route the page's Pixels
 // buttons read their status icons from (html/apps/pixelstatus.js) and its Pixels menus
-// are drawn from (html/core/dropdowns.js), the same on both:
+// are drawn from (html/apps/pixelsmenu.js), the same on both:
 //   /api/leds/hosts/status   { hosts: [{ name, value, speed, unanswered }] }
 // one row per LED host; a Pi answers itself as the one host. A host that gave its
 // status has its LED state as its value (ledstate.js, lit~level~shown~running, the

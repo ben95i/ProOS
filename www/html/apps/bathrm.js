@@ -1,14 +1,17 @@
 // Automate - bathroom: button grid, the Accent and Ambient buttons' menus, and the Settings
 // window for the lights' motion sensor and their day and night mode.
 
-import { registerListeners, gridButtonTemplate, closeButtonTemplate,
-  cleanString, isNumeric, replyFields, menuRow, indicator, promptWindow, onButtons, picoReplyError,
-  picoRequestQueue, parsePicoNumber, readPicoLog, sleep, setSpinner, addThumbIcon,
-  swatchesTemplate, markSwatches, windowTitleTemplate, setWindowTitle,
-  SETTINGS_WINDOW_CLASS, PICO_REFUSED } from '../core/utils.js';
+import { cleanString, isNumeric, replyFields, indicator, sleep } from '../core/utils.js';
+import { picoReplyError, picoRequestQueue, parsePicoNumber, readPicoLog,
+  PICO_REFUSED } from '../core/api.js';
+import { registerListeners, gridButtonTemplate, closeButtonTemplate, promptWindow,
+  onButtons, setSpinner, windowTitleTemplate, setWindowTitle, SETTINGS_WINDOW_CLASS,
+  spinnerIds } from '../core/buttons.js';
+import { addThumbIcon, swatchesTemplate, markSwatches } from '../core/widgets.js';
 import ToggleSwitch from '../core/switch.js';
-import { openDeviceMenu, inputMenuRows, removeDropdowns, spinnerIds } from '../core/dropdowns.js';
-import { roomGridTemplate, registerRoomGrid } from './roomgrid.js';
+import { removeDropdowns } from '../core/dropdowns.js';
+import { openDeviceMenu, inputMenuRows } from '../core/devicemenus.js';
+import { roomGridTemplate, registerRoomGrid } from '../core/rooms.js';
 
 // The room's config. key names the room on the page; apiName its routes (its status at
 // /api/bathrm/status, its scenes below /api/bathrm/scenes/). No amp, so no volume target.
@@ -26,7 +29,7 @@ export const BATHROOM_CONFIG = {
 const BTHR_ACCENT_MENU = 'bthraccentmenu';
 const BTHR_MAIN_MENU = 'bthrmainmenu';
 
-// The room's grid, one row per device (roomgrid.js), in grid order: the BathroomLight
+// The room's grid, one row per device (rooms.js), in grid order: the BathroomLight
 // Pico's two lights (Accent, and Ambient for the main light) and its Settings window.
 // A row's status names the device of the room's status (nodeapi/bathrm.js,
 // bathroomStatus()) whose status icon its button shows.
@@ -131,16 +134,20 @@ function bathroomModes(light) {
 }
 
 // The row a bathroom menu shows for an unusable answer: black when offline, else red.
-function bathroomErrorRow(menuId, reply) {
+function bathroomErrorRow(reply) {
   let label = bthrReplyError(reply);
   if (label === '') {
     label = 'Error';
   }
   let indicatorType = 'redind';
   if (label === BTHR_OFFLINE) {
-    indicatorType = 'blkind';
+    indicatorType = indicator(false);
   }
-  return menuRow(`${menuId}-error`, indicatorType, label);
+  return {
+    kind: 'item',
+    label: label,
+    indicator: indicatorType
+  };
 }
 
 // A light's mode rows, the mode in force marked: green, but yellow for Keep Off and while
@@ -169,11 +176,18 @@ function showAccentMenu() {
     build: (reply) => {
       const [level, mode, state] = replyFields(reply);
       if (isNumeric(level) !== true || isNumeric(mode) !== true || isNumeric(state) !== true) {
-        return bathroomErrorRow(BTHR_ACCENT_MENU, reply);
+        return [bathroomErrorRow(reply)];
       }
-      const sliderRow = menuRow(`${level}~${BTHR_TARGET}~${BTHR_ACCENT}`, 'slider', '');
+      const sliderRow = {
+        kind: 'slider',
+        level: level,
+        send: {
+          route: BTHR_TARGET,
+          command: `${BTHR_ACCENT}_set`
+        }
+      };
       const modeRows = bathroomModeRows(BTHR_ACCENT, mode, state);
-      return sliderRow + modeRows;
+      return [sliderRow, ...modeRows];
     }
   });
 }
@@ -188,7 +202,7 @@ function showMainMenu() {
     build: (reply) => {
       const [mode, state] = replyFields(reply);
       if (isNumeric(mode) !== true || isNumeric(state) !== true) {
-        return bathroomErrorRow(BTHR_MAIN_MENU, reply);
+        return [bathroomErrorRow(reply)];
       }
       return bathroomModeRows(BTHR_MAIN, mode, state);
     }

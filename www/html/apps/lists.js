@@ -17,12 +17,15 @@
 // blob sits in memory undrawn and is written back untouched. A list added while the encrypted
 // lists are open is one of them.
 
-import { fileRows, boundedText, cleanString, isNumeric, removeWindow,
-  dragGripElement, DragSort, FileLock, readFile, writeFile, sendFileBeacon,
-  html, searchRowElement, searchTerm, searchMatches, makeElement,
-  singleFlight, trackPromise, awaitQuiet, gridButtonTemplate, closeButtonTemplate,
-  textBoxTemplate, windowTitleTemplate, setWindowTitle,
-  reportFileFailure } from '../core/utils.js';
+import { fileRows, boundedText, cleanString, isNumeric, html,
+  makeElement } from '../core/utils.js';
+import { singleFlight, trackPromise, awaitQuiet } from '../core/api.js';
+import { FileLock, readFile, writeFile, sendFileBeacon,
+  reportFileFailure } from '../core/files.js';
+import { removeWindow, gridButtonTemplate, closeButtonTemplate, textBoxTemplate,
+  windowTitleTemplate, setWindowTitle } from '../core/buttons.js';
+import { dragGripElement, DragSort, searchRowElement, searchTerm,
+  searchMatches } from '../core/widgets.js';
 import { showPopup, reportException } from '../core/error.js';
 import { FileCrypt, cryptoReady, isCryptBlob, cryptContext,
   encryptText } from '../core/encrypt.js';

@@ -3,7 +3,7 @@
 // .activate() to bind, .destroy() to unbind and remove. onToggle is handed
 // { host, cmd }, cmd being the command plus 'on' / 'off'.
 
-import { sendCmd } from './utils.js';
+import { sendCmd } from './api.js';
 
 const DRAG_THRESHOLD_PX = 3;
 const HANDLE_HEIGHT_RATIO = 0.85;

@@ -43,9 +43,10 @@
 
 const path = require('path');
 const { param } = require('express-validator');
-const { badRequest, singleFlight } = require('./apiroutes');
-const { STORE_DIR, triggerCommand, numberOrNull, textOrNull, parseRows,
-    requestHostStatus, registerStatusRoute } = require('./ramdisk');
+const { badRequest, singleFlight, numberOrNull, textOrNull, parseStatusRows,
+    readUpdatedRow } = require('./utilities');
+const { STORE_DIR, startHostAction, requestHostStatus,
+    registerStatusRoute } = require('./ramdisk');
 
 //// settings ////
 
@@ -101,36 +102,39 @@ function parseJob(jobFields) {
 //      uptime: 3600, cpus: 2, pveLock: null, job: null }] }
 function parseStatus(statusText) {
     const status = { updated: null, guests: [] };
-    parseRows(statusText, fields => {
-        if (fields[0] === 'UPDATED') {
-            status.updated = numberOrNull(fields[1]);
-        }
-        if (fields[0] === 'GUEST' && fields.length >= 12) {
-            let answered = null;
-            if (fields[7] === '1') {
-                answered = true;
-            }
-            if (fields[7] === '0') {
-                answered = false;
-            }
-            status.guests.push({
-                id: numberOrNull(fields[1]),
-                type: fields[2],
-                name: fields[3],
-                status: fields[4],
-                rebootOnly: fields[5] === 'reboot',
-                viewOnly: fields[5] === 'view',
-                check: fields[6],
-                answered: answered,
-                uptime: numberOrNull(fields[8]),
-                cpus: numberOrNull(fields[9]),
-                pveLock: textOrNull(fields[10]),
-                job: parseJob(fields.slice(11))
-            });
-        }
-    });
-    return status;
+    return parseStatusRows(statusText, status, STATUS_ROW_READERS);
 }
+
+// vmstatus.txt's rows, each read into the status (parseStatusRows())
+const STATUS_ROW_READERS = {
+    UPDATED: readUpdatedRow,
+    GUEST: (status, fields) => {
+        if (fields.length < 12) {
+            return;
+        }
+        let answered = null;
+        if (fields[7] === '1') {
+            answered = true;
+        }
+        if (fields[7] === '0') {
+            answered = false;
+        }
+        status.guests.push({
+            id: numberOrNull(fields[1]),
+            type: fields[2],
+            name: fields[3],
+            status: fields[4],
+            rebootOnly: fields[5] === 'reboot',
+            viewOnly: fields[5] === 'view',
+            check: fields[6],
+            answered: answered,
+            uptime: numberOrNull(fields[8]),
+            cpus: numberOrNull(fields[9]),
+            pveLock: textOrNull(fields[10]),
+            job: parseJob(fields.slice(11))
+        });
+    }
+};
 
 // Asks the host for a new status and answers it once written (its UPDATED at or after
 // the request, so read after it), or throws after STATUS_WAIT_MS. The queued actions the
@@ -229,12 +233,11 @@ async function startAction(action, guestId) {
     const requested = Date.now();
     queuedJobs.set(guestId, { action: action, requested: requested });
     try {
-        await triggerCommand(`vm_${action}_${guestId}`);
+        return await startHostAction(`vm_${action}_${guestId}`, { action: action, id: guestId }, requested);
     } catch (error) {
         queuedJobs.delete(guestId);
         throw error;
     }
-    return { result: 'started', action: action, id: guestId, requested: requested };
 }
 
 //// routes ////

@@ -9,7 +9,8 @@
 // stands in the tiles' place.
 // Loaded on demand by server.js; App.upsWindow while open.
 
-import { apiURL, requestJSON, escapeText, uptimeText } from '../core/utils.js';
+import { escapeText, uptimeText } from '../core/utils.js';
+import { apiURL, requestJSON } from '../core/api.js';
 import { serverStatusWindow, closeServerWindow, loadStates, toneClass, indicatorMark,
   miniBarMarkup } from '../core/windows.js';
 

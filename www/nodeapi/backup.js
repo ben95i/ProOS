@@ -41,9 +41,9 @@ const fsPromises = require('fs/promises');
 const path = require('path');
 const express = require('express');
 const { param, query } = require('express-validator');
-const { badRequest } = require('./apiroutes');
+const { badRequest, numberOrNull, parseStatusRows } = require('./utilities');
 const { RAM_DIR, STORE_DIR, LOCKS_DIR, readTextOrNull, triggerCommand,
-    numberOrNull, parseRows, registerStatusRoute } = require('./ramdisk');
+    startHostAction, registerStatusRoute } = require('./ramdisk');
 
 //// settings ////
 
@@ -98,30 +98,36 @@ async function runningJob() {
 //      free: 1319413953331, size: 3985729650688 }] }
 function parseStatus(statusText) {
     const status = { state: null, updated: null, pools: [] };
-    parseRows(statusText, fields => {
-        if (fields[0] === 'STATE') {
-            status.state = fields[1];
-        }
-        if (fields[0] === 'UPDATED') {
-            status.updated = fields[1];
-        }
-        if (fields[0] === 'POOL' && fields.length >= 4) {
-            let shares = [];
-            if (fields[4]) {
-                shares = fields[4].split(' ').filter(share => share !== '');
-            }
-            status.pools.push({
-                name: fields[1],
-                state: fields[2],
-                lastBackup: fields[3],
-                shares: shares,
-                free: numberOrNull(fields[5]),
-                size: numberOrNull(fields[6])
-            });
-        }
-    });
-    return status;
+    return parseStatusRows(statusText, status, STATUS_ROW_READERS);
 }
+
+// bkpstatus.txt's rows, each read into the status (parseStatusRows()). UPDATED is the
+// host's own date and time, kept as text.
+const STATUS_ROW_READERS = {
+    STATE: (status, fields) => {
+        status.state = fields[1];
+    },
+    UPDATED: (status, fields) => {
+        status.updated = fields[1];
+    },
+    POOL: (status, fields) => {
+        if (fields.length < 4) {
+            return;
+        }
+        let shares = [];
+        if (fields[4]) {
+            shares = fields[4].split(' ').filter(share => share !== '');
+        }
+        status.pools.push({
+            name: fields[1],
+            state: fields[2],
+            lastBackup: fields[3],
+            shares: shares,
+            free: numberOrNull(fields[5]),
+            size: numberOrNull(fields[6])
+        });
+    }
+};
 
 // Writes the passphrase for bkp_attach, readable by its owner only; the job
 // shreds it once read. An old file is removed first, so the mode is always set.
@@ -210,9 +216,7 @@ async function startAction(action, body) {
     if (action === 'attach') {
         await writePassphrase(body);
     }
-    const requested = Date.now();
-    await triggerCommand(actionSpec.command);
-    return { result: 'started', action: action, requested: requested };
+    return startHostAction(actionSpec.command, { action: action });
 }
 
 function registerBackupRoutes(app) {

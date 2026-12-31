@@ -21,11 +21,12 @@
 const { execFile } = require('child_process');
 const util = require('util');
 const {
-    PROCESS_TIMEOUT, DEVICE_ADDRESSES, isNumeric, padOctet, processProgramError, hasCommand,
+    PROCESS_TIMEOUT, DEVICE_ADDRESSES, processProgramError,
     callPiRoute, tableDevice, pingSwitchedDevice, RoomManager, forgetRoomStatus,
     startScene, registerDeviceRoute
 } = require('./rooms');
-const { registerCommandRoute, queryText } = require('./apiroutes');
+const { registerCommandRoute, queryText, isNumeric, padOctet,
+    hasCommand } = require('./utilities');
 const { LED_SHOWN_COLOR, LED_SHOWN_NOTHING, LED_STATE_SEPARATOR, LED_STATE_FIELD_COUNT,
     ledStateText, ledStateFields } = require('./ledstate');
 

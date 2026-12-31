@@ -1,11 +1,13 @@
 // Automate - living room: button grid and the menus behind it (power menus, stereo volume
 // and inputs, More...: subwoofer gain, low cut, volume limiter).
 
-import { isNumeric, menuRow, indicator } from '../core/utils.js';
-import { registerVolumeButtons, sendVolume } from '../core/volctrl.js';
-import { spinnerIds, openDeviceMenu, showInputMenu,
-  menuErrorRow, menuOfflineRow, INPUT_ICONS } from '../core/dropdowns.js';
-import { roomGridTemplate, registerRoomGrid } from './roomgrid.js';
+import { isNumeric, indicator } from '../core/utils.js';
+import { spinnerIds } from '../core/buttons.js';
+import { registerVolumeButtons, sendVolume, subwooferVolumeEnabled, subwooferVolumeMode,
+  SUBWOOFER_CLASS } from '../core/volctrl.js';
+import { openDeviceMenu, showInputMenu, menuErrorRow,
+  menuOfflineRow, INPUT_ICONS } from '../core/devicemenus.js';
+import { roomGridTemplate, registerRoomGrid } from '../core/rooms.js';
 
 // The room's API routes (nodeapi/livingrm.js), one per device below /api/livingrm/
 const ROOM_API_NAME = 'livingrm';
@@ -84,7 +86,7 @@ const HIFI_MORE_MENU = 'hfmoremenu';
 const VOLUME_STEP_DOWN_BUTTON = 'btn-vol-dwnc';
 const VOLUME_STEP_UP_BUTTON = 'btn-vol-upc';
 
-// The room's grid, one row per device (roomgrid.js), in grid order. A row's status names
+// The room's grid, one row per device (rooms.js), in grid order. A row's status names
 // the devices of the room's status (nodeapi/livingrm.js, livingRoomStatus()) whose
 // status icons its button shows: the Floor button has the lamp's and the accent LED's,
 // as the left and right halves of one icon.
@@ -93,6 +95,7 @@ const LIVING_ROOM_DEVICES = [
     kind: 'power',
     route: LAMP_ROUTE,
     cmd: 'wl1_dual',
+    slider: 'always',
     icon: 'fad fa-lamp-floor',
     label: 'Floor',
     status: ['floor-lamp', 'floor-accent']
@@ -199,6 +202,35 @@ function showHiFiAmpInput() {
   });
 }
 
+// The More... menu's Subs Gain row: red while the volume buttons control the
+// subwoofers, and a pick flips that.
+function subsGainRow() {
+  const subwooferMode = subwooferVolumeEnabled(App.currentRoom);
+  const row = {
+    kind: 'item',
+    label: 'Subs Gain',
+    onPick: () => subwooferVolumeMode(App.currentRoom, !subwooferMode)
+  };
+  if (subwooferMode === true) {
+    row.rowClass = SUBWOOFER_CLASS;
+  }
+  return row;
+}
+
+// One of the More... menu's switch rows, green while its setting is on, a pick sending
+// the stereo the command that flips it: hifiSettingRow('Low Cut', 'togglehpf', true)
+function hifiSettingRow(label, command, isOn) {
+  return {
+    kind: 'item',
+    label: label,
+    indicator: indicator(isOn),
+    send: {
+      route: STEREO_ROUTE,
+      command: command
+    }
+  };
+}
+
 // More...: Subs Gain (the volume buttons control the subwoofers), and the low cut and
 // volume limiter, each green while on
 function showHiFiMoreMenu() {
@@ -209,28 +241,31 @@ function showHiFiMoreMenu() {
     build: (reply) => {
       // no reply at all is an error too
       if (typeof reply !== 'string') {
-        return menuErrorRow(HIFI_MORE_MENU);
+        return [menuErrorRow()];
       }
       // one number while off or muted, volLimitState~hpfState while playing
       const replyIsNumber = isNumeric(reply) === true;
       const replyIsStatePair = reply.includes('~');
       if (!replyIsNumber && !replyIsStatePair) {
-        return menuErrorRow(HIFI_MORE_MENU);
+        return [menuErrorRow()];
       }
       const replyCode = Number(reply);
       if (replyCode === HIFI_OFF_CODE) {
-        return menuOfflineRow(HIFI_MORE_MENU);
+        return [menuOfflineRow()];
       }
       if (replyCode === HIFI_MUTED_CODE) {
-        return menuRow(`${HIFI_MORE_MENU}-muted`, 'noind', 'Muted');
+        const mutedRow = {
+          kind: 'item',
+          label: 'Muted'
+        };
+        return [mutedRow];
       }
       const [limiterState, lowCutState] = reply.split("~");
-      const lowCutIndicator = indicator(lowCutState == '1');
-      const limiterIndicator = indicator(limiterState == '1');
-      let rows = menuRow('subs', 'subs', 'Subs Gain');
-      rows += menuRow(`cmd~${STEREO_ROUTE}~togglehpf`, lowCutIndicator, 'Low Cut');
-      rows += menuRow(`cmd~${STEREO_ROUTE}~vlimit`, limiterIndicator, 'vLimiter');
-      return rows;
+      return [
+        subsGainRow(),
+        hifiSettingRow('Low Cut', 'togglehpf', lowCutState == '1'),
+        hifiSettingRow('vLimiter', 'vlimit', limiterState == '1')
+      ];
     }
   });
 }

@@ -2,8 +2,9 @@
 // and blob helpers, the password record beside the file, and FileCrypt, holding one
 // file's key while the window is open.
 
-import { readFile, writeFile, fileRows, isNumeric,
-  base64URLSafeEncode, base64URLSafeToStandard } from './utils.js';
+import { fileRows, isNumeric, base64URLSafeEncode,
+  base64URLSafeToStandard } from './utils.js';
+import { readFile, writeFile } from './files.js';
 
 // One PBKDF2 pass gives 64 bytes: 0..31 the AES-256-GCM key, never sent; 32..63 the
 // verifier, hashed into the password record. A blob is E1.<iv>.<ciphertext+tag> in URL-safe

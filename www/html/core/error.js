@@ -3,14 +3,12 @@
 //   Not connected           no answer, or the proxy could not reach the API
 //   Exception has occurred  an error answer, an unreadable answer, a page error
 
-import { SITE_NAME } from './opts.js';
+import { SITE_NAME, POPUP_MESSAGE_MS, POPUP_ERROR_MS } from './opts.js';
 
 const POPUP_ID = 'msg-popup';
 const POPUP_TEXT_ID = 'msg-text';
 const POPUP_CLASS = 'popup-alert';
 const POPUP_FADE_CLASS = 'fade-out';
-const MESSAGE_MS = 4000;
-const ERROR_MS = 7000;
 const LOG_PREFIX = `[${SITE_NAME}]`;
 
 // longest server answer or command quoted in a popup; the console has it all
@@ -99,7 +97,7 @@ export function showPopup(message, options = {}) {
   } else {
     textBox.innerHTML = message;
   }
-  let duration = MESSAGE_MS;
+  let duration = POPUP_MESSAGE_MS;
   if (options.duration) {
     duration = options.duration;
   }
@@ -221,7 +219,7 @@ function presentError(kind, what, sentence, error) {
   const content = errorPopupContent(kind, sentence, errorRows(what, error));
   showPopup(content, {
     popupClass: kind.popupClass,
-    duration: ERROR_MS
+    duration: POPUP_ERROR_MS
   });
 }
 

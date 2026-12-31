@@ -12,7 +12,7 @@
 
 const os = require('os');
 const fsPromises = require('fs/promises');
-const { singleFlight } = require('./apiroutes');
+const { singleFlight } = require('./utilities');
 
 const ROUTE = '/api/sysinfo';
 // how long the CPU's use is measured over

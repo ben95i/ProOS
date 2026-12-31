@@ -2,7 +2,8 @@
 // new WeatherWidget() then .activate() to draw and poll, .remove() to take it away.
 // The API answers { location, temperature, condition, humidity, timeOfDay }.
 
-import { makeElement, sendCmd } from '../core/utils.js';
+import { makeElement } from '../core/utils.js';
+import { sendCmd } from '../core/api.js';
 import { removeDropdowns } from '../core/dropdowns.js';
 
 // as long as the API keeps a reading (nodeapi/weather.js), so each read is a new one

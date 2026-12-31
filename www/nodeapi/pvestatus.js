@@ -40,9 +40,9 @@
 //   500 when the host has not written it within STATUS_WAIT_MS
 
 const path = require('path');
-const { singleFlight } = require('./apiroutes');
-const { STORE_DIR, requestHostStatus, registerStatusRoute, parseRows,
-    numberOrNull, textOrNull } = require('./ramdisk');
+const { singleFlight, numberOrNull, textOrNull, parseStatusRows,
+    readUpdatedRow } = require('./utilities');
+const { STORE_DIR, requestHostStatus, registerStatusRoute } = require('./ramdisk');
 
 //// settings ////
 
@@ -109,101 +109,97 @@ function parseProcess(fields) {
     };
 }
 
-// One row of the status file into the status (see the top for the rows).
-function parseRow(status, fields) {
-    switch (fields[0]) {
-        case 'UPDATED':
-            status.updated = numberOrNull(fields[1]);
-            break;
-        case 'HOST':
-            status.host = {
-                name: textOrNull(fields[1]),
-                version: textOrNull(fields[2]),
-                kernel: textOrNull(fields[3]),
-                uptime: numberOrNull(fields[4]),
-                booted: numberOrNull(fields[5])
-            };
-            break;
-        case 'LOAD':
-            status.load = [numberOrNull(fields[1]), numberOrNull(fields[2]), numberOrNull(fields[3])];
-            break;
-        case 'CPU':
-            status.cpu = {
-                model: textOrNull(fields[1]),
-                cores: numberOrNull(fields[2]),
-                threads: numberOrNull(fields[3]),
-                mhz: numberOrNull(fields[4]),
-                maxMhz: numberOrNull(fields[5]),
-                busy: numberOrNull(fields[6]),
-                user: numberOrNull(fields[7]),
-                system: numberOrNull(fields[8]),
-                iowait: numberOrNull(fields[9])
-            };
-            break;
-        case 'TEMP': {
-            const value = numberOrNull(fields[3]);
-            if (value !== null && value >= TEMP_LOWEST && value <= TEMP_HIGHEST) {
-                status.temps.push({
-                    chip: textOrNull(fields[1]),
-                    label: textOrNull(fields[2]),
-                    value: value,
-                    high: numberOrNull(fields[4]),
-                    crit: numberOrNull(fields[5])
-                });
-            }
-            break;
+// pvestatus.txt's rows, each read into the status (parseStatusRows(); see the top for
+// the rows).
+const STATUS_ROW_READERS = {
+    UPDATED: readUpdatedRow,
+    HOST: (status, fields) => {
+        status.host = {
+            name: textOrNull(fields[1]),
+            version: textOrNull(fields[2]),
+            kernel: textOrNull(fields[3]),
+            uptime: numberOrNull(fields[4]),
+            booted: numberOrNull(fields[5])
+        };
+    },
+    LOAD: (status, fields) => {
+        status.load = [numberOrNull(fields[1]), numberOrNull(fields[2]), numberOrNull(fields[3])];
+    },
+    CPU: (status, fields) => {
+        status.cpu = {
+            model: textOrNull(fields[1]),
+            cores: numberOrNull(fields[2]),
+            threads: numberOrNull(fields[3]),
+            mhz: numberOrNull(fields[4]),
+            maxMhz: numberOrNull(fields[5]),
+            busy: numberOrNull(fields[6]),
+            user: numberOrNull(fields[7]),
+            system: numberOrNull(fields[8]),
+            iowait: numberOrNull(fields[9])
+        };
+    },
+    TEMP: (status, fields) => {
+        const value = numberOrNull(fields[3]);
+        if (value !== null && value >= TEMP_LOWEST && value <= TEMP_HIGHEST) {
+            status.temps.push({
+                chip: textOrNull(fields[1]),
+                label: textOrNull(fields[2]),
+                value: value,
+                high: numberOrNull(fields[4]),
+                crit: numberOrNull(fields[5])
+            });
         }
-        case 'FAN':
-            status.fans.push({
-                label: textOrNull(fields[1]),
-                name: textOrNull(fields[2]),
-                rpm: numberOrNull(fields[3]),
-                max: numberOrNull(fields[4])
-            });
-            break;
-        case 'MEM':
-            status.memory = parseMemory(fields);
-            break;
-        case 'BOND':
-            status.network.bond = { name: textOrNull(fields[1]), mode: textOrNull(fields[2]), hash: textOrNull(fields[3]) };
-            break;
-        case 'LINK':
-            status.network.links.push({
-                name: textOrNull(fields[1]),
-                up: fields[2] === 'up',
-                speed: numberOrNull(fields[3]),
-                duplex: textOrNull(fields[4]),
-                failures: numberOrNull(fields[5])
-            });
-            break;
-        case 'ADDR':
-            status.network.address = { iface: textOrNull(fields[1]), cidr: textOrNull(fields[2]) };
-            break;
-        case 'GATEWAY':
-            status.network.gateway = textOrNull(fields[1]);
-            break;
-        case 'PUBLIC':
-            status.network.publicIp = textOrNull(fields[1]);
-            break;
-        case 'TRAFFIC':
-            status.network.traffic = {
-                iface: textOrNull(fields[1]),
-                received: numberOrNull(fields[2]),
-                sent: numberOrNull(fields[3]),
-                errors: numberOrNull(fields[4]),
-                dropped: numberOrNull(fields[5])
-            };
-            break;
-        case 'PROC':
-            if (fields[1] === 'cpu' || fields[1] === 'memory') {
-                status.processes[fields[1]].push(parseProcess(fields));
-            }
-            break;
-        case 'PKG':
-            status.packages.push({ name: textOrNull(fields[1]), version: textOrNull(fields[2]) });
-            break;
+    },
+    FAN: (status, fields) => {
+        status.fans.push({
+            label: textOrNull(fields[1]),
+            name: textOrNull(fields[2]),
+            rpm: numberOrNull(fields[3]),
+            max: numberOrNull(fields[4])
+        });
+    },
+    MEM: (status, fields) => {
+        status.memory = parseMemory(fields);
+    },
+    BOND: (status, fields) => {
+        status.network.bond = { name: textOrNull(fields[1]), mode: textOrNull(fields[2]), hash: textOrNull(fields[3]) };
+    },
+    LINK: (status, fields) => {
+        status.network.links.push({
+            name: textOrNull(fields[1]),
+            up: fields[2] === 'up',
+            speed: numberOrNull(fields[3]),
+            duplex: textOrNull(fields[4]),
+            failures: numberOrNull(fields[5])
+        });
+    },
+    ADDR: (status, fields) => {
+        status.network.address = { iface: textOrNull(fields[1]), cidr: textOrNull(fields[2]) };
+    },
+    GATEWAY: (status, fields) => {
+        status.network.gateway = textOrNull(fields[1]);
+    },
+    PUBLIC: (status, fields) => {
+        status.network.publicIp = textOrNull(fields[1]);
+    },
+    TRAFFIC: (status, fields) => {
+        status.network.traffic = {
+            iface: textOrNull(fields[1]),
+            received: numberOrNull(fields[2]),
+            sent: numberOrNull(fields[3]),
+            errors: numberOrNull(fields[4]),
+            dropped: numberOrNull(fields[5])
+        };
+    },
+    PROC: (status, fields) => {
+        if (fields[1] === 'cpu' || fields[1] === 'memory') {
+            status.processes[fields[1]].push(parseProcess(fields));
+        }
+    },
+    PKG: (status, fields) => {
+        status.packages.push({ name: textOrNull(fields[1]), version: textOrNull(fields[2]) });
     }
-}
+};
 
 // The status file's rows as the route's answer (see the top).
 function parseStatus(statusText) {
@@ -219,8 +215,7 @@ function parseStatus(statusText) {
         processes: { cpu: [], memory: [] },
         packages: []
     };
-    parseRows(statusText, fields => parseRow(status, fields));
-    return status;
+    return parseStatusRows(statusText, status, STATUS_ROW_READERS);
 }
 
 //// status ////

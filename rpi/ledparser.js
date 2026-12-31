@@ -1,6 +1,6 @@
 //// Automate API - LED Pixels (Pi) ////
 //
-// A Pi's LED routes, every one a GET answered as JSON (apiroutes.js), passed on to
+// A Pi's LED routes, every one a GET answered as JSON (utilities.js), passed on to
 // pixelserver (rpi/effects/pixelserver.cpp), which runs the effects and the videos,
 // keeps what the pixels show, and holds the brightness and the speed. Its control
 // API is on 127.0.0.1:7892 (controlserver.h). The server sends every LED host the
@@ -23,7 +23,7 @@
 // The effects Shuffle picks from are the same list the server picks from.
 const os = require('os');
 const { LED_SHUFFLE } = require('./options');
-const { registerCommandRoute, queryText } = require('./apiroutes');
+const { registerCommandRoute, queryText } = require('./utilities');
 const { checkedHostStatus, answeredHostRow, failedHostRow } = require('./ledstatus');
 
 const PIXELSERVER_URL = "http://127.0.0.1:7892";

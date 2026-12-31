@@ -16,7 +16,7 @@
 // Local time is epoch + offset, or epoch + nextOffset from nextChange on, so a clock set
 // from one answer changes to and from daylight saving time on the second.
 
-const { registerCommandRoute } = require('./apiroutes');
+const { registerCommandRoute } = require('./utilities');
 
 const ROUTE = '/api/time';
 const MS_PER_SECOND = 1000;

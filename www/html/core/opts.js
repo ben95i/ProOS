@@ -1,6 +1,7 @@
-// Automate - site options: the names and switches a deploy may change, and the page's fixed
-// menu lists, in one file that imports nothing, so any module can read them. www/install.sh
-// leaves it as written, so an installer can rewrite one of its lines with sed.
+// Automate - site options: the names and switches a deploy may change, the timings and
+// theme defaults a person may tune, and the page's fixed menu lists, in one file that
+// imports nothing, so any module can read them. www/install.sh leaves it as written, so an
+// installer can rewrite one of its lines with sed.
 // by Ben Provenzano III
 
 // true on a Pi that drives LED pixels: its page draws the Pixels group and the LED text
@@ -25,6 +26,58 @@ export const EXT_PAGES = {
   media: 'media.home',
   youtube: 'youtube.com'
 };
+
+// how often a status kept on buttons (the room's, the Pixels') is read, in seconds
+// (StatusRefresher, status.js)
+export const REFRESH_INTERVAL = 10;
+
+// The seconds without a click before the page counts as idle: the status refresh and the
+// open windows' polling pause until the next click (main.js).
+export const TIMEOUT_INTERVAL = 60;
+
+// The quick reads after an item is picked in the menu of a button with a status icon,
+// so the icon shows what the pick did as soon as the device has done it: the seconds
+// from the pick to the first read, then from each read landing to the next. After the
+// last, the reads are REFRESH_INTERVAL seconds apart again (status.js).
+export const STATUS_QUICK_REFRESH_DELAYS = [0.5, 1, 5];
+
+// How many status reads in a row must go unanswered (a device its status marks
+// unanswered, or the whole request) before the failure is shown: the first ones are
+// quiet, the icons keeping their last state, and the last turns them red and shows the
+// popup (status.js).
+export const STATUS_READ_ATTEMPTS = 3;
+
+// the seconds from a status read that went unanswered to the one that tries again
+export const STATUS_RETRY_DELAY = 2;
+
+// A dragged slider sends its level at most this often, in ms: the menus' sliders
+// (dropdowns.js) and the Pixels window's (pixels.js).
+export const SLIDER_MS = 80;
+
+// how long the message popup shows a notice, in ms (showPopup(), error.js)
+export const POPUP_MESSAGE_MS = 3000;
+
+// how long the message popup shows a failure, in ms (error.js)
+export const POPUP_ERROR_MS = 5000;
+
+// how long the volume popup shows after a volume press, in ms (volctrl.js)
+export const VOLUME_POPUP_MS = 2300;
+
+// How long the room selector stays on a room before that room's status is read, in ms,
+// so a run of swipes reads only the last room (RoomSwipe, core/rooms.js).
+export const ROOM_REST_MS = 600;
+
+// how long the colour picker's title names a colour just picked, in ms (colorprompt.js)
+export const COLOR_PICKED_MESSAGE_MS = 5000;
+
+// the theme colour until one is picked in the main menu (mainmenu.js)
+export const THEME_DEFAULT_COLOR = '#1f2051';
+
+// Above this brightness (0-255) the text on the theme colour goes black (mainmenu.js).
+// Raise it to hold white longer; buttons are --main-trans-35, so they read about a third
+// darker.
+// black 0, blue 29, navy #1f2051 37, red 76, crimson 106, mid grey 128, orange 148, green 150
+export const THEME_LIGHT_LUMA = 135;
 
 // The Pixels group's Effects menu, in menu order, one [command, name] per effect: the
 // command sent to the LED hosts and the name shown in the menu and the Pixels window.

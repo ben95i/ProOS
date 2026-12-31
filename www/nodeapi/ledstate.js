@@ -1,6 +1,6 @@
 //// Automate API - LED State ////
 //
-// The state of a set of LEDs as the page reads it (html/core/ledstate.js), four
+// The state of a set of LEDs as the page reads it (html/core/leds.js), four
 // fields split by "~":
 //   lit~level~shown~running      "1~233~bed_leds_au~1"
 //   lit      1 while any LED is lit, else 0
