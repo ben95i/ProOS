@@ -108,7 +108,7 @@ sh -c "echo \"www-data ALL=(root) NOPASSWD:/usr/bin/timeout 10 /usr/bin/ddcutil 
 sh -c "echo \"www-data ALL=(root) NOPASSWD:/usr/bin/timeout 10 /usr/bin/ddcutil --skip-ddc-checks --noverify setvcp D6 1\" >> /etc/sudoers.d/www-perms"
 sh -c "echo \"www-data ALL=(root) NOPASSWD:/usr/bin/timeout 10 /usr/bin/ddcutil --noverify setvcp D6 4\" >> /etc/sudoers.d/www-perms"
 ## one rule per brightness level, as sudo-rs (Ubuntu's sudo) takes no wildcards in arguments
-## (level 0 is the display's standby, above)
+## (the backlight's levels start at 1: the API sends no level 0)
 for brightnessLevel in $(seq 1 100); do
   sh -c "echo \"www-data ALL=(root) NOPASSWD:/usr/bin/timeout 10 /usr/bin/ddcutil --noverify setvcp 10 $brightnessLevel\" >> /etc/sudoers.d/www-perms"
 done

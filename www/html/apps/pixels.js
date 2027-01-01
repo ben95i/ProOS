@@ -19,6 +19,7 @@ import { ledHostRows, ledHostReadings, ledStatesTogether, ledStateInSync, ledEff
   LED_HOSTS_ROUTE, LED_HOSTS_STATUS_COMMAND, ledPowerRows,
   ledEffectIndicator } from '../core/leds.js';
 import { removeDropdowns } from '../core/dropdowns.js';
+import { groupLabelTemplate, groupHideListeners } from '../core/groups.js';
 import { openDeviceMenu, menuErrorRow } from '../core/devicemenus.js';
 
 //// the group ////
@@ -43,12 +44,20 @@ export function setPixelsPage({ openTextScroll, offerPixelsWindow, onColorSent }
   };
 }
 
-// The Pixels group, drawn into the main grid by main.js; a status scope of its own, so
-// the Pixels' status paints its buttons' status icons alone (PixelsStateManager).
-// See www/CLAUDE.md, *Pixels*.
-export function pixelsGroupTemplate() {
-  return `<fieldset class="btn-group" ${statusScopeAttribute(PIXELS_STATUS_SCOPE)}>
-      <div class="btn-group-label"><i class="fad fa-stars"></i><span>Pixels</span></div>
+// the group's id, by which the page names it as a group the rooms hide themselves (groups.js)
+export const PIXELS_GROUP_ID = 'pixels-group';
+
+// The Pixels group, drawn into the main grid by main.js, a status scope of its own
+// (PixelsStateManager). hideable true draws its label as a hideable group's, the server page's.
+// See www/CLAUDE.md, *Pixels* and *Hiding groups*.
+export function pixelsGroupTemplate({ hideable }) {
+  return `<fieldset class="btn-group" id="${PIXELS_GROUP_ID}" ${statusScopeAttribute(PIXELS_STATUS_SCOPE)}>
+      ${groupLabelTemplate({
+        groupId: PIXELS_GROUP_ID,
+        hideable: hideable,
+        icon: 'fad fa-stars',
+        label: 'Pixels'
+      })}
       ${gridButtonTemplate({
         buttonId: 'btn-ledcolorprompt',
         icon: 'fad fa-palette',
@@ -79,6 +88,7 @@ export function pixelsGroupTemplate() {
     </fieldset>`;
 }
 registerListeners({
+  ...groupHideListeners(PIXELS_GROUP_ID),
   'btn-ledeffectmenu':  () => showLedEffectMenu({
     openTextScroll: pixelsPage.openTextScroll
   }),

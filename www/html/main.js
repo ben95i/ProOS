@@ -5,7 +5,7 @@
 // by Ben Provenzano III
 
 import { isNumeric } from './core/utils.js';
-import { dispatchRegisteredListener } from './core/buttons.js';
+import { dispatchRegisteredListener, registerListeners } from './core/buttons.js';
 import { SLIDER_ICONS } from './core/widgets.js';
 import { clearVolumePopupTimer } from './core/volctrl.js';
 import { clearPopupTimer, installErrorHandlers } from './core/error.js';
@@ -15,7 +15,8 @@ import { removeDropdowns, destroyActiveSwitches } from './core/dropdowns.js';
 import { topNavTemplate, navDropdownsTemplate, setTopNavPage, startTopNav, loadBookmarks,
   loadWiFiSelector } from './core/topnav.js';
 import { pixelsGroupTemplate, setPixelsPage, loadColorPrompt, closePixelsWindow,
-  PixelsStateManager, PIXELS_STATUS_SCOPE } from './apps/pixels.js';
+  PixelsStateManager, PIXELS_STATUS_SCOPE, PIXELS_GROUP_ID } from './apps/pixels.js';
+import { groupLabelTemplate, groupHideListeners, setGroupsForRoom } from './core/groups.js';
 import { setStatusPickHandler, reportStatusPick,
   statusScopeAttribute } from './core/status.js';
 import { textScrollTemplate, openTextScroll } from './apps/txtscroll.js';
@@ -43,6 +44,15 @@ const ROOM_CONFIGS = {
   [LIVING_ROOM_CONFIG.key]: LIVING_ROOM_CONFIG,
   [BEDROOM_CONFIG.key]: BEDROOM_CONFIG,
   [BATHROOM_CONFIG.key]: BATHROOM_CONFIG
+};
+
+// The groups the rooms hide themselves, each with the keys of the rooms it is hidden in;
+// such a group's state is never kept. See www/CLAUDE.md, *Hiding groups*.
+const GROUP_HIDDEN_ROOMS = {
+  [PIXELS_GROUP_ID]: [
+    BEDROOM_CONFIG.key,
+    BATHROOM_CONFIG.key
+  ]
 };
 
 // The API route of the room on screen, as its module is named: currentRoomRoute() -> 'livingrm'
@@ -374,7 +384,8 @@ function showRoomIdentity(iconId, labelId, config) {
   if (label) label.textContent = config.name;
 }
 
-// draws a room's grid and saves the choice; an unknown room falls back to the first
+// Draws a room's grid, hides or shows the groups the rooms hide themselves, and saves
+// the choice; an unknown room falls back to the first.
 function selectRoom(_mode) {
   if (!ROOM_CONFIGS[_mode]) {
     _mode = Object.keys(ROOM_CONFIGS)[0];
@@ -389,30 +400,42 @@ function selectRoom(_mode) {
   showRoomIdentity(null, 'current-room-label', config);
   showRoomIdentity('room-group-icon', 'room-group-label', config);
   showRoomIdentity('room-onoff-icon', null, config);
+  // after the room's icon is on its group, as a hidden group's top bar icon is its own
+  setGroupsForRoom(_mode, GROUP_HIDDEN_ROOMS);
   App.currentRoom = _mode;
   localStorage.setItem("ctls-mode", _mode);
 }
 
 //// page templates ////
 
+// the room group's id, by which it is hidden and shown again (groups.js)
+const ROOM_GROUP_ID = 'room-group';
+
 // The main grid of the server and a LED Pi: the APT group, the Pixels group and the room
 // group, whose grid selectRoom() draws. The Pixels group and the room group are a status
-// scope each, so each status paints its own buttons' status icons.
+// scope each, and on the server page every group can be hidden (groups.js).
 function mainGridTemplate(f) {
   if (!f.isLedCapable) return '';
   return `
 <div>
   <div class="grid">
     ${f.isServer ? aptGroupTemplate() : ''}
-    ${pixelsGroupTemplate()}
+    ${pixelsGroupTemplate({ hideable: f.isServer })}
     ${f.isServer ? `
-    <fieldset class="btn-group" id="room-group" ${statusScopeAttribute(ROOM_STATUS_SCOPE)}>
-      <div class="btn-group-label"><i id="room-group-icon"></i><span id="room-group-label"></span></div>
+    <fieldset class="btn-group" id="${ROOM_GROUP_ID}" ${statusScopeAttribute(ROOM_STATUS_SCOPE)}>
+      ${groupLabelTemplate({
+        groupId: ROOM_GROUP_ID,
+        hideable: true,
+        iconId: 'room-group-icon',
+        textId: 'room-group-label'
+      })}
       <div id="room-grid-container"></div>
     </fieldset>` : ''}
   </div>
 </div>`;
 }
+
+registerListeners(groupHideListeners(ROOM_GROUP_ID));
 
 //// teardown ////
 

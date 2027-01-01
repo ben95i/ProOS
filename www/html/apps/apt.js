@@ -10,6 +10,7 @@ import { sendCmd, singleFlight } from '../core/api.js';
 import { registerListeners, gridButtonTemplate, closeButtonTemplate,
   dropdownButtonTemplate } from '../core/buttons.js';
 import { removeDropdowns, openDropdown } from '../core/dropdowns.js';
+import { groupLabelTemplate, groupHideListeners } from '../core/groups.js';
 import { EXT_PAGES } from '../core/opts.js';
 import { openServerOptions, closeServerWindows } from './server.js';
 
@@ -57,6 +58,9 @@ function onOffRowsTemplate(onRowId, offRowId) {
     <a id="${offRowId}"> Off<i class="fad fa-toggle-off"></i></a>`;
 }
 
+// the group's id, by which it is hidden and shown again (groups.js)
+const APT_GROUP_ID = 'apt-group';
+
 // The server-only APT group, drawn into the main grid by main.js, its Room button with
 // the first room's icon until main.js draws a room (selectRoom()). The scene buttons
 // (Lights, Room, All Rooms) show no status icon, so each is drawn with statusRefresh.
@@ -65,8 +69,13 @@ export function aptGroupTemplate() {
   return `
 <div>
   <p class="grid-sep"></p>
-  <fieldset class="btn-group">
-  <div class="btn-group-label"><i class="fad fa-home"></i><span>APT</span></div>
+  <fieldset class="btn-group" id="${APT_GROUP_ID}">
+  ${groupLabelTemplate({
+    groupId: APT_GROUP_ID,
+    hideable: true,
+    icon: 'fad fa-home',
+    label: 'APT'
+  })}
   ${dropdownButtonTemplate({
     buttonId: 'btn-menu-lightmenu',
     icon: 'fad fa-lightbulb-on',
@@ -130,6 +139,7 @@ export function aptGroupTemplate() {
 </div>`;
 }
 registerListeners({
+  ...groupHideListeners(APT_GROUP_ID),
   'btn-media-link':     () => GoToExtPage(EXT_PAGES.media),
   'btn-yt-link':        () => GoToExtPage(EXT_PAGES.youtube),
   'btn-lists':          () => showLists(),

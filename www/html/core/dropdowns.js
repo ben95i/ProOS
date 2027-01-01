@@ -216,6 +216,10 @@ const ROW_BUILDERS = {
 // on a row a press of which must not close the menu it sits in (handleClicks() in main.js)
 const KEEP_MENU_OPEN_CLASS = 'nohide';
 
+// on a row that goes with its menu's switch (whileOn), which the switch takes out when
+// it is turned off (removeRowsWhileOn())
+const WHILE_ON_CLASS = 'row-while-on';
+
 // Builds one row of a menu from its row object and answers its element, which rowIndex,
 // the row's place in its menu, names (menu-0). See www/CLAUDE.md, *Dynamic menus*.
 // createListItem({ kind: 'item', label: 'Phono', icon: 'fad fa-turntable' }, 2)
@@ -249,6 +253,9 @@ function createListItem(row, rowIndex) {
   }
   if (row.keepMenuOpen === true) {
     rowElement.classList.add(KEEP_MENU_OPEN_CLASS);
+  }
+  if (row.whileOn === true) {
+    rowElement.classList.add(WHILE_ON_CLASS);
   }
   if (row.noStatusRefresh === true) {
     rowElement.classList.add(STATUS_NO_REFRESH_CLASS);
@@ -304,11 +311,8 @@ const throttledLevelHandler = requestThrottle((onLevel, level) => {
   onLevel(level);
 }, SLIDER_MS);
 
-// on a slider row that goes with its menu's switch (whileOn)
-const SLIDER_WHILE_ON_CLASS = 'slider-while-on';
-
 // The slider rows on the page, [{ element, send, whileOn }], so that a switch turned
-// off can find the sliders of its menu (removeSlidersWhileOn()). Emptied as the drawn
+// off can find the sliders of its menu (removeRowsWhileOn()). Emptied as the drawn
 // rows are taken down (forgetDrawnSliders()).
 let drawnSliders = [];
 
@@ -333,9 +337,6 @@ function buildSliderRow(row, rowElement) {
     handSliderLevel(slider, row.onLevel);
   }
   const isWhileOn = row.whileOn === true;
-  if (isWhileOn) {
-    rowElement.classList.add(SLIDER_WHILE_ON_CLASS);
-  }
   rowElement.appendChild(slider);
   rowElement.classList.add('slider-wide_container');
   rowElement.classList.add('no-hover');
@@ -382,8 +383,8 @@ function handSliderLevel(slider, onLevel) {
 }
 
 // A switch was turned off: drops the level each slider of its menu still has waiting to
-// be sent, and takes the whileOn sliders out of the menu.
-function removeSlidersWhileOn(switchRowElement) {
+// be sent, and takes the whileOn rows, a slider or an item, out of the menu.
+function removeRowsWhileOn(switchRowElement) {
   const menuElement = switchRowElement.parentElement;
   drawnSliders.forEach(drawnSlider => {
     if (drawnSlider.element.parentElement !== menuElement) {
@@ -394,9 +395,10 @@ function removeSlidersWhileOn(switchRowElement) {
     }
     if (drawnSlider.whileOn) {
       throttledSliderSend.cancel();
-      drawnSlider.element.remove();
     }
   });
+  const rowsWhileOn = menuElement.querySelectorAll(`.${WHILE_ON_CLASS}`);
+  rowsWhileOn.forEach(rowElement => rowElement.remove());
 }
 
 // Forgets the slider rows, with a level still waiting for its throttle, as the drawn
@@ -422,7 +424,7 @@ function buildToggleRow(row, rowElement) {
     command: row.send.command,
     onToggle: (payload) => {
       if (payload.cmd === offCommand) {
-        removeSlidersWhileOn(rowElement);
+        removeRowsWhileOn(rowElement);
       }
       toggleSwitchCallback(payload);
       reportStatusPick(rowElement);

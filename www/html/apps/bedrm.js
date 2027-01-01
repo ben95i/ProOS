@@ -159,12 +159,18 @@ const BEDROOM_DEVICES = [
   { kind: 'sep' },
   { kind: 'volume' },
   { kind: 'sep' },
-  // the bedroom PC with its display, whose brightness the slider sets while the PC is on
+  // The bedroom PC with its display: the slider sets its brightness while it is on, and
+  // the Monitor row under it puts the display in standby and turns it on.
   {
     kind: 'power',
     route: PC_ROUTE,
     cmd: 'brpc_dual',
     slider: 'while-on',
+    part: {
+      label: 'Monitor',
+      icon: 'fad fa-desktop',
+      cmd: 'brpc_display'
+    },
     icon: 'fad fa-tv-retro',
     label: 'TV',
     status: 'tv'

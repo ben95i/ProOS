@@ -10,8 +10,8 @@
 //   /api/display/brightness                its backlight level, 1-100: "60", or "0" while
 //                                          it is off or does not answer. A display slow to
 //                                          answer gets the level it was last known at
-//   /api/display/brightness?value=<0-100>  sets its backlight, turning it on when it is
-//                                          off; 0 puts it in standby. Answers the level
+//   /api/display/brightness?value=<1-100>  sets its backlight alone, leaving the display
+//                                          on or in standby as it is. Answers the level
 //                                          sent, "60"
 // A failed command answers 500 with its error, a bad brightness 400.
 //
@@ -42,7 +42,7 @@ const BRIGHTNESS_FEATURE = '10';
 const POWER_ON = '1';
 const POWER_STANDBY = '4';
 
-// a level of 0 is the display off, so the lowest backlight is 1
+// a brightness read answers 0 while the display is off, so the lowest backlight is 1
 const BRIGHTNESS_OFF = 0;
 const BRIGHTNESS_MIN = 1;
 const BRIGHTNESS_MAX = 100;
@@ -224,11 +224,12 @@ function brightnessText(level) {
 // The brightness as last read or asked for, without asking the display:
 // rememberedBrightness() -> "60", "0" while off, or null when not known
 function rememberedBrightness() {
-    if (waitingLevel !== null) {
-        return waitingLevel.level;
-    }
+    // a level that waits its turn does not turn the display on
     if (knownPower === "0") {
         return String(BRIGHTNESS_OFF);
+    }
+    if (waitingLevel !== null) {
+        return waitingLevel.level;
     }
     if (knownPower === "1" && knownLevel !== null) {
         return brightnessText(knownLevel);
@@ -324,17 +325,11 @@ async function setWakingLevel(level) {
     }
 }
 
-// Brings the display to a level, inside a display job: standby for '0', else the
-// backlight, turning on first a display not known to be on. await applyLevel('60')
+// Brings the display's backlight to a level, inside a display job, leaving the display on
+// or in standby as it is (turnDisplayOn() and turnDisplayOff() change that).
+// await applyLevel('60')
 async function applyLevel(level) {
-    if (Number(level) === BRIGHTNESS_OFF) {
-        await sendPowerOff();
-        return;
-    }
     knownLevel = level;
-    if (knownPower !== "1") {
-        await sendPowerOn();
-    }
     if (Date.now() < wakingUntil) {
         await setWakingLevel(level);
         return;
@@ -342,18 +337,24 @@ async function applyLevel(level) {
     await runDdcutil(setArguments(BRIGHTNESS_FEATURE, level));
 }
 
-// Sets the display's brightness from a query value, 0 turning it off and any other level
-// turning it on: await setBrightness('60') -> "60"; throws a BadValueError unless it is a
-// whole number from 0 to 100. To be quick, it answers the level sent without reading it
-// back, though a display may stop at a lower one (in its eco mode); readBrightness() gives
-// the real level. A slow or waking display is not waited for past BRIGHTNESS_ANSWER_MS,
-// and is still brought to the level. A slider sends levels faster than the display takes
-// them, so a level asked for while one waits its turn replaces it, and the display goes
-// straight to the newest.
+// Sets the display's brightness from a query value, which turns the display neither on nor
+// off: await setBrightness('60') -> "60"; throws a BadValueError unless it is a whole
+// number from 1 to 100, so 0 is refused. To be quick, it answers the level sent without
+// reading it back, though a display may stop at a lower one (in its eco mode);
+// readBrightness() gives the real level. A slow or waking display is not waited for past
+// BRIGHTNESS_ANSWER_MS, and is still brought to the level. A slider sends levels faster
+// than the display takes them, so a level asked for while one waits its turn replaces it,
+// and the display goes straight to the newest.
 async function setBrightness(value) {
     const isWholeNumber = typeof value === 'string' && /^[0-9]{1,3}$/.test(value);
-    if (!isWholeNumber || Number(value) > BRIGHTNESS_MAX) {
-        throw new BadValueError(`value must be a whole number from 0 to ${BRIGHTNESS_MAX}`);
+    let isBacklightLevel = false;
+    if (isWholeNumber) {
+        const askedLevel = Number(value);
+        isBacklightLevel = askedLevel >= BRIGHTNESS_MIN && askedLevel <= BRIGHTNESS_MAX;
+    }
+    if (!isBacklightLevel) {
+        const levelRange = `${BRIGHTNESS_MIN} to ${BRIGHTNESS_MAX}`;
+        throw new BadValueError(`value must be a whole number from ${levelRange}`);
     }
     // as a number and back, so '060' is sent as '60'
     const level = String(Number(value));

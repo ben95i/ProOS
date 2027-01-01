@@ -195,11 +195,40 @@ function powerSliderRow(powerMenu, level, whileOn) {
   return row;
 }
 
-// A power menu's rows from the device's answer, its state and, for a menu with a
-// slider, the level after it: the switch while the state is on or off, and the slider
-// the power menu names. No rows when there is nothing to draw.
+// the colour a power menu's part row gives its icon while the part is on (dropdowns.css)
+const PART_ON_ICON_CLASS = 'icon-green';
+
+// The row of a power menu's part, a part of the device that is turned on and off apart
+// from it (the bedroom PC's display): its label, then its icon in an indicator's place.
+// The icon is green while on, a pick sending <part cmd>off, and in its own colours while
+// off, a pick sending <part cmd>on.
+// powerPartRow({ route: 'bedrm/pc', part: { label: 'Monitor', icon: 'fad fa-desktop',
+//   cmd: 'brpc_display' } }, '1')
+function powerPartRow(powerMenu, partState) {
+  const partIsOn = partState == '1';
+  let pickCommand = `${powerMenu.part.cmd}on`;
+  let partIcon = powerMenu.part.icon;
+  if (partIsOn) {
+    pickCommand = `${powerMenu.part.cmd}off`;
+    partIcon = `${powerMenu.part.icon} ${PART_ON_ICON_CLASS}`;
+  }
+  return {
+    kind: 'item',
+    label: powerMenu.part.label,
+    endIcon: partIcon,
+    whileOn: true,
+    send: {
+      route: powerMenu.route,
+      command: pickCommand
+    }
+  };
+}
+
+// A power menu's rows from the fields of the device's answer: the switch while the state
+// is on or off, the slider the menu names, and the part's row while the part's state is.
+// No rows when there is nothing to draw.
 // powerMenuRows({ route: 'livingrm/lamp', cmd: 'wl1_dual', slider: 'always' }, '1', '128')
-function powerMenuRows(powerMenu, state, level) {
+function powerMenuRows(powerMenu, state, level, partState) {
   const rows = [];
   if (state == '1' || state == '0') {
     rows.push({
@@ -215,17 +244,20 @@ function powerMenuRows(powerMenu, state, level) {
     if (isNumeric(level)) {
       rows.push(powerSliderRow(powerMenu, level, true));
     }
-    return rows;
   }
   if (powerMenu.slider === POWER_SLIDER_ALWAYS) {
     rows.push(powerSliderRow(powerMenu, level, false));
+  }
+  const namesPart = powerMenu.part !== undefined;
+  if (namesPart && (partState == '1' || partState == '0')) {
+    rows.push(powerPartRow(powerMenu, partState));
   }
   return rows;
 }
 
 // Opens a device's power menu: asks the power menu's route for the state its cmd reads
-// and draws a switch, a slider or both from the answer, or Waking... / Sleeping... for
-// a PC in between.
+// (state~level~part state, the last two for a menu that names a slider or a part) and
+// draws its rows from the answer, or Waking... / Sleeping... for a PC in between.
 // showPowerMenu({ route: 'livingrm/lamp', cmd: 'wl1_dual', slider: 'always' })
 export function showPowerMenu(powerMenu) {
   openDeviceMenu({
@@ -234,7 +266,8 @@ export function showPowerMenu(powerMenu) {
     target: powerMenu.route,
     cmd: powerMenu.cmd,
     build: (reply) => {
-      const [state, level] = splitByDelimiter(reply, '~');
+      const [state, levels] = splitByDelimiter(reply, '~');
+      const [level, partState] = splitByDelimiter(levels, '~');
       const powerChange = POWER_CHANGE_ROWS[state];
       if (powerChange) {
         const powerChangeRow = {
@@ -247,7 +280,7 @@ export function showPowerMenu(powerMenu) {
       if (isNumeric(state) === false) {
         return [menuErrorRow()];
       }
-      return powerMenuRows(powerMenu, state, level);
+      return powerMenuRows(powerMenu, state, level, partState);
     }
   });
 }

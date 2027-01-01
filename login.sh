@@ -92,12 +92,20 @@ keysLoaded=""
 workFolder=""
 ## the site folder a Pi deploy sends, set by PREPARE_PI_SITE
 siteSource=""
+## "yes" makes a tmux tile wait for a key before it closes, set by HOLD_TILE
+tileHoldOpen="no"
 
 ######## General Helpers ########
 
 ## Exits the script. Unlocked keys stay in the terminal's agent ("login clearkeys" removes them).
 EXIT_PRGM(){
   exit
+}
+
+## Makes a tmux tile wait for a key before it closes. Called where a run ends on output nobody
+## has had the chance to read: an error, a host that is down, an update's or a Pi command's result.
+HOLD_TILE(){
+  tileHoldOpen="yes"
 }
 
 ## Prints the items joined by a separator. Example: JOIN_BY ", " files pve  ->  files, pve
@@ -170,11 +178,11 @@ REMOVE_WORK_FOLDER(){
   workFolder=""
 }
 
-## Runs on every exit through the EXIT trap: removes the work folder, and in a tmux tile
-## (PROOS_TILE=1) waits for a key, so the tile's last lines stay readable before it closes.
+## Runs on every exit through the EXIT trap: removes the work folder. A tmux tile (PROOS_TILE=1)
+## closes by itself as the script ends, unless HOLD_TILE asked it to wait for a key first.
 EXIT_CLEANUP(){
   REMOVE_WORK_FOLDER
-  if [ "$PROOS_TILE" == "1" ]; then
+  if [ "$PROOS_TILE" == "1" ] && [ "$tileHoldOpen" == "yes" ]; then
     read -r -s -n 1 -p "Press any key to close this tile..."
     echo
   fi
@@ -227,10 +235,12 @@ AGENT_ROOT_INIT(){
     fi
     if [ ! -d "$agentDir" ]; then
       echo "Could not create agent folder $agentDir, exiting!"
+      HOLD_TILE
       exit 1
     fi
     if [ -L "$agentDir" ] || [ ! -O "$agentDir" ]; then
       echo "Agent folder $agentDir is not owned by this user, exiting!"
+      HOLD_TILE
       exit 1
     fi
   done
@@ -354,6 +364,7 @@ AGENT_START(){
   if [ "$agentState" -eq 2 ]; then
     echo "Could not start the SSH agent for this terminal, exiting!"
     rm -rf "${sessionDir:?}"
+    HOLD_TILE
     exit 1
   fi
   echo "$SSH_AGENT_PID" > "$sessionDir/pid"
@@ -567,6 +578,7 @@ CHECK_HOST_ONLINE(){
   hostStatus="offline"
   if [ "$exitWhenDown" == "yes" ]; then
     echo "$targetHost's SSH port is unreachable, exiting..."
+    HOLD_TILE
     EXIT_PRGM
   fi
   echo "$targetHost's SSH port is unreachable, skipping."
@@ -620,6 +632,7 @@ WAIT_FOR_HOST(){
     return
   fi
   echo "Host is down, exiting..."
+  HOLD_TILE
   EXIT_PRGM
 }
 
@@ -649,6 +662,8 @@ SSH_LOGIN(){
 ## Updates targetHost's packages: apt update and upgrade on a server, "rpi update" on a Pi.
 UPDATE_HOST(){
   echo "$SPACER Updating $targetHost $SPACER"
+  ## The update's result is the tile's last output, so a tile waits for a key after it
+  HOLD_TILE
   if [ "$hostMode" == "nonpi" ]; then
     REMOTE_RUN "$SERVER_UPDATE_CMD"
   else
@@ -862,6 +877,7 @@ DEPLOY_PI(){
 DEPLOY_SERVER(){
   if [ ! -e "$WORK_DIR" ]; then
     echo "Scratch path not found, exiting!"
+    HOLD_TILE
     EXIT_PRGM
   fi
   mkdir -p "$TEMP_ROOT"
@@ -1183,6 +1199,8 @@ PRGM_INIT(){
       DEPLOY_HOST
     fi
     if [ -n "$CMD" ]; then
+      ## The command's output is all the tile shows, so a tile waits for a key after it
+      HOLD_TILE
       REMOTE_RUN "rpi $CMD"
       EXIT_PRGM
     fi

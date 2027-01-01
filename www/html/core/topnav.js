@@ -12,6 +12,7 @@ import { registerListeners } from './buttons.js';
 import { openDropdown, drawMenu, setPageMenuCloser, beginMenuRequest,
   menuRequestCurrent } from './dropdowns.js';
 import { HOME_PAGE_URL } from './opts.js';
+import { hiddenGroupIconsTemplate } from './groups.js';
 import { RoomSwipe, roomCubeTemplate } from './rooms.js';
 import WeatherWidget from '../apps/weather.js';
 import { WiFiNavIcon } from '../apps/wifistatus.js';
@@ -69,7 +70,7 @@ export function startTopNav({ isServer }) {
 //// the bar ////
 
 // The top bar, drawn into the page by main.js. f: { isServer }, the server page's bar
-// (bookmarks, room selector, weather) or a Pi's (network icon).
+// (bookmarks, room selector, the hidden groups' icons, weather) or a Pi's (network icon).
 export function topNavTemplate(f) {
   return `
 <div class="topnav nohide">
@@ -94,6 +95,7 @@ export function topNavTemplate(f) {
     </a>
   </div>
   <div id="topnav-right">
+    ${hiddenGroupIconsTemplate()}
     <a id="weather_anchor" class="nav-icon">
     </a>
   </div>` : ''}

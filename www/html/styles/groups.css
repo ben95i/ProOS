@@ -18,6 +18,11 @@
   --group-label-gap: 7px;      /* top border to the label's capitals, and
                                   their baseline to the button faces */
   --group-label-indent: 8px;   /* the label, further in than the buttons */
+  /* a hideable group's label, taller and its hide icon larger, for a finger */
+  --group-hide-label-gap: 12px;    /* above and below its capitals */
+  --group-hide-icon-size: 16px;    /* the hide icon */
+  --group-hide-icon-reach: 18px;   /* the press area left of the hide icon */
+  --group-hide-icon-fade: 60%;     /* how see-through the hide icon is */
   /* the fill: this much of --group-fill-color; 0% is see-through */
   --group-fill-color: var(--main-black-50);
   --group-fill-amount: 20%;
@@ -60,8 +65,9 @@
     box-shadow 0.15s ease;
 }
 
-/* the room group's template swaps with the room; its wrapper div is the grid */
-#room-group {
+/* the room group's template swaps with the room; its wrapper div is the grid. Not
+   while it is hidden, as an id's rule would beat .btn-group--hidden. */
+#room-group:not(.btn-group--hidden) {
   display: block;
 }
 
@@ -97,6 +103,53 @@
 /* the text box trimmed to cap top and baseline, so gaps measure to the capitals */
 .btn-group-label span {
   text-box: trim-both cap alphabetic;
+}
+
+/* A hideable group's label (groupLabelTemplate(), groups.js): its title at the left
+   and its hide icon at the right, a press on either hiding the group. Each takes the
+   label's padding as its own, so a press near it counts and one between them does not.
+   The band is taller than a plain label's (--group-hide-label-gap), for a finger. */
+.btn-group-label--hideable {
+  justify-content: space-between;
+  padding: 0;
+}
+
+.btn-group-title,
+.btn-group-hide {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  padding: var(--group-hide-label-gap) var(--group-label-indent);
+  cursor: pointer;
+}
+
+/* the hide icon's press area reaches further left of it than the label's indent */
+.btn-group-hide {
+  padding-left: var(--group-hide-icon-reach);
+}
+
+/* the * rule sizes every element, so the title's own are set as the label's are */
+.btn-group-title > * {
+  font-size: var(--group-label-size);
+}
+
+/* the hide icon: larger than the label's text and mostly see-through, so it stays in
+   the background; it has no height (.btn-group-label i), so the band is the title's */
+.btn-group-label .btn-group-hide i {
+  margin-right: 0;
+  font-size: var(--group-hide-icon-size);
+  color: color-mix(in srgb, var(--main-40-white), transparent var(--group-hide-icon-fade));
+}
+
+/* a hidden group is off the page, its icon in the top bar in its place */
+.btn-group--hidden {
+  display: none;
+}
+
+/* the hidden groups' icons in the top bar (hiddenGroupIconsTemplate()), laid out as
+   the bar's own icons are */
+#nav-hidden-groups {
+  display: contents;
 }
 
 /* A window's title (windowTitleTemplate(), buttons.js): the label centred over its

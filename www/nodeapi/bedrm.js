@@ -229,16 +229,25 @@ async function bedroomHubStatus() {
 //// bedroom PC ////
 
 // The PC's own API (brpc/config/nodeapi/controller.js): its sleep, which puts the display
-// in standby first, turning the display on, and the display's brightness, 1-100 or 0 for
-// off (setting 0 puts it in standby, and any other level turns it on)
+// in standby first, turning the display on and putting it in standby, and the display's
+// brightness, read as 1-100 or 0 while it is in standby, and set as 1-100, which turns it
+// neither on nor off
 const PC_SLEEP_ROUTE = 'pc/sleep';
 const PC_DISPLAY_ON_ROUTE = 'display/power/on';
+const PC_DISPLAY_OFF_ROUTE = 'display/power/off';
 const PC_DISPLAY_BRIGHTNESS_ROUTE = 'display/brightness';
 
-// the page's sliders run 0-255, the display's brightness 0-100
+// the page's sliders run 0-255, the display's brightness 1-100
 const PAGE_LEVEL_MAX = 255;
 const DISPLAY_LEVEL_MIN = 1;
 const DISPLAY_LEVEL_MAX = 100;
+// how many brightness levels the display has above its lowest, which the slider spans
+const DISPLAY_LEVEL_SPAN = DISPLAY_LEVEL_MAX - DISPLAY_LEVEL_MIN;
+// the brightness the PC answers while its display is in standby
+const DISPLAY_STANDBY_LEVEL = 0;
+// the display's field of the PC with its display (readPcAndDisplay())
+const DISPLAY_ON = "1";
+const DISPLAY_STANDBY = "0";
 
 // Asks the bedroom PC to sleep, its display in standby
 async function sleepBedroomPc() {
@@ -278,7 +287,7 @@ async function readDisplayBrightness() {
 // the network (brpc's display-wake.service)
 async function displayIsOn() {
     const brightness = await readDisplayBrightness();
-    return isNumeric(brightness) && Number(brightness) > 0;
+    return isNumeric(brightness) && Number(brightness) > DISPLAY_STANDBY_LEVEL;
 }
 
 // How long the PC and its display may take to wake, and the PC to go to sleep, in (ms)
@@ -302,24 +311,51 @@ const sendPcPowerCommand = pingSwitchedDevice({
     invalid: INVALID_COMMAND
 });
 
-// The PC with its display, "state~level": 1 while the PC is awake, then the display's
-// brightness as the page's level ("1~" when it is not known), "0~" asleep, or "waking" /
-// "sleeping" while the PC changes. See www/CLAUDE.md, *Commands*.
+// The page's 0-255 as the display's 1-100, the bottom of the slider its lowest brightness:
+// displayLevel(153) -> 60; displayLevel(0) -> 1; displayLevel(255) -> 100
+function displayLevel(pageLevel) {
+    const levelFraction = pageLevel / PAGE_LEVEL_MAX;
+    const levelsAboveLowest = Math.round(levelFraction * DISPLAY_LEVEL_SPAN);
+    return DISPLAY_LEVEL_MIN + levelsAboveLowest;
+}
+
+// The display's 1-100 as the page's 0-255, which displayLevel() turns back into it:
+// pageLevelOf(60) -> 152; pageLevelOf(1) -> 0; pageLevelOf(100) -> 255
+function pageLevelOf(brightness) {
+    const levelsAboveLowest = brightness - DISPLAY_LEVEL_MIN;
+    const levelFraction = levelsAboveLowest / DISPLAY_LEVEL_SPAN;
+    return Math.round(levelFraction * PAGE_LEVEL_MAX);
+}
+
+// The PC with its display, "state~level~display": 1 while the PC is awake, then the
+// display's brightness as the page's level and 1 for a display that is on ("1~152~1"),
+// "1~~0" in standby, "1~~" when it is not known, "0~~" asleep, or "waking" / "sleeping"
+// while the PC changes. See www/CLAUDE.md, *Commands*.
 async function readPcAndDisplay() {
     const pcState = await sendPcPowerCommand('brpc');
     if (pcState === "0") {
-        return "0~";
+        return "0~~";
     }
     if (pcState !== "1") {
         return pcState;
     }
     const brightness = await readDisplayBrightness();
     if (!isNumeric(brightness)) {
-        return "1~";
+        return "1~~";
     }
-    const brightnessFraction = Number(brightness) / DISPLAY_LEVEL_MAX;
-    const pageLevel = Math.round(brightnessFraction * PAGE_LEVEL_MAX);
-    return `1~${pageLevel}`;
+    if (Number(brightness) === DISPLAY_STANDBY_LEVEL) {
+        return `1~~${DISPLAY_STANDBY}`;
+    }
+    const pageLevel = pageLevelOf(Number(brightness));
+    return `1~${pageLevel}~${DISPLAY_ON}`;
+}
+
+// Turns the PC's display on, and puts it in standby, the PC staying awake: "1" · "0"
+async function turnDisplayOn() {
+    return await callPiRoute(DEVICE_ADDRESSES.brpc, PC_DISPLAY_ON_ROUTE, null, '');
+}
+async function turnDisplayOff() {
+    return await callPiRoute(DEVICE_ADDRESSES.brpc, PC_DISPLAY_OFF_ROUTE, null, '');
 }
 
 // Turns the PC and its display on: wakes a sleeping PC, which turns its display on itself
@@ -327,25 +363,14 @@ async function readPcAndDisplay() {
 async function turnOnPcAndDisplay() {
     const pcState = await sendPcPowerCommand('brpc');
     if (pcState === "1") {
-        return await callPiRoute(DEVICE_ADDRESSES.brpc, PC_DISPLAY_ON_ROUTE, null, '');
+        return await turnDisplayOn();
     }
     return await sendPcPowerCommand('brpcon');
 }
 
-// The page's 0-255 as the display's 0-100, where only 0 is 0, as 0 turns the display off:
-// displayLevel(153) -> 60; displayLevel(1) -> 1; displayLevel(0) -> 0
-function displayLevel(pageLevel) {
-    if (pageLevel === 0) {
-        return 0;
-    }
-    const levelFraction = pageLevel / PAGE_LEVEL_MAX;
-    const brightness = Math.round(levelFraction * DISPLAY_LEVEL_MAX);
-    return Math.max(brightness, DISPLAY_LEVEL_MIN);
-}
-
 // Sets the display's brightness from the page's 0-255: setPcBrightness('153') -> "60".
-// 0 turns the display off, leaving the PC awake, and any other level turns it on: brpc
-// does both.
+// It turns the display neither on nor off (brpc_displayon and brpc_displayoff do), and
+// the bottom of the slider is the display's lowest brightness.
 async function setPcBrightness(value) {
     if (!isNumeric(value)) {
         return "brXmit: non-numeric value";
@@ -358,9 +383,10 @@ async function setPcBrightness(value) {
     return await callPiRoute(DEVICE_ADDRESSES.brpc, PC_DISPLAY_BRIGHTNESS_ROUTE, { value: brightness }, '');
 }
 
-// PC commands: brpc_dual is the PC with its display (the page's TV menu), and any other
-// command the PC's power alone (sendPcPowerCommand).
-// sendPcCommand('brpc_dual') -> "1~153"; sendPcCommand('brpc_dual_set', '153') -> "60"
+// PC commands: brpc_dual is the PC with its display (the page's TV menu), brpc_display
+// the display alone, on or in standby, and any other command the PC's power alone
+// (sendPcPowerCommand).
+// sendPcCommand('brpc_dual') -> "1~152~1"; sendPcCommand('brpc_dual_set', '153') -> "60"
 async function sendPcCommand(command, value = '') {
     switch (command) {
         case 'brpc_dual':
@@ -371,6 +397,10 @@ async function sendPcCommand(command, value = '') {
             return await sendPcPowerCommand('brpcoff');
         case 'brpc_dual_set':
             return await setPcBrightness(value);
+        case 'brpc_displayon':
+            return await turnDisplayOn();
+        case 'brpc_displayoff':
+            return await turnDisplayOff();
         default:
             return await sendPcPowerCommand(command);
     }
