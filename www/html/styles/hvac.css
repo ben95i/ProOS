@@ -41,9 +41,7 @@
      below, to the nearest whole pixel (58.5 - 9 = 49.5 -> 50) */
   --hvac-reading-drop: round(calc(1.5 * var(--hvac-reading-height) - var(--hvac-tube-border)), 1px);
   /* the panels' own spacing, the same gap as everything else in here */
-  --group-clear: var(--hvac-gap);
   --group-gap: var(--hvac-gap);
-  --group-label-gap: var(--hvac-gap);
   /* centred on whole pixels by .prompt_win--snapped (main.css), for its backlight slider */
   height: var(--hvac-window-height);
   display: grid;
@@ -87,19 +85,25 @@
   box-shadow: none;
 }
 
-/* labels centred; the text gives back letter-spacing's trailing space */
+/* labels centred, the gap above them alone; the text gives back letter-spacing's
+   trailing space */
 #temp__prompt .btn-group-label {
   justify-content: center;
-  padding-bottom: 0;
-  padding-left: 0;
+  padding: var(--hvac-gap) 0 0;
+}
+
+/* the panels' labels are the size of a window's title (--window-title-size, main.css) */
+#temp__prompt .btn-group-label,
+#temp__prompt .btn-group-label > * {
+  font-size: var(--window-title-size);
 }
 
 #temp__prompt .btn-group-label span {
   margin-right: -0.2em;
 }
 
-/* A label's text is trimmed to its capitals, 8.42px tall at 12px; held to the nearest
-   whole pixel so nothing under a label sits on a fraction. */
+/* A label's text is trimmed to its capitals, a fraction of a pixel tall; held to the
+   nearest whole pixel so nothing under a label sits on a fraction. */
 #temp__prompt .btn-group-label > span,
 #temp__prompt .hvac__view .button__text > span {
   height: round(1cap, 1px);
@@ -120,7 +124,7 @@
 #temp_therm_grid {
   display: flex;
   justify-content: space-evenly;
-  margin: 0 calc(-1 * var(--group-clear));
+  margin: 0 calc(-1 * var(--group-gap));
   align-items: stretch;
   padding-bottom: max(var(--hvac-bulb-drop), var(--hvac-reading-drop));
 }
@@ -546,7 +550,7 @@ html.theme-light .thermometer .temperature:before {
 
 .hvac__view .button__text i,
 .hvac__view .button__text span {
-  font-size: var(--group-label-size);
+  font-size: var(--window-title-size);
 }
 
 /* the menu under the title: capitals in the title only */

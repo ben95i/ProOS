@@ -1,5 +1,5 @@
 // Automate - animated stars background. The still field is two tiles of stars, each
-// drawn once into a PNG and repeated over the page, and over it a few stars twinkle or,
+// drawn once into a PNG and laid over the page in rows, and over it a few stars twinkle or,
 // in the slider's warp zone, fly outward from the centre. Each moving star is a dot run
 // by one compositor animation at a time, so nothing here runs per frame and no canvas
 // stays on the page. Every run is timed to end on a shared beat (LAUNCH_BEAT_MS), so the
@@ -11,25 +11,39 @@ import { logError } from './error.js';
 
 const BG_STAR_DENSITY = 2300; // one star per this many pixels, over both tiles together
 const BG_STAR_SIZE = 1.8;
-// The tiles' sides in CSS pixels. Both are prime, so the two patterns line up again only
-// every 509 × 383 px.
-const BG_TILE_SIZES = [509, 383];
+// The least two stars of one tile are apart, in CSS pixels. A close pair is what the eye
+// picks out of each copy of the tile, so a tile holds none.
+const BG_STAR_MIN_GAP = 20;
+// The tiles' sizes in CSS pixels, wide and low. A tile is laid in rows, each row from a
+// start of its own, so its width is how far apart a star's copies are in one row.
+const BG_TILE_SIZES = [
+  {
+    width: 1021,
+    height: 211
+  },
+  {
+    width: 769,
+    height: 193
+  }
+];
 const MAX_PIXEL_RATIO = 1.5;
 // the layer holding the tiles, faded away while the flying stars run (its transition is
 // in the stylesheet)
 const BG_TILES_ID = 'star-field-tiles';
 
-// How many stars can be mid-twinkle at once: with the waits between twinkles about half
-// are visible at any moment, so the effect stays subtle. The warp zone's flying stars
-// count these in too, see warpStarCount().
-const MAX_STARS = 24;
+// The twinkling stars: one per TW_STAR_AREA CSS pixels of the field, so a large window
+// twinkles as much as a phone, from TW_LEAST_STARS up to TW_MOST_STARS. The warp zone's
+// flying stars count the least in too, see warpStarCount().
+const TW_STAR_AREA = 16000;
+const TW_LEAST_STARS = 24;
+const TW_MOST_STARS = 240;
 const TW_STAR_CLASS = 'twinkle-star';
 const TW_LAYER_ID = 'twinkle-star-layer';
 // a twinkling star's dot, sized like the field's stars so it reads as one of them
 const TW_STAR_MIN_SIZE = 1.3;
 const TW_STAR_SIZE_VARIANCE = 1.2;
-// the brightness a twinkle rises to: most stay faint, a few flare near full
-const TW_STAR_MIN_PEAK = 0.35;
+// the brightness a twinkle rises to, from faint to full (a peak over 1 holds at full)
+const TW_STAR_MIN_PEAK = 0.45;
 const TW_STAR_PEAK_VARIANCE = 0.70;
 // brightness swings inside one twinkle, the flicker the air gives a real star
 const TW_STAR_MIN_FLICKERS = 2;
@@ -64,11 +78,13 @@ const TW_SPREAD_GROW_REACH = 3;
 // The most flying stars the warp zone runs, so a very large window stays within what
 // the compositor moves smoothly. A flight's base length runs from WARP_SLOWEST_FRAMES
 // down to WARP_FASTEST_FRAMES at full, each flight's own spread by WARP_LENGTH_SPREAD.
-const WARP_MOST_STARS = 750;
+const WARP_MOST_STARS = 640;
+// the flying stars as a share of the stars the twinkle zone shows, a little fewer
+const WARP_STAR_SHARE = 0.85;
 const WARP_STAR_CLASS = 'warp-star';
 const WARP_LAYER_ID = 'warp-star-layer';
 const WARP_STAR_MIN_SIZE = 1.2;
-const WARP_STAR_SIZE_VARIANCE = 1.6;
+const WARP_STAR_SIZE_VARIANCE = 1.2;
 const WARP_SLOWEST_FRAMES = 1200;
 const WARP_FASTEST_FRAMES = 230;
 const WARP_LENGTH_SPREAD = 0.5;
@@ -77,15 +93,14 @@ const WARP_LENGTH_SPREAD = 0.5;
 const WARP_START_SHARE_MIN = 0.05;
 const WARP_START_SHARE_SPREAD = 0.35;
 const WARP_END_MARGIN_PX = 40;
-// a star's scale setting off and arriving, growing as a star passing the viewer does
-const WARP_START_SCALE = 0.4;
+// A star's scale setting off and arriving, growing as a star passing the viewer does. It
+// never sets off below its own size: a dot shrunk under a pixel blinks as it moves.
+const WARP_START_SCALE = 1;
 const WARP_END_SCALE = 2.2;
 // a flight's brightness, faint to full, faded in over the flight's first share
 const WARP_PEAK_MIN = 0.5;
 const WARP_PEAK_SPREAD = 0.5;
 const WARP_FADE_IN_SHARE = 0.25;
-// how long after the last resize event the flights are refitted to the new window
-const WARP_REFIT_DELAY_MS = 250;
 // slow leaving the centre and fast at the edge, as perspective moves a passing star
 const WARP_EASING = 'cubic-bezier(0.55, 0, 1, 0.45)';
 // A star's tint: mostly white, some faintly warm or cool, as real stars differ in
@@ -100,6 +115,12 @@ const MS_PER_FRAME = 1000 / FRAMES_PER_SECOND;
 // wakes for the stars this often and no more. A longer beat wakes it less, but each
 // flight then rests longer before it sets off and fewer stars are in flight at once.
 const LAUNCH_BEAT_MS = 250;
+
+// the class the field has while its size changes, under which stars.css fades it out
+const FIELD_RESIZING_CLASS = 'star-field--resizing';
+// How long the field's size must stand still before the stars are fitted to it and faded
+// back in, in ms. Longer than the stylesheet's fade out, so the fit is never seen.
+const RESIZE_SETTLE_MS = 250;
 
 // the pixel ratio the field's tiles are drawn at
 function canvasPixelRatio() {
@@ -142,43 +163,65 @@ function warpSpeedFraction(level) {
   return pastHalf / zoneRange;
 }
 
-// How many stars the warp zone flies: the twinkling stars it takes over from, plus
-// roughly the still field's stars on the window, which the zone fades away, so the sky
-// stays about as full when every star moves. Capped at WARP_MOST_STARS.
-function warpStarCount() {
-  const windowArea = window.innerWidth * window.innerHeight;
-  const fieldStars = Math.round(windowArea / BG_STAR_DENSITY);
-  const allStars = MAX_STARS + fieldStars;
-  return Math.min(allStars, WARP_MOST_STARS);
+// How many stars the warp zone flies over a field of the given size in CSS px: a share
+// (WARP_STAR_SHARE) of the twinkling stars it takes over from and the still field's stars,
+// which the zone fades away. Capped at WARP_MOST_STARS.
+// warpStarCount(490, 920) -> 187
+function warpStarCount(fieldWidth, fieldHeight) {
+  const fieldArea = fieldWidth * fieldHeight;
+  const fieldStars = fieldArea / BG_STAR_DENSITY;
+  const shownStars = TW_LEAST_STARS + fieldStars;
+  const flyingStars = Math.round(shownStars * WARP_STAR_SHARE);
+  return Math.min(flyingStars, WARP_MOST_STARS);
 }
 
-// Draws one tile of the still field: starCount stars, one per cell of a grid at a random
-// place inside it, so no star is cut by the tile's edge. Answers an object URL of the
-// tile's PNG and its side in CSS pixels, or null when the browser could not encode it.
-// drawFieldTile(509, 1.5, 51) -> { url, size }
+// How many stars twinkle over a field of the given size in CSS px: one per TW_STAR_AREA,
+// kept between TW_LEAST_STARS and TW_MOST_STARS.
+// twinkleStarCount(1500, 1400) -> 131
+function twinkleStarCount(fieldWidth, fieldHeight) {
+  const fieldArea = fieldWidth * fieldHeight;
+  const areaStars = Math.round(fieldArea / TW_STAR_AREA);
+  const atLeast = Math.max(areaStars, TW_LEAST_STARS);
+  return Math.min(atLeast, TW_MOST_STARS);
+}
+
+// Draws one tile of the still field: starCount stars, one per cell of a grid, each at a
+// random place that keeps half of BG_STAR_MIN_GAP from its cell's edges. Answers an object
+// URL of the tile's PNG and its size in CSS pixels, or null when the browser could not
+// encode it.
+// drawFieldTile({ width: 1021, height: 211 }, 1.5, 47) -> { url, width, height }
 async function drawFieldTile(tileSize, pixelRatio, starCount) {
   // a whole number of canvas pixels, so the tile is shown at exactly one per device pixel
-  const pixelSize = Math.round(tileSize * pixelRatio);
-  const cssSize = pixelSize / pixelRatio;
+  const pixelWidth = Math.round(tileSize.width * pixelRatio);
+  const pixelHeight = Math.round(tileSize.height * pixelRatio);
+  const cssWidth = pixelWidth / pixelRatio;
+  const cssHeight = pixelHeight / pixelRatio;
   const canvas = document.createElement('canvas');
-  canvas.width = pixelSize;
-  canvas.height = pixelSize;
+  canvas.width = pixelWidth;
+  canvas.height = pixelHeight;
   const ctx = canvas.getContext('2d');
   ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   ctx.fillStyle = '#fff';
-  const columns = Math.max(1, Math.round(Math.sqrt(starCount)));
+  // a grid of cells about as wide as they are high, whatever the tile's shape
+  const widthOverHeight = cssWidth / cssHeight;
+  const columns = Math.max(1, Math.round(Math.sqrt(starCount * widthOverHeight)));
   const rows = Math.max(1, Math.ceil(starCount / columns));
   const cells = columns * rows;
-  const cellWidth = cssSize / columns;
-  const cellHeight = cssSize / rows;
+  const cellWidth = cssWidth / columns;
+  const cellHeight = cssHeight / rows;
+  const cellMargin = BG_STAR_MIN_GAP / 2;
   for (let index = 0; index < starCount; index++) {
     // any spare cells are spread through the grid
     const cell = ~~(index * cells / starCount);
     const column = cell % columns;
     const row = ~~(cell / columns);
     const starSize = Math.random() * BG_STAR_SIZE;
-    const offsetX = Math.random() * (cellWidth - starSize);
-    const offsetY = Math.random() * (cellHeight - starSize);
+    // The room the star has inside its cell's margins. The margins of two cells side by
+    // side, in one copy of the tile or in two, add up to the gap.
+    const roomX = Math.max(0, cellWidth - BG_STAR_MIN_GAP - starSize);
+    const roomY = Math.max(0, cellHeight - BG_STAR_MIN_GAP - starSize);
+    const offsetX = cellMargin + (Math.random() * roomX);
+    const offsetY = cellMargin + (Math.random() * roomY);
     const starX = (column * cellWidth) + offsetX;
     const starY = (row * cellHeight) + offsetY;
     ctx.globalAlpha = Math.random();
@@ -191,10 +234,10 @@ async function drawFieldTile(tileSize, pixelRatio, starCount) {
   if (!blob) {
     return null;
   }
-  return { url: URL.createObjectURL(blob), size: cssSize };
+  return { url: URL.createObjectURL(blob), width: cssWidth, height: cssHeight };
 }
 
-// releases the tiles' object URLs: [{ url, size }]
+// releases the tiles' object URLs: [{ url, width, height }]
 function revokeTiles(tiles) {
   tiles.forEach(tile => URL.revokeObjectURL(tile.url));
 }
@@ -436,6 +479,12 @@ class AnimatedStar {
       this.layer.starEnded();
     }
   }
+
+  // takes the star off the page for good
+  remove() {
+    this.stop();
+    this.element.remove();
+  }
 }
 
 // One twinkling star: a dot that waits unseen at a random place, brightens out of the
@@ -522,7 +571,7 @@ class WarpStar extends AnimatedStar {
       return;
     }
     // the flight's path: out along a random heading, from near the centre to past the
-    // window's corner (edgeRadius, kept to the window by fitToWindow())
+    // field's corner (edgeRadius, kept to the field by fitToField())
     const heading = Math.random() * 2 * Math.PI;
     const headingX = Math.cos(heading);
     const headingY = Math.sin(heading);
@@ -576,7 +625,7 @@ export default class AnimatedBackground {
     this.twinkleLevel = TW_LEVEL_OFF;
     // What the level and the window set for the stars, read by each at its launch: the
     // twinkle speed factor and size range, the flying stars' base flight length in frames
-    // (0 outside the warp zone) and how far from the window's centre a flight ends, in px.
+    // (0 outside the warp zone) and how far from the field's centre a flight ends, in px.
     this.tuning = {
       speed: 1,
       minSize: TW_STAR_MIN_SIZE,
@@ -598,22 +647,30 @@ export default class AnimatedBackground {
     this.twinkleLayer = new StarLayer(this.field, TW_LAYER_ID);
     this.warpLayer = null;
     this.running = false;
-    // the tiles on the field, [{ url, size }], and the pixel ratio they were drawn at
+    // the tiles on the field, [{ url, width, height }], and the pixel ratio they were
+    // drawn at
     this.fieldTiles = [];
     this.fieldRatio = 0;
+    // Where each row of each tile starts, as a share of the tile's width: one list per
+    // tile, a row's share picked once, so a resize leaves the sky as it was.
+    this.rowStarts = BG_TILE_SIZES.map(() => []);
     // counts the field's draws, so one overtaken by a newer draw or destroy() is dropped
     this.fieldDrawCount = 0;
-    // a burst of resize events is folded into the next frame
-    this.resizePending = false;
-    // the timer that refits the flights once a resize has settled
-    this.flightRefitTimer = 0;
-    this.onResize = this.onResize.bind(this);
+    // the field's size the stars were last fitted to, in CSS px
+    this.fieldWidth = 0;
+    this.fieldHeight = 0;
+    // whether the field's size is changing, and the timer that waits for it to settle
+    this.resizing = false;
+    this.resizeTimer = 0;
+    // The stylesheet sizes the field to the window, so its own size is watched and not the
+    // window's resize event. See www/CLAUDE.md, *Stars*.
+    this.fieldObserver = new ResizeObserver(() => this.onFieldResize());
   }
 
   // draws the field and, at a level above 0, starts the stars
   activate() {
-    window.addEventListener('resize', this.onResize);
-    this.fitToWindow();
+    this.fitToField();
+    this.fieldObserver.observe(this.field);
     if (this.twinkleLevel !== TW_LEVEL_OFF) {
       this.startStars(TW_STAR_FIRST_DELAY_FRAMES);
     }
@@ -675,30 +732,35 @@ export default class AnimatedBackground {
     this.tileLayer.style.opacity = fieldOpacity;
   }
 
-  // Folds a burst of resize events into one fit, and refits the flying stars once the
-  // resizing has settled, so a window being dragged is not relaunching them every frame.
-  onResize() {
-    clearTimeout(this.flightRefitTimer);
-    this.flightRefitTimer = setTimeout(() => this.refitFlights(), WARP_REFIT_DELAY_MS);
-    if (this.resizePending) {
+  // The field's size changed: fades the field out (stars.css) and waits for the size to
+  // settle. The observer's first report, of the size the stars already fit, is dropped.
+  onFieldResize() {
+    const sameWidth = this.field.clientWidth === this.fieldWidth;
+    const sameHeight = this.field.clientHeight === this.fieldHeight;
+    if (sameWidth && sameHeight && !this.resizing) {
       return;
     }
-    this.resizePending = true;
-    requestAnimationFrame(() => {
-      this.resizePending = false;
-      this.fitToWindow();
-    });
+    if (!this.resizing) {
+      this.resizing = true;
+      this.field.classList.add(FIELD_RESIZING_CLASS);
+    }
+    clearTimeout(this.resizeTimer);
+    this.resizeTimer = setTimeout(() => this.endResize(), RESIZE_SETTLE_MS);
   }
 
-  // Realigns the flying stars after a resize: a flight is measured on the window at its
-  // launch, so every one is relaunched on the new window, spread along its path. The
-  // twinkling stars sit at percentages of their layer and need none of this.
-  refitFlights() {
-    if (!this.running || this.tuning.warpFrames === 0) {
-      return;
-    }
+  // The field's size has settled, with the field faded out: fits the stars to it and
+  // fades the field back in. A flight is measured on the field at its launch, so every
+  // flying star is launched again, spread along its path.
+  endResize() {
+    this.resizing = false;
     this.warpStars.forEach(star => star.stop());
-    this.syncFlights();
+    this.fitToField();
+    if (this.running) {
+      const newStars = this.fitTwinkleStars();
+      newStars.forEach(star => star.launch(nextDelayFrames()));
+      this.syncFlights();
+    }
+    this.field.classList.remove(FIELD_RESIZING_CLASS);
   }
 
   // Stops the twinkling and the flights, bringing the still field back on screen. With
@@ -724,9 +786,7 @@ export default class AnimatedBackground {
   // is 0), flights spread along their paths.
   startStars(firstDelayFrames) {
     this.running = true;
-    while (this.twinkleStars.length < MAX_STARS) {
-      this.twinkleStars.push(new TwinkleStar(this.twinkleLayer, this.tuning));
-    }
+    this.fitTwinkleStars();
     this.twinkleStars.forEach(star => {
       let delayFrames = nextDelayFrames();
       if (firstDelayFrames > 0) {
@@ -738,7 +798,24 @@ export default class AnimatedBackground {
     this.syncField();
   }
 
-  // Keeps enough flying stars for the window as it is now and sends off every one that
+  // Keeps as many twinkling stars as the field's size asks for (twinkleStarCount()), taking
+  // the ones over off the page. Answers the stars it made, for the caller to set off.
+  fitTwinkleStars() {
+    const starCount = twinkleStarCount(this.fieldWidth, this.fieldHeight);
+    while (this.twinkleStars.length > starCount) {
+      const surplusStar = this.twinkleStars.pop();
+      surplusStar.remove();
+    }
+    const newStars = [];
+    while (this.twinkleStars.length < starCount) {
+      const star = new TwinkleStar(this.twinkleLayer, this.tuning);
+      this.twinkleStars.push(star);
+      newStars.push(star);
+    }
+    return newStars;
+  }
+
+  // Keeps enough flying stars for the field as it is now and sends off every one that
   // is between flights, each a random way along its path so the field is filled at once.
   // Outside the warp zone it does nothing, so a page that never enters it makes none.
   syncFlights() {
@@ -748,7 +825,7 @@ export default class AnimatedBackground {
     if (this.warpLayer === null) {
       this.warpLayer = new StarLayer(this.field, WARP_LAYER_ID);
     }
-    const flightCount = warpStarCount();
+    const flightCount = warpStarCount(this.fieldWidth, this.fieldHeight);
     while (this.warpStars.length < flightCount) {
       this.warpStars.push(new WarpStar(this.warpLayer, this.tuning));
     }
@@ -761,25 +838,24 @@ export default class AnimatedBackground {
 
   // ends the instance, dropping a draw still under way
   destroy() {
-    window.removeEventListener('resize', this.onResize);
-    clearTimeout(this.flightRefitTimer);
+    this.fieldObserver.disconnect();
+    clearTimeout(this.resizeTimer);
     this.pause();
     this.fieldDrawCount += 1;
     revokeTiles(this.fieldTiles);
     this.fieldTiles = [];
   }
 
-  // Sizes the field to the window, measures the flights' reach on it (the distance from
-  // the window's centre to past its corner, where a flight ends), and draws the field's
-  // tiles again only when the pixel ratio changed (a zoom, or a move to another screen).
-  fitToWindow() {
-    const windowWidth = window.innerWidth;
-    const windowHeight = window.innerHeight;
-    this.field.style.width = `${windowWidth}px`;
-    this.field.style.height = `${windowHeight}px`;
-    const centreX = windowWidth / 2;
-    const centreY = windowHeight / 2;
+  // Measures the field and the flights' reach on it, from its centre to past its corner,
+  // where a flight ends, and lays the tiles' rows down its height. Draws the tiles again
+  // only when the pixel ratio changed (a zoom, or a move to another screen).
+  fitToField() {
+    this.fieldWidth = this.field.clientWidth;
+    this.fieldHeight = this.field.clientHeight;
+    const centreX = this.fieldWidth / 2;
+    const centreY = this.fieldHeight / 2;
     this.tuning.edgeRadius = Math.hypot(centreX, centreY) + WARP_END_MARGIN_PX;
+    this.layFieldRows();
     const pixelRatio = canvasPixelRatio();
     if (pixelRatio !== this.fieldRatio) {
       this.fieldRatio = pixelRatio;
@@ -794,7 +870,7 @@ export default class AnimatedBackground {
     const drawNumber = this.fieldDrawCount;
     const starsPerArea = BG_STAR_DENSITY * BG_TILE_SIZES.length;
     const tiles = await Promise.all(BG_TILE_SIZES.map(tileSize => {
-      const tileArea = tileSize * tileSize;
+      const tileArea = tileSize.width * tileSize.height;
       const starCount = ~~(tileArea / starsPerArea);
       return drawFieldTile(tileSize, pixelRatio, starCount);
     }));
@@ -810,11 +886,37 @@ export default class AnimatedBackground {
       this.fieldRatio = 0;
       return;
     }
-    const images = drawnTiles.map(tile => `url("${tile.url}")`);
-    const sizes = drawnTiles.map(tile => `${tile.size}px ${tile.size}px`);
-    this.tileLayer.style.backgroundImage = images.join(', ');
-    this.tileLayer.style.backgroundSize = sizes.join(', ');
-    revokeTiles(this.fieldTiles);
+    const oldTiles = this.fieldTiles;
     this.fieldTiles = drawnTiles;
+    this.layFieldRows();
+    revokeTiles(oldTiles);
+  }
+
+  // Lays each tile over the field in rows down its height, a row being the tile repeated
+  // sideways from a start of its own (rowStarts). See www/CLAUDE.md, *Stars*.
+  layFieldRows() {
+    const images = [];
+    const sizes = [];
+    const positions = [];
+    this.fieldTiles.forEach((tile, tileIndex) => {
+      const rowStarts = this.rowStarts[tileIndex];
+      const rowCount = Math.ceil(this.fieldHeight / tile.height);
+      for (let row = 0; row < rowCount; row++) {
+        if (rowStarts.length <= row) {
+          rowStarts.push(Math.random());
+        }
+        // a whole number of the tile's own pixels, so a shifted row stays as sharp
+        const startPixels = Math.round(rowStarts[row] * tile.width * this.fieldRatio);
+        const startX = startPixels / this.fieldRatio;
+        const rowY = row * tile.height;
+        images.push(`url("${tile.url}")`);
+        sizes.push(`${tile.width}px ${tile.height}px`);
+        positions.push(`-${startX}px ${rowY}px`);
+      }
+    });
+    const style = this.tileLayer.style;
+    style.backgroundImage = images.join(', ');
+    style.backgroundSize = sizes.join(', ');
+    style.backgroundPosition = positions.join(', ');
   }
 }

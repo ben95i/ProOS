@@ -81,10 +81,12 @@
   /* the height of every prompt window's own buttons (Close, Refresh, Send …); the
      bookmark edit window's keep their own */
   --window-button-height: 70px;
-  /* a window's title (.win-title, groups.css): its window's border to its capitals,
-     set as the window's top padding, and its capitals to what is under them */
+  /* a window's title (.win-title, groups.css): its icon's and text's size, its window's
+     border to its capitals, set as the window's top padding, and its capitals to what is
+     under them */
+  --window-title-size: 13px;
   --window-title-top: 10px;
-  --window-title-gap: 8px;
+  --window-title-gap: 10px;
   /* an evenly spaced window's gap (.prompt_win--even): between its parts and from its
      edges, the title's own distance from the top edge */
   --window-even-gap: var(--window-title-top);

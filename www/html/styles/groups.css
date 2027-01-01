@@ -3,36 +3,26 @@
    buttons (.button in main.css), a .grid-sep ending a row; the room group's grid is
    the room template's wrapper div. Raised like a button but not shifted (a transform
    would trap the menus), so 5px of right and bottom margin holds the walls. The
-   label is a div trimmed to its capitals, with --group-label-gap above and below. No
+   label is a div trimmed to its capitals, with --group-title-gap above and below. No
    "+" inside calc(): yui-compressor strips its spaces. */
 
 :root {
-  --group-columns: 3;      /* buttons per row */
-  --group-border: 1px;     /* the outline's thickness */
-  --group-clear: 7px;      /* border to buttons: sides and bottom */
-  --group-gap: 7px;        /* between buttons, across a row and between rows */
-  --group-spacing: 7px;    /* between groups: one's walls to the next's border */
-  /* the buttons' face colour, the edge they are drawn in */
-  --group-border-color: var(--main-trans-35);
-  --group-label-size: 12px;    /* the label's text and icon */
-  --group-label-gap: 7px;      /* top border to the label's capitals, and
-                                  their baseline to the button faces */
-  --group-label-indent: 8px;   /* the label, further in than the buttons */
-  /* a hideable group's label, taller and its hide icon larger, for a finger */
-  --group-hide-label-gap: 12px;    /* above and below its capitals */
-  --group-hide-icon-size: 16px;    /* the hide icon */
-  --group-hide-icon-reach: 18px;   /* the press area left of the hide icon */
-  --group-hide-icon-fade: 60%;     /* how see-through the hide icon is */
-  /* the fill: this much of --group-fill-color; 0% is see-through */
-  --group-fill-color: var(--main-black-50);
-  --group-fill-amount: 20%;
+  --group-gap: 8px;        /* the border to the buttons, and between the buttons */
+  --group-spacing: 8px;    /* between groups: one's walls to the next's border */
+  --group-fill-amount: 15%;    /* how dark the fill is; 0% is see-through */
+  /* a group's title bar in the main grid; a window's title has its own (main.css) */
+  --group-title-size: 13px;        /* its icon and text, and the hide icon */
+  --group-title-gap: 13px;         /* top border to its capitals, and their baseline
+                                      to the button faces */
+  --group-title-opacity: 80%;      /* how solid its icon and text are; 100% is solid */
+  --group-title-hide-opacity: 60%; /* how solid the hide icon is */
 }
 
-/* the grid: the group, or the room template's wrapper div */
+/* the grid, three buttons a row: the group, or the room template's wrapper div */
 .btn-group,
 #room-group #room-grid-container > div {
   display: grid;
-  grid-template-columns: repeat(var(--group-columns), auto);
+  grid-template-columns: repeat(3, auto);
   column-gap: var(--group-gap);
 }
 
@@ -41,13 +31,14 @@
   min-width: 0;            /* a fieldset is min-content wide by default */
   /* 5px right and bottom for the walls; below them, the spacing to the next group */
   margin: 0 5px calc(5px - -1 * var(--group-spacing)) 0;
-  padding: var(--group-clear);
+  padding: var(--group-gap);
   /* the label's band is the first row, so it starts at the top border */
   padding-top: 0;
-  border: var(--group-border) solid var(--group-border-color);
-  /* the button's 10px corner plus clear and border, so the outline curves evenly */
-  border-radius: calc(10px - -1 * var(--group-clear) - -1 * var(--group-border));
-  background-color: color-mix(in srgb, var(--group-fill-color) var(--group-fill-amount), transparent);
+  /* the buttons' face colour, the edge they are drawn in */
+  border: 1px solid var(--main-trans-35);
+  /* the button's 10px corner plus the gap and the border, so the outline curves evenly */
+  border-radius: calc(10px - -1 * var(--group-gap) - -1 * 1px);
+  background-color: color-mix(in srgb, var(--main-black-50) var(--group-fill-amount), transparent);
   /* the same glass edge and walls as .button */
   box-shadow:
     inset 0 0 2px rgba(255, 255, 255, 0.3),
@@ -71,12 +62,13 @@
   display: block;
 }
 
-/* the label row: icon and text centred, one gap above and below the capitals */
+/* the label row: icon and text centred, one gap above and below the capitals, and 8px
+   further in than the buttons */
 .btn-group-label {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  padding: var(--group-label-gap) 0 var(--group-label-gap) var(--group-label-indent);
+  padding: var(--group-title-gap) 0 var(--group-title-gap) 8px;
   font-weight: bold;
   letter-spacing: .2em;
   text-transform: uppercase;
@@ -91,7 +83,7 @@
    one step */
 .btn-group-label,
 .btn-group-label > * {
-  font-size: var(--group-label-size);
+  font-size: var(--group-title-size);
 }
 
 /* no height, so the band is the text's alone */
@@ -107,8 +99,7 @@
 
 /* A hideable group's label (groupLabelTemplate(), groups.js): its title at the left
    and its hide icon at the right, a press on either hiding the group. Each takes the
-   label's padding as its own, so a press near it counts and one between them does not.
-   The band is taller than a plain label's (--group-hide-label-gap), for a finger. */
+   label's padding as its own, so a press near it counts and one between them does not. */
 .btn-group-label--hideable {
   justify-content: space-between;
   padding: 0;
@@ -119,26 +110,33 @@
   display: flex;
   align-items: center;
   align-self: stretch;
-  padding: var(--group-hide-label-gap) var(--group-label-indent);
+  padding: var(--group-title-gap) 8px;
   cursor: pointer;
 }
 
 /* the hide icon's press area reaches further left of it than the label's indent */
 .btn-group-hide {
-  padding-left: var(--group-hide-icon-reach);
+  padding-left: 18px;
 }
 
-/* the * rule sizes every element, so the title's own are set as the label's are */
-.btn-group-title > * {
-  font-size: var(--group-label-size);
+/* The title's icon and text and the hide icon are one size, the label's; the * rule
+   sizes every element, so each part's own are set. */
+.btn-group-title > *,
+.btn-group-hide > * {
+  font-size: var(--group-title-size);
 }
 
-/* the hide icon: larger than the label's text and mostly see-through, so it stays in
-   the background; it has no height (.btn-group-label i), so the band is the title's */
+/* A main grid title's icon and text are part see-through (--group-title-opacity), in
+   the colour and not as a layer; a window's title, outside the grid, stays solid. */
+.grid .btn-group-label {
+  color: color-mix(in srgb, var(--main-40-white) var(--group-title-opacity), transparent);
+}
+
+/* the hide icon: more see-through, so it stays in the background; it has no height
+   (.btn-group-label i), so the band is the title's */
 .btn-group-label .btn-group-hide i {
   margin-right: 0;
-  font-size: var(--group-hide-icon-size);
-  color: color-mix(in srgb, var(--main-40-white), transparent var(--group-hide-icon-fade));
+  color: color-mix(in srgb, var(--main-40-white) var(--group-title-hide-opacity), transparent);
 }
 
 /* a hidden group is off the page, its icon in the top bar in its place */
@@ -158,6 +156,12 @@
 .win-title {
   justify-content: center;
   padding: 0 0 var(--window-title-gap);
+}
+
+/* a window's title has a size of its own, apart from the grid's title bars */
+.win-title,
+.win-title > * {
+  font-size: var(--window-title-size);
 }
 
 /* the icon keeps its own width, so the icon and the text centre together */
@@ -205,6 +209,4 @@ body.window-active .grid {
   --main-black-50: color-mix(in srgb, var(--main-dim), #000 50%);
   --main-trans-35: color-mix(in srgb, var(--main-dim), transparent 35%);
   --main-trans-50: color-mix(in srgb, var(--main-dim), transparent 50%);
-  --group-border-color: var(--main-trans-35);
-  --group-fill-color: var(--main-black-50);
 }
