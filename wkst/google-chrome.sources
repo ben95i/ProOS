@@ -1,0 +1,8 @@
+# Google Chrome's apt source, as Chrome's own package writes it (the package rewrites this file when it installs or updates)
+X-Repolib-Name: Google Chrome
+Types: deb
+URIs: https://dl.google.com/linux/chrome-stable/deb/
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /usr/share/keyrings/google-chrome.gpg

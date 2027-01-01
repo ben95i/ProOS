@@ -4,15 +4,45 @@
 
 CFGDIR="/tmp/config"
 
-## Add Vivaldi Repo
-#apt-get remove --yes --purge google-chrome-stable
+## Remove Vivaldi: the package with its system config, its apt sources and its signing keys.
+## A user's own Vivaldi profile in their home folder is left alone.
+vivaldiStatus="$(dpkg-query -W -f='${db:Status-Abbrev}' vivaldi-stable 2>/dev/null)"
+if [ -n "$vivaldiStatus" ]; then
+  apt-get purge -y vivaldi-stable
+fi
+rm -f /etc/apt/sources.list.d/vivaldi*.list
+rm -f /etc/apt/sources.list.d/vivaldi*.sources
+rm -f /usr/share/keyrings/vivaldi*.gpg
+rm -f /etc/apt/trusted.gpg.d/vivaldi*.gpg
+rm -f /etc/default/vivaldi
+rm -rf /opt/vivaldi
+rm -rf /var/opt/vivaldi
+
+## Add Google Chrome Repo: Google's signing key and apt source.
+## Chrome's package rewrites the same two files when it installs or updates, so they stay current.
+chromeKeyring="/usr/share/keyrings/google-chrome.gpg"
+chromeKeyURL="https://dl.google.com/linux/linux_signing_key.pub"
+# Chrome's older source list and key: apt refuses two sources for one repo that name different keys
 rm -f /etc/apt/sources.list.d/google-chrome.list
-if [ ! -e "/etc/apt/sources.list.d/vivaldi.list" ]; then
-  echo "Adding Vivaldi Repo..."
-  wget -qO- https://repo.vivaldi.com/archive/linux_signing_key.pub | \
-    gpg --dearmor -o /usr/share/keyrings/vivaldi-keyring.gpg
-  echo "deb [signed-by=/usr/share/keyrings/vivaldi-keyring.gpg arch=amd64] https://repo.vivaldi.com/archive/deb/ stable main" | \
-    tee /etc/apt/sources.list.d/vivaldi.list
+rm -f /etc/apt/trusted.gpg.d/google-chrome.gpg
+if [ ! -s "$chromeKeyring" ]; then
+  echo "Adding Google's signing key..."
+  # downloaded to a temporary file first, so a failed download never leaves an empty keyring
+  chromeKeyDownload="$(mktemp)"
+  wget -qO- "$chromeKeyURL" | gpg --dearmor > "$chromeKeyDownload"
+  if [ -s "$chromeKeyDownload" ]; then
+    cp "$chromeKeyDownload" "$chromeKeyring"
+    chmod 644 "$chromeKeyring"
+    chown root:root "$chromeKeyring"
+  else
+    echo "Error: Google's signing key could not be downloaded, Google Chrome was not installed." >&2
+  fi
+  rm -f "$chromeKeyDownload"
+fi
+if [ -s "$chromeKeyring" ]; then
+  cp -f $CFGDIR/google-chrome.sources /etc/apt/sources.list.d/
+  chmod 644 /etc/apt/sources.list.d/google-chrome.sources
+  chown root:root /etc/apt/sources.list.d/google-chrome.sources
 fi
 
 ## Update Sources
@@ -22,7 +52,12 @@ apt-get --yes update
 apt-get install -y --no-upgrade --ignore-missing dirmngr ca-certificates htop \
  apt-transport-https wget unzip gnupg rsync curl screen ethtool libdbus-1-dev \
  libdbus-glib-1-dev locales gnupg scrub binutils avahi-daemon kodi autofs \
- cifs-utils playerctl fastfetch vivaldi-stable ddcutil
+ cifs-utils playerctl fastfetch ddcutil
+
+## Install Google Chrome (stable), apart from the packages above so a missing Google source does not stop them
+if [ -s "$chromeKeyring" ]; then
+  apt-get install -y --no-upgrade --ignore-missing google-chrome-stable
+fi
 
 ## SSH Configuration
 cp -f $CFGDIR/sshd_config /etc/ssh/

@@ -77,5 +77,49 @@ if [ -z "$bouncingSetting" ]; then
     runuser -u ben -- kwriteconfig6 --file klaunchrc --group BusyCursorSettings --key Bouncing false
 fi
 
+## Remove Vivaldi: the package with its system config, its apt sources and its signing keys.
+## A user's own Vivaldi profile in their home folder is left alone.
+vivaldiStatus="$(dpkg-query -W -f='${db:Status-Abbrev}' vivaldi-stable 2>/dev/null)"
+if [ -n "$vivaldiStatus" ]; then
+    apt-get purge -y vivaldi-stable
+fi
+rm -f /etc/apt/sources.list.d/vivaldi*.list
+rm -f /etc/apt/sources.list.d/vivaldi*.sources
+rm -f /usr/share/keyrings/vivaldi*.gpg
+rm -f /etc/apt/trusted.gpg.d/vivaldi*.gpg
+rm -f /etc/default/vivaldi
+rm -rf /opt/vivaldi
+rm -rf /var/opt/vivaldi
+
+## Google Chrome (stable): Google's signing key and apt source, then the package.
+## Chrome's package rewrites the same two files when it installs or updates, so they stay current.
+chromeKeyring="/usr/share/keyrings/google-chrome.gpg"
+chromeKeyURL="https://dl.google.com/linux/linux_signing_key.pub"
+apt-get install -y --no-upgrade --ignore-missing wget gpg ca-certificates
+# Chrome's older source list and key: apt refuses two sources for one repo that name different keys
+rm -f /etc/apt/sources.list.d/google-chrome.list
+rm -f /etc/apt/trusted.gpg.d/google-chrome.gpg
+if [ ! -s "$chromeKeyring" ]; then
+    echo "Adding Google's signing key..."
+    # downloaded to a temporary file first, so a failed download never leaves an empty keyring
+    chromeKeyDownload="$(mktemp)"
+    wget -qO- "$chromeKeyURL" | gpg --dearmor > "$chromeKeyDownload"
+    if [ -s "$chromeKeyDownload" ]; then
+        cp "$chromeKeyDownload" "$chromeKeyring"
+        chmod 644 "$chromeKeyring"
+        chown root:root "$chromeKeyring"
+    else
+        echo "Error: Google's signing key could not be downloaded, Google Chrome was not installed." >&2
+    fi
+    rm -f "$chromeKeyDownload"
+fi
+if [ -s "$chromeKeyring" ]; then
+    cp "$SCRIPT_DIR/google-chrome.sources" /etc/apt/sources.list.d/google-chrome.sources
+    chmod 644 /etc/apt/sources.list.d/google-chrome.sources
+    chown root:root /etc/apt/sources.list.d/google-chrome.sources
+    apt-get update
+    apt-get install -y --no-upgrade --ignore-missing google-chrome-stable
+fi
+
 echo "Complete, reboot system for changes to take effect."
 exit
