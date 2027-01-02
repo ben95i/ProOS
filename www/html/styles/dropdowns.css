@@ -143,11 +143,10 @@
   background-color: var(--red-ind);
 }
 
-/* A green play in the dot's place and at its size, for a 'playind' and a 'startind' row
-   (PLAYING_INDICATOR, STARTING_INDICATOR in dropdowns.js): what the row names is running,
-   or starting. The play is a glyph the indicator holds, with no dot behind it. */
-.ind_dot_play,
-.ind_dot_starting {
+/* A green play in the dot's place and at its size, for a 'playind' row (PLAYING_INDICATOR
+   in dropdowns.js): what the row names is running. The play is a glyph the indicator
+   holds, with no dot behind it. */
+.ind_dot_play {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -157,17 +156,10 @@
 
 /* a glyph as tall as the dot (main.css sizes every element's text, so the size is set
    on the glyph itself) */
-.ind_dot_play > i,
-.ind_dot_starting > i {
+.ind_dot_play > i {
   font-size: 25px;
   line-height: 1;
   color: var(--green-ind);
-}
-
-/* Starting, the play pulses as a player's status icon does (status-icon-pulse in
-   roomstate.css): what the row names is on its way to running. */
-.ind_dot_starting > i {
-  animation: status-icon-pulse 1s ease-in-out infinite;
 }
 
 .ind-button {

@@ -10,8 +10,7 @@ import { reportException, reportNotConnected } from '../core/error.js';
 import { RELAX_SOUNDS } from '../core/opts.js';
 import { ledState, ledsShowColor, LED_STATE_UNKNOWN, ledPowerRows,
   ledEffectIndicator } from '../core/leds.js';
-import { removeDropdowns, openDropdown, drawMenu, PLAYING_INDICATOR,
-  STARTING_INDICATOR } from '../core/dropdowns.js';
+import { removeDropdowns, openDropdown, drawMenu, PLAYING_INDICATOR } from '../core/dropdowns.js';
 import { openDeviceMenu, menuErrorRow, showInputMenu,
   INPUT_ICONS } from '../core/devicemenus.js';
 import { roomGridTemplate, registerRoomGrid } from '../core/rooms.js';
@@ -121,13 +120,6 @@ const RELAX_STOP_ICON = 'fad fa-stop icon-red';
 const RELAX_PLAYING = '1';
 const RELAX_STARTING = 'starting';
 const RELAX_STOPPED = '0';
-
-// The indicator of the row of the sound the player's state names, by what the player
-// does with it: a green play while it plays, the play pulsing while it starts
-const RELAX_SOUND_INDICATORS = {
-  [RELAX_PLAYING]: PLAYING_INDICATOR,
-  [RELAX_STARTING]: STARTING_INDICATOR
-};
 
 // the Bed button's icon, which its window's title repeats
 const BED_ICON = 'fad fa-bed-alt';
@@ -404,17 +396,17 @@ function relaxSoundToStop(state) {
 }
 
 // The indicator type of a sound's row, from the player's state: a green play on the sound
-// playing, the play pulsing on one starting and a black dot on every other. With no
-// state (null) it is null, for a row with no indicator.
+// playing or starting and a black dot on every other. With no state (null) it is null,
+// for a row with no indicator.
 // relaxSoundIndicator({ player: '1', sound: 'rain' }, 'rain') -> 'playind'
 function relaxSoundIndicator(state, sound) {
   if (state === null) {
     return null;
   }
   const isRowsSound = state.sound === sound;
-  const hasIndicator = Object.prototype.hasOwnProperty.call(RELAX_SOUND_INDICATORS, state.player);
-  if (isRowsSound && hasIndicator) {
-    return RELAX_SOUND_INDICATORS[state.player];
+  const isPlayingOrStarting = state.player !== RELAX_STOPPED;
+  if (isRowsSound && isPlayingOrStarting) {
+    return PLAYING_INDICATOR;
   }
   return indicator(false);
 }
