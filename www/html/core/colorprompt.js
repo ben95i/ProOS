@@ -55,8 +55,8 @@ class ColorPrompt {
   static THROTTLE_DELAY_MS = 50;
   // the title's message for a colour picked, which stands in the title's place for
   // COLOR_PICKED_MESSAGE_MS (opts.js)
-  static PICKED_NAME_TEXT = 'color set to ';
-  static PICKED_HEX_TEXT = 'color set to hex: ';
+  static PICKED_NAME_TEXT = 'set to ';
+  static PICKED_HEX_TEXT = 'set to hex: ';
   // the hex digits in that message
   static HEX_CLASS = 'color-popup-hex';
 

@@ -7,8 +7,39 @@
 #include <Wire.h>
 #include <Encoder.h>
 
-// local libraries
-#include "NeoTimer.h"
+// millisecond timer: set() its interval, start() it, then poll done() from loop()
+// done() answers true from the moment the interval has passed until the next start() or stop()
+// example: blinkTimer.set(250); blinkTimer.start(); if (blinkTimer.done()) { ... }
+class MillisTimer {
+  public:
+    // set the interval in (ms), used by a running timer at once
+    void set(uint32_t newIntervalMs) {
+      intervalMs = newIntervalMs;
+    }
+    // start timing from now (also restarts a running timer)
+    void start() {
+      startMillis = millis();
+      isRunning = 1;
+    }
+    // stop the timer, done() answers false until the next start()
+    void stop() {
+      isRunning = 0;
+    }
+    // true once a started timer's interval has passed
+    bool done() {
+      if (isRunning == 0) {
+        return 0;
+      }
+      // unsigned subtraction stays correct when millis() rolls over
+      uint32_t elapsedMs = millis() - startMillis;
+      bool intervalPassed = (elapsedMs >= intervalMs);
+      return intervalPassed;
+    }
+  private:
+    uint32_t intervalMs = 0; // interval in (ms)
+    uint32_t startMillis = 0; // millis() when last started
+    bool isRunning = 0;
+};
 
 // common resources
 bool powerState = 0;
@@ -30,6 +61,13 @@ bool serialMsgEnd = 0;
 char serialMessageIn[maxMessage + 1];
 char serialMessageOut[maxMessage + 1];
 
+// queued serial requests resources
+// a request that arrives during a power on/off is answered at once, then run in order once it is done
+const uint8_t maxQueuedRequests = 4;
+uint8_t queuedRegisters[maxQueuedRequests];
+uint16_t queuedData[maxQueuedRequests];
+uint8_t queuedRequestCount = 0;
+
 // GPIO pins
 #define ampPowerPin            12
 #define inputBtnPin            7
@@ -41,19 +79,29 @@ char serialMessageOut[maxMessage + 1];
 
 // power control resources
 bool runPowerAction = 0;
+uint8_t powerOnInput = 0; // input the next power on selects, set by setPowerOn()
+
+// power lockout resources
+// one power on/off is started per lockout time, by the power button or a serial request
+// a serial request in the lockout is dropped, a press of the power button blinks the LED
+MillisTimer powerLockoutTimer;
+const uint32_t powerLockoutMs = 5000; // lockout time in (ms), from the start of a power on/off
+bool powerLockedOut = 0; // a power on/off was started within the lockout time
+const uint32_t lockoutBlinkMs = 100; // LED on and off time of the lockout blinks in (ms)
 uint8_t lastPowerButton = 1;
 uint8_t powerButton = 0;
 uint32_t powerButtonMillis;
 
 // input control resources
 uint8_t selectedInput = 0;
-uint8_t lastInput = 0;
+uint8_t defaultInput = 2; // optical #A
+const uint8_t coaxialInput = 3; // coaxial digital input
 uint8_t lastInputButton = 1;
 uint8_t inputButton = 0;
 uint32_t inputButtonMillis;
 
 // front panel LED resources
-Neotimer frntLEDTimer = Neotimer();
+MillisTimer frntLEDTimer;
 uint32_t frntLEDSpeed = 0;
 uint16_t frontLEDCycles = 0;
 bool frntLEDKeepBlink = 0;
@@ -79,6 +127,7 @@ bool blinkLEDdone = 0;
 #define MCP23_IOCR_DISSLW      0x10  //  slew rate control bit for SDA output.
 #define MCP23_IOCR_ODR         0x04  //  sets the INT pin as an open-drain output.
 #define MCP23_IOCR_INTPOL      0x02  //  polarity of the INT output pin.
+const uint32_t i2cTimeoutUs = 25000; // longest wait on the I2C bus in (us), the bus is reset after it
 uint8_t mcpState = 0x0;
 
 // PGA2311 resources
@@ -90,17 +139,17 @@ uint8_t mcpState = 0x0;
 #define minVolume              4
 
 // non-blocking volume fade resources
-Neotimer volTimer = Neotimer();
+MillisTimer volTimer;
 bool isVolumeFading = 0;
 uint8_t fadeTargetVol = 0;
-uint8_t fadeCurrentVol = 0;
+uint8_t pgaVolume = 0; // level the PGA is set to now, kept by setVolume()
 uint8_t fadeDiff = 0;
 bool fadeDirectionUp = 0;
 const uint32_t fadeDelayMs = 25; // delay between volume steps in (ms)
 
 // volume control resources
-uint8_t lastChannelVolume = 0;
 uint8_t channelVolume = 0;
+uint8_t defaultVolume = 130;
 bool isMuted = 0;
 uint8_t lastMuteButton = 1;
 uint8_t muteButton = 0;
@@ -116,13 +165,15 @@ int32_t oldVolEncPos = 0;
 void setup() {
   // MCP23008 initialization
   Wire.begin();
+  // give up on a stuck I2C bus and reset it, rather than wait on it forever
+  Wire.setWireTimeout(i2cTimeoutUs, true);
   Wire.beginTransmission(MCP23_ADDR);
   Wire.write(MCP23_DDR_A);
   Wire.write(MCP23_IOCR_OUT);
   Wire.endTransmission();
   // set trigger pin states
-  writeMCP(trigger1Pin, HIGH);
-  writeMCP(trigger2Pin, HIGH);
+  writeMCP(trigger1Pin, LOW);
+  writeMCP(trigger2Pin, LOW);
   // GPO initialization
   pinMode(LED_BUILTIN, OUTPUT);  
   digitalWrite(LED_BUILTIN, HIGH);
@@ -146,11 +197,7 @@ void setup() {
   setVolume(0);
   delay(800);
   // set default volume
-  channelVolume = 120;
-  lastChannelVolume = channelVolume;
-  // set default audio input
-  selectedInput = 2; // optical #2
-  lastInput = selectedInput;
+  channelVolume = defaultVolume;
   // start serial ports
   Serial.begin(serialBaudRate);
   serialMessageIn[0] = nullTrm;
@@ -187,15 +234,17 @@ void volWriteByte(uint8_t byteOut) {
 /* set PGA2311's volume */
 void setVolume(long _intvol){
    uint8_t _vol = 0;
-   if (_intvol > 255) {
-     _vol = 255;
+   if (_intvol > maxVolume) {
+     _vol = maxVolume;
    }
    else if (_intvol < 0) {
      _vol = 0;
    } else {
      _vol = (uint8_t)_intvol;
    }
-   digitalWrite(volumeSelectPin, LOW);   
+   // remember the level the PGA is set to
+   pgaVolume = _vol;
+   digitalWrite(volumeSelectPin, LOW);
    volWriteByte(_vol); // Right        
    volWriteByte(_vol); // Left
    digitalWrite(volumeSelectPin, HIGH);    
@@ -203,43 +252,66 @@ void setVolume(long _intvol){
    digitalWrite(volumeDataPin, HIGH);
 }
 
+// aim the fade at a new level, from the level the PGA is at now
+// nothing is left to fade when the PGA is at that level already
+void setFadeTarget(uint8_t targetVolume) {
+  fadeTargetVol = targetVolume;
+  if (fadeTargetVol > pgaVolume) {
+    fadeDirectionUp = 1;
+  } else {
+    fadeDirectionUp = 0;
+  }
+  if (fadeTargetVol == pgaVolume) {
+    isVolumeFading = 0;
+  } else {
+    isVolumeFading = 1;
+  }
+}
+
+// fade the PGA to endVolume, at the step size that takes volumeSteps steps from startVolume
+// the fade starts from the level the PGA is at now, which is not startVolume when a fade was interrupted
+// example: scaleVolume(0, 130, 50) fades up to 130 in steps of 2
 void scaleVolume(uint8_t startVolume, uint8_t endVolume, uint8_t volumeSteps){
   if (startVolume == endVolume) {
     return;
   }
-  fadeTargetVol = endVolume;
-  fadeCurrentVol = startVolume;
-  // Calculate difference and direction
+  // Calculate the step size
+  uint8_t stepSize = 0;
   if (endVolume > startVolume) {
-    fadeDiff = (endVolume - startVolume) / volumeSteps;
-    fadeDirectionUp = 1;
+    stepSize = (endVolume - startVolume) / volumeSteps;
   } else {
-    fadeDiff = (startVolume - endVolume) / volumeSteps;
-    fadeDirectionUp = 0;
+    stepSize = (startVolume - endVolume) / volumeSteps;
   }
   // Protect against a non-event
-  if (fadeDiff == 0) {
-    fadeDiff = 1;
+  if (stepSize == 0) {
+    stepSize = 1;
   }
+  // a fade already running keeps its step size when that is the larger one
+  if (isVolumeFading == 1 && fadeDiff > stepSize) {
+    stepSize = fadeDiff;
+  }
+  fadeDiff = stepSize;
   // Kick off the fading process
-  isVolumeFading = 1;
-  volTimer.set(fadeDelayMs);
-  volTimer.start();
+  setFadeTarget(endVolume);
+  if (isVolumeFading == 1) {
+    volTimer.set(fadeDelayMs);
+    volTimer.start();
+  }
 }
 
 void volumeUp(uint8_t _volumeStep) {
   if (isMuted == 0 && channelVolume < maxVolume) {
-    lastChannelVolume = channelVolume;
+    uint8_t previousVolume = channelVolume;
     channelVolume = min(channelVolume + _volumeStep, maxVolume);
-    scaleVolume(lastChannelVolume, channelVolume, _volumeStep);    
+    scaleVolume(previousVolume, channelVolume, _volumeStep);
   }
 }
 
 void volumeDown(uint8_t _volumeStep) {
   if (isMuted == 0 && channelVolume > minVolume) {
-    lastChannelVolume = channelVolume;
+    uint8_t previousVolume = channelVolume;
     channelVolume = (channelVolume > _volumeStep + minVolume) ? (channelVolume - _volumeStep) : minVolume;
-    scaleVolume(lastChannelVolume, channelVolume, _volumeStep);    
+    scaleVolume(previousVolume, channelVolume, _volumeStep);
   }
 }
 
@@ -248,23 +320,23 @@ void handleVolumeFade() {
     if (volTimer.done()) {
       if (fadeDirectionUp == 1) {
         // Stepping UP
-        if ((fadeCurrentVol + fadeDiff) >= fadeTargetVol) {
-          fadeCurrentVol = fadeTargetVol;
+        if ((pgaVolume + fadeDiff) >= fadeTargetVol) {
+          pgaVolume = fadeTargetVol;
           isVolumeFading = 0; // Target reached, stop fading
         } else {
-          fadeCurrentVol += fadeDiff;
+          pgaVolume += fadeDiff;
         }
       } else {
         // Stepping DOWN
-        if (fadeCurrentVol <= (fadeTargetVol + fadeDiff)) { 
-          fadeCurrentVol = fadeTargetVol;
+        if (pgaVolume <= (fadeTargetVol + fadeDiff)) { 
+          pgaVolume = fadeTargetVol;
           isVolumeFading = 0; // Target reached, stop fading
         } else {
-          fadeCurrentVol -= fadeDiff;
+          pgaVolume -= fadeDiff;
         }
       }
       // Update the hardware PGA chip
-      setVolume(fadeCurrentVol);
+      setVolume(pgaVolume);
       // if not done restart the timer for the next 25ms step
       if (isVolumeFading == 1) {
         volTimer.start();
@@ -291,7 +363,6 @@ void volumeMute() {
 }
 
 void audioInput(uint8_t _input) {
-  lastInput = selectedInput;
   if (_input == 0) {
     // disconnect all inputs
     writeMCP(digitalS1Pin, HIGH);
@@ -366,15 +437,15 @@ void writeSerialMessage(int16_t value) {
 }
 
 // set power states
+// the power on selects _input: setPowerOn(defaultInput) or setPowerOn(coaxialInput)
 void setPowerOn(uint8_t _input) {
   if (powerState == 0) {
-    // set specific input on power-up
-    if (_input > 0) {
-      lastInput = _input;
-    }
+    // input selected by the power on logic
+    powerOnInput = _input;
     // turn-on system
     powerChanged = 1;
     powerState = 1; 
+    startPowerLockout();
   }
 }
 void setPowerOff() {
@@ -382,7 +453,132 @@ void setPowerOff() {
     // turn-off system
     powerChanged = 1;
     powerState = 0;
+    startPowerLockout();
   }
+}
+
+// start the lockout time, in which no other power on/off is started
+void startPowerLockout() {
+  powerLockedOut = 1;
+  powerLockoutTimer.set(powerLockoutMs);
+  powerLockoutTimer.start();
+}
+
+// end the lockout once its time has passed
+void updatePowerLockout() {
+  if (powerLockedOut == 0) {
+    return;
+  }
+  if (powerLockoutTimer.done()) {
+    powerLockoutTimer.stop();
+    powerLockedOut = 0;
+  }
+}
+
+// blink the LED rapidly three times: the power button was pressed in the lockout
+// the LED ends as it was, on while powered on and off while powered off
+// a muted amp keeps its mute blink, and is not blinked
+void blinkPowerLockout() {
+  if (powerState == 1 && isMuted == 1) {
+    return;
+  }
+  if (powerState == 1) {
+    setBlinkFrontLED(lockoutBlinkMs, 5, 0);
+  } else {
+    setBlinkFrontLED(lockoutBlinkMs, 4, 0);
+  }
+}
+
+// true from the moment a power on/off is asked for until its power logic has run
+bool isPowerChanging() {
+  if (powerChanged == 1) {
+    return 1;
+  }
+  if (runPowerAction == 1) {
+    return 1;
+  }
+  return 0;
+}
+
+// run a serial request to turn the power on (at _input) or off
+// a request that would change nothing does nothing, and one in the lockout is dropped
+// example: requestPowerState(1, coaxialInput) powers on at the coaxial input
+void requestPowerState(bool wantedState, uint8_t _input) {
+  if (powerState == wantedState) {
+    return;
+  }
+  if (powerLockedOut == 1) {
+    return;
+  }
+  if (wantedState == 1) {
+    setPowerOn(_input);
+  } else {
+    setPowerOff();
+  }
+}
+
+// true for a request that changes the power state, the input or the volume
+// status requests and the triggers are never queued
+bool isQueuedRequestType(uint8_t _register, uint16_t _ctldata) {
+  if (_register == 1) {
+    // power on (01001), power off (01002) and power on to coaxial (01003)
+    if (_ctldata >= 1 && _ctldata <= 3) {
+      return 1;
+    }
+    return 0;
+  }
+  // input select and volume select
+  if (_register == 2 || _register == 3) {
+    return 1;
+  }
+  return 0;
+}
+
+// true when a request has to wait: a power on/off is under way, or older requests still wait
+bool requestMustWait(uint8_t _register, uint16_t _ctldata) {
+  if (isQueuedRequestType(_register, _ctldata) == 0) {
+    return 0;
+  }
+  if (isPowerChanging() == 1) {
+    return 1;
+  }
+  if (queuedRequestCount > 0) {
+    return 1;
+  }
+  return 0;
+}
+
+// store a request at the end of the queue, a full queue drops it
+void queueRequest(uint8_t _register, uint16_t _ctldata) {
+  if (queuedRequestCount >= maxQueuedRequests) {
+    Serial.print("*QUEUE FULL!*");
+    return;
+  }
+  queuedRegisters[queuedRequestCount] = _register;
+  queuedData[queuedRequestCount] = _ctldata;
+  queuedRequestCount++;
+}
+
+// run the oldest queued request, one per loop, once no power on/off is under way
+// a queued power request starts the next power on/off, and the rest wait for that one too
+void runQueuedRequests() {
+  if (queuedRequestCount == 0) {
+    return;
+  }
+  if (isPowerChanging() == 1) {
+    return;
+  }
+  uint8_t _register = queuedRegisters[0];
+  uint16_t _ctldata = queuedData[0];
+  // move the waiting requests up one place
+  for(uint8_t _idx = 1; _idx < queuedRequestCount; _idx++) {
+    queuedRegisters[_idx - 1] = queuedRegisters[_idx];
+    queuedData[_idx - 1] = queuedData[_idx];
+  }
+  queuedRequestCount--;
+  remoteFunctions(_register, _ctldata);
+  // its reply was sent when it was queued
+  serialMessageOut[0] = nullTrm;
 }
 
 // RS-232 control functions
@@ -391,21 +587,17 @@ void remoteFunctions(uint8_t _register, uint16_t _ctldata) {
   switch (_register) {
   // power select
   case 1:
-    // power on amp to last input (01001)
+    // power on amp to default input (01001)
     if (_ctldata == 1) {
-      setPowerOn(0);
+      requestPowerState(1, defaultInput);
     }
     // power off amplifier (01002)
     if (_ctldata == 2) { 
-      setPowerOff();
+      requestPowerState(0, defaultInput);
     }
     // power on amp to coaxial input (01003)
-    if (_ctldata == 3) { 
-      setPowerOn(3);
-    }
-    // power on amp to optical #2 input (01004)
-    if (_ctldata == 4) { 
-      setPowerOn(2);
+    if (_ctldata == 3) {
+      requestPowerState(1, coaxialInput);
     }
     // power status (01005)
     if (_ctldata == 5) {
@@ -479,7 +671,8 @@ void remoteFunctions(uint8_t _register, uint16_t _ctldata) {
     break;
   default:
     // blink LED when command invalid
-    if (powerState == 1){ 
+    // not during a power on/off or while muted, which have their own blinks
+    if (powerState == 1 && isPowerChanging() == 0 && isMuted == 0){
       setBlinkFrontLED(300,1,0);
     }
     break; 
@@ -509,15 +702,16 @@ void processSerialData(char rc, char startInd ,char endInd) {
       serialReading = 0;
       serialCurPos = 0;
       serialMsgEnd = 1;
+    } else if (rc == startInd) {
+      // a new message starts: the one before it lost its end, and is dropped
+      serialCurPos = 0;
     } else {
       // store characters in buffer
-      if (rc != startInd) {
-        serialMessageIn[serialCurPos] = rc;
-        serialCurPos++;
-        // prevent overflow
-        if (serialCurPos >= maxMessage) {
-          serialCurPos = maxMessage - 1;
-        }
+      serialMessageIn[serialCurPos] = rc;
+      serialCurPos++;
+      // prevent overflow
+      if (serialCurPos >= maxMessage) {
+        serialCurPos = maxMessage - 1;
       }
     }
   } else {
@@ -662,6 +856,11 @@ void processCmdData(uint8_t messageStart) {
   }
   _datarr[_dataidx] = nullTrm;
   uint16_t _ctldata = atoi(_datarr);
+  // a request received during a power on/off waits in the queue
+  if (requestMustWait(_register, _ctldata) == 1) {
+    queueRequest(_register, _ctldata);
+    return;
+  }
   remoteFunctions(_register,_ctldata);
 }
 
@@ -700,8 +899,18 @@ void readPowerButton() {
       powerButton = reading;
       // power button was pressed
       if (powerButton == 0) {
-        powerState = !powerState; // toggle power state 
-        powerChanged = 1; // set power cycle flag
+        // ignored while a power on/off is under way
+        if (isPowerChanging() == 0) {
+          if (powerLockedOut == 1) {
+            // pressed in the lockout: blink, the power stays as it is
+            blinkPowerLockout();
+          } else if (powerState == 0) {
+            // toggle power state
+            setPowerOn(defaultInput);
+          } else {
+            setPowerOff();
+          }
+        }
       }
     }
   }
@@ -743,40 +952,61 @@ void readVolumeEncoder() {
   }
 }
 
-void directVolUp() {
-  // volume up (no fade)  
-  if (channelVolume < maxVolume) {
-    isVolumeFading = 0;
-    channelVolume++;
+// send the knob's new level to the PGA at once (no fade)
+// while a fade runs only its target moves, so the level never jumps
+void applyKnobVolume() {
+  if (isVolumeFading == 1) {
+    setFadeTarget(channelVolume);
+  } else {
     setVolume(channelVolume);
-    lastChannelVolume = channelVolume;
+  }
+}
+
+void directVolUp() {
+  // volume up (no fade)
+  if (channelVolume < maxVolume) {
+    channelVolume++;
+    applyKnobVolume();
   }
 }
 
 void directVolDown() {
-  // volume down (no fade) 
+  // volume down (no fade)
   if (channelVolume > minVolume) {
-    isVolumeFading = 0;
     channelVolume--;
-    setVolume(channelVolume);
-    lastChannelVolume = channelVolume;
+    applyKnobVolume();
   }
 }
 
 // read front-panel buttons
 void readButtonStates() {
-  if (powerState == 1) { // power-on state
-    if (isMuted == 0) { // not muted
-      readVolumeEncoder();
-      readInputButton();
-    }
+  // the panel is read while powered on with no power on/off under way
+  bool panelActive = 0;
+  if (powerState == 1 && isPowerChanging() == 0) {
+    panelActive = 1;
+  }
+  if (panelActive == 1 && isMuted == 0) { // not muted
+    readVolumeEncoder();
+    readInputButton();
+  } else {
+    syncVolumeEncoder();
+  }
+  if (panelActive == 1) {
     readMuteButton();
   }
 }
 
+// take the knob's position as it is now, so turns made while it is not read do nothing later
+void syncVolumeEncoder() {
+  oldVolEncPos = volumeEncoder.read() / 4;
+}
+
 void powerOnLogic() {
+  // start from silence, whatever level the PGA was left at
+  isVolumeFading = 0;
+  setVolume(0);
   // set audio input
-  audioInput(lastInput);
+  audioInput(powerOnInput);
   // un-mute PGA
   digitalWrite(volumeMutePin, LOW);
   isMuted = 0;
@@ -784,8 +1014,8 @@ void powerOnLogic() {
   // turn power amps on 
   digitalWrite(ampPowerPin, HIGH);   
   delay(100);
-  // scale into last set volume
-  scaleVolume(0,lastChannelVolume, 50);
+  // scale into the set volume
+  scaleVolume(0, channelVolume, 50);
   // set power LED on
   frntLEDState = 1;
   writeMCP(powerLEDPin, frntLEDState);       
@@ -847,9 +1077,8 @@ void blinkFrontLED() {
     } else {
       // x # of cycles mode
       if (frontLEDCycles == 0) {
-        // reset & stop timer
+        // stop timer
         frntLEDTimer.stop();
-        frntLEDTimer.reset();
         frntLEDSpeed = 0;
         // trigger after blink actions     
         blinkLEDdone = 1;
@@ -863,9 +1092,8 @@ void blinkFrontLED() {
 }
 
 void disableFntLEDBlink() {
-  // reset & stop timer
+  // stop timer
   frntLEDTimer.stop();
-  frntLEDTimer.reset();
   // disable continous blinking
   frntLEDKeepBlink = 0;
   // re-enable power LED
@@ -921,4 +1149,8 @@ void loop() {
   blinkFrontLED();
   // action after LED blinking
   afterBlinkActions();
+  // end the power lockout
+  updatePowerLockout();
+  // run serial requests queued during a power on/off
+  runQueuedRequests();
 }

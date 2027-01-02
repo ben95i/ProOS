@@ -414,7 +414,7 @@ const AMP_ROUTES = {
     'ampstateon':    'amp/power/on',
     'ampstateoff':   'amp/power/off',
     'amptogglepwr':  'amp/power/toggle',
-    'ampon-lastin':  'amp/power/on-last-input',
+    'ampon-coax':    'amp/power/on-coaxial',
     'inputstate':    'amp/input',
     'opt-a':         'amp/input/opt-a',
     'opt-b':         'amp/input/opt-b',

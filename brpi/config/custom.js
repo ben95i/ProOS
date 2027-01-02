@@ -13,7 +13,7 @@ const { registerCommandRoute, queryText, wait, padOctet, sendSerialCode,
     serialTaskQueue, callGPIO } = require('./utilities');
 
 // how long reading a sound's length may take
-const PROCESS_TIMEOUT = 4500;
+const PROCESS_TIMEOUT = 4000;
 const MAX_QUEUE_SIZE = 8;
 
 const USB_SERIAL = '/dev/ttyUSB0';
@@ -33,15 +33,13 @@ const RELAX_SOUND_EXTENSION = '.mp3';
 // what a sound's name may hold, so it names a file in that folder and nothing else
 const RELAX_SOUND_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 // each pass of a sound fades in and out over this long (in seconds)
-const RELAX_FADE_SECONDS = 3;
+const RELAX_FADE_SECONDS = 2;
 // a player still running this long after its start counts as playing (in ms)
 const RELAX_START_SETTLE_MS = 500;
 // a player told to stop is killed once it has taken this long (in ms)
 const RELAX_STOP_LIMIT_MS = 2000;
 // while a sound plays, how often the amp is checked to still be on (in ms)
 const RELAX_AMP_CHECK_MS = 5 * 60 * 1000;
-// the amp's power status (serial code 01005) that says it is off
-const AMP_POWER_OFF = '0';
 // how much of the player's last error output is kept for a failure's message
 const RELAX_ERROR_TEXT_MAX = 300;
 // /api/relax/status: "0" while nothing plays, and with the sound after a "~" ("1~rain")
@@ -50,7 +48,6 @@ const RELAX_ERROR_TEXT_MAX = 300;
 const RELAX_STOPPED = '0';
 const RELAX_PLAYING = '1';
 const RELAX_STARTING = 'starting';
-const RELAX_OK = 'OK';
 
 // The sound playing, or null: { sound: 'rain', player: its mpv process, exited: a
 // promise settled once the process has gone, errorText: the end of what it printed,
@@ -166,9 +163,7 @@ async function relaxSoundSeconds(soundFile) {
 // relaxFadeFilter(1802.4) -> 'afade=in:start_time=0:duration=3,afade=out:start_time=1799.4:duration=3'
 function relaxFadeFilter(soundSeconds) {
     const bothFadesSeconds = RELAX_FADE_SECONDS * 2;
-    if (soundSeconds <= bothFadesSeconds) {
-        return '';
-    }
+    if (soundSeconds <= bothFadesSeconds) return '';
     const fadeOutStart = soundSeconds - RELAX_FADE_SECONDS;
     const fadeIn = `afade=in:start_time=0:duration=${RELAX_FADE_SECONDS}`;
     const fadeOut = `afade=out:start_time=${fadeOutStart.toFixed(3)}:duration=${RELAX_FADE_SECONDS}`;
@@ -239,7 +234,7 @@ async function startRelaxPlayer(sound, soundFile, soundSeconds) {
         const playerErrors = playing.errorText.trim();
         return `relax: the player stopped at once (${startOutcome.reason}) ${playerErrors}`.trim();
     }
-    return RELAX_OK;
+    return 'OK';
 }
 
 // Stops the sound playing and waits until its player has gone, killing one that does
@@ -275,7 +270,7 @@ function checkRelaxAmp(playing) {
             return;
         }
         const ampPower = await powerStatus();
-        if (ampPower !== AMP_POWER_OFF) {
+        if (ampPower !== '0') {
             return;
         }
         console.log(`relax: the amp is off, stopping the ${playing.sound} sound`);
@@ -303,24 +298,6 @@ function relaxStatus() {
 
 //// amp ////
 
-const optAMode = async () => await ztermCom(USB_SERIAL, AMP_INPUT_CODES['opt-a']);
-const coaxMode = async () => await ztermCom(USB_SERIAL, AMP_INPUT_CODES['coaxial']);
-const powerStatus = async () => await decodeComResp(USB_SERIAL, "01005");
-const onLastInput = async () => await ztermCom(USB_SERIAL, "01001");
-
-async function decodeComResp(port, cmd) {
-    const ttyRaw = await ztermCom(port, cmd);
-    const firstDelim = ttyRaw.indexOf('|');
-    const lastDelim = ttyRaw.lastIndexOf('|');
-    if (firstDelim !== -1 && lastDelim !== -1 && firstDelim !== lastDelim) {
-        const ttyOut = ttyRaw.substring(firstDelim + 1, lastDelim);
-        if (ttyOut.length === 1) return ttyOut;
-    }
-    return "invalid response: " + ttyRaw;
-}
-
-//// routes ////
-
 // the amp's inputs: route name -> its serial code
 const AMP_INPUT_CODES = {
     'opt-a': '02002',
@@ -335,6 +312,28 @@ const AMP_VOLUME_CODES = {
     'down': '03003',
     'mute': '03001'
 };
+
+const optAMode = async () => await ztermCom(USB_SERIAL, AMP_INPUT_CODES['opt-a']);
+const coaxMode = async () => await ztermCom(USB_SERIAL, AMP_INPUT_CODES['coaxial']);
+const powerStatus = async () => await decodeComResp(USB_SERIAL, "01005");
+const inputStatus = async () => await ztermCom(USB_SERIAL, "01006");
+const volumeStatus = async () => await ztermCom(USB_SERIAL, "01007");
+const powerAmpOn = async () => await ztermCom(USB_SERIAL, "01001"); // default is optical A
+const powerAmpOnCoax = async () => await ztermCom(USB_SERIAL, "01003");
+const powerAmpOff = async () => await ztermCom(USB_SERIAL, "01002");
+
+async function decodeComResp(port, cmd) {
+    const ttyRaw = await ztermCom(port, cmd);
+    const firstDelim = ttyRaw.indexOf('|');
+    const lastDelim = ttyRaw.lastIndexOf('|');
+    if (firstDelim !== -1 && lastDelim !== -1 && firstDelim !== lastDelim) {
+        const ttyOut = ttyRaw.substring(firstDelim + 1, lastDelim);
+        if (ttyOut.length === 1) return ttyOut;
+    }
+    return "invalid response: " + ttyRaw;
+}
+
+//// routes ////
 
 // the bedroom hub's bed board (BedroomHubExt) commands that are one serial code
 // each: route below /api/bed -> its serial code
@@ -361,15 +360,7 @@ const BED_ROUTE_CODES = {
     'outputs/4/ring/toggle': '11074'
 };
 
-// the ambient lights' power mode: reads the mode in use
-const BED_POWER_MODE_READ_CODE = '11024';
 
-// the ambient lights' power mode: this register then the mode as three digits
-// sets it, "17002"
-const BED_POWER_MODE_SET_REGISTER = '17';
-
-// the modes: 1 is 1x, one 60-LED strip, and 2 is 2x, two strips wired in parallel
-const BED_POWER_MODES = ['1', '2'];
 
 // Reads the ambient lights' power mode, or with a value sets it (saved in the board's
 // EEPROM). The board works its brightness ceiling out from the mode, so the LEDs draw no
@@ -378,20 +369,21 @@ const BED_POWER_MODES = ['1', '2'];
 // bedPowerMode('3') -> 'power-mode: invalid value "3", use 1 (1x, one strip) or 2 (2x, two strips)'
 async function bedPowerMode(mode) {
     if (mode === '') {
-        return await ztermCom(HW_SERIAL, BED_POWER_MODE_READ_CODE);
+        return await ztermCom(HW_SERIAL, '11024'); // the ambient lights' power mode: reads the mode in use
     }
-    const isValidMode = BED_POWER_MODES.includes(mode);
+    // the modes: 1 is 1x, one 60-LED strip, and 2 is 2x, two strips wired in parallel
+    const isValidMode = ['1', '2'].includes(mode);
     if (!isValidMode) {
         return `power-mode: invalid value "${mode}", use 1 (1x, one strip) or 2 (2x, two strips)`;
     }
     const modeDigits = mode.padStart(3, '0');
-    const setCode = `${BED_POWER_MODE_SET_REGISTER}${modeDigits}`;
+    const setCode = `${'17'}${modeDigits}`;
     return await ztermCom(HW_SERIAL, setCode);
 }
 
 // Turns the amp off and stops the relax sound: "OK"
-async function ampPowerOff() {
-    await ztermCom(USB_SERIAL, "01002");
+async function ampPowerRelaxOff() {
+    await powerAmpOff();
     await stopRelax();
     return "OK";
 }
@@ -399,9 +391,6 @@ async function ampPowerOff() {
 // Switches the amp to an input and answers the amp's reply.
 async function selectAmpInput(input) {
     const ampReply = await ztermCom(USB_SERIAL, AMP_INPUT_CODES[input]);
-    if (input !== 'coaxial') {
-        await stopRelax();
-    }
     return ampReply;
 }
 
@@ -409,10 +398,10 @@ async function selectAmpInput(input) {
 // input when it is off: "OK"
 async function ampPowerToggle() {
     if (await powerStatus() === "1") {
-        await ztermCom(USB_SERIAL, "01002");
+        await powerAmpOff();
         await stopRelax();
     } else {
-        await onLastInput();
+        await powerAmpOn();
     }
     return "OK";
 }
@@ -447,13 +436,15 @@ function playRelax(sound) {
             const fileName = path.basename(soundFile);
             return `relax: cannot read ${fileName}: ${error.message}`;
         }
-        if (await powerStatus() === "1") {
-            await coaxMode();
+        // an amp that is off is turned on at the coaxial input, any other is switched to it
+        if (await powerStatus() === "0") {
+            await powerAmpOnCoax();
         } else {
-            await ztermCom(USB_SERIAL, "01003");
+            await coaxMode();
         }
         await stopRelaxPlayer();
-        return await startRelaxPlayer(requested, soundFile, soundSeconds);
+        const relaxReply = await startRelaxPlayer(requested, soundFile, soundSeconds);
+        return relaxReply;
     }, { sound: requested });
 }
 
@@ -464,7 +455,7 @@ async function stopRelaxSound() {
     if (wasPlaying) {
         await optAMode();
     }
-    return RELAX_OK;
+    return 'OK';
 }
 
 // Adds a route of this Pi; every request flashes the activity LED first:
@@ -479,7 +470,8 @@ function registerBedroomPiRoute(app, routePath, answerRequest) {
 /**
  * Adds the Bedroom Pi's routes to the app, every one a GET answered as JSON:
  *   /api/amp/power                       "1" on, "0" off
- *   /api/amp/power/on · /off · /toggle · /on-last-input
+ *   /api/amp/power/on · /off · /toggle
+ *   /api/amp/power/on-coaxial            turns the amp on at its coaxial input
  *   /api/amp/input                       the live input's code
  *   /api/amp/input/<opt-a|opt-b|coaxial|aux>   any but coaxial stops the relax sound
  *   /api/amp/volume                      the volume
@@ -502,15 +494,15 @@ function registerBedroomPiRoute(app, routePath, answerRequest) {
  */
 function registerCustomRoutes(app) {
     registerBedroomPiRoute(app, '/api/amp/power', () => powerStatus());
-    registerBedroomPiRoute(app, '/api/amp/power/on', () => ztermCom(USB_SERIAL, "01004"));
-    registerBedroomPiRoute(app, '/api/amp/power/off', () => ampPowerOff());
+    registerBedroomPiRoute(app, '/api/amp/power/on', () => powerAmpOn());
+    registerBedroomPiRoute(app, '/api/amp/power/on-coaxial', () => powerAmpOnCoax());
+    registerBedroomPiRoute(app, '/api/amp/power/off', () => ampPowerRelaxOff());
     registerBedroomPiRoute(app, '/api/amp/power/toggle', () => ampPowerToggle());
-    registerBedroomPiRoute(app, '/api/amp/power/on-last-input', () => onLastInput());
-    registerBedroomPiRoute(app, '/api/amp/input', () => ztermCom(USB_SERIAL, "01006"));
+    registerBedroomPiRoute(app, '/api/amp/input', () => inputStatus());
     Object.keys(AMP_INPUT_CODES).forEach(input => {
         registerBedroomPiRoute(app, `/api/amp/input/${input}`, () => selectAmpInput(input));
     });
-    registerBedroomPiRoute(app, '/api/amp/volume', () => ztermCom(USB_SERIAL, "01007"));
+    registerBedroomPiRoute(app, '/api/amp/volume', () => volumeStatus());
     Object.entries(AMP_VOLUME_CODES).forEach(([step, code]) => {
         registerBedroomPiRoute(app, `/api/amp/volume/${step}`, () => ztermCom(USB_SERIAL, code));
     });
