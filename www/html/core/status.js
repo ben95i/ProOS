@@ -131,14 +131,32 @@ export function statusIconState(icon) {
   return null;
 }
 
-// Shows a reading on a status icon as current, in place of what it showed: 'on', 'off'
-// or 'error', and for a player 'starting', for a set of LEDs 'paused', and 'blank' for
-// a reading with nothing to show.
-// showStatusIcon(statusIcon('floor-lamp'), 'on')
-export function showStatusIcon(icon, state) {
+// each status icon's reading, its device's own answer, as the icon was last shown with it
+const statusIconReadings = new WeakMap();
+
+// The reading a status icon was last shown with, as its device answered it, or null for
+// an icon shown with none (nothing read yet, a failed read).
+// statusIconReading(statusIcon('relax')) -> '1~rain'
+export function statusIconReading(icon) {
+  if (!statusIconReadings.has(icon)) {
+    return null;
+  }
+  return statusIconReadings.get(icon);
+}
+
+// Shows a state on a status icon as current, in place of what it showed: 'on', 'off',
+// 'error', 'starting' (a player), 'paused' (LEDs) or 'blank' (nothing to show). reading,
+// when given, is the device's own answer, kept for statusIconReading().
+// showStatusIcon(statusIcon('floor-lamp'), 'on'); showStatusIcon(statusIcon('relax'), 'on', '1~rain')
+export function showStatusIcon(icon, state, reading) {
   const stateClasses = Object.values(STATUS_ICON_STATES);
   icon.classList.remove(STATUS_ICON_IDLE_CLASS, ...stateClasses);
   icon.classList.add(STATUS_ICON_STATES[state]);
+  if (reading === undefined) {
+    statusIconReadings.delete(icon);
+    return;
+  }
+  statusIconReadings.set(icon, reading);
 }
 
 // Marks a status icon's reading as no longer current: its last state turned mostly
@@ -344,7 +362,7 @@ export default class StatusRefresher {
         });
       }
       if (icon) {
-        showStatusIcon(icon, iconState);
+        showStatusIcon(icon, iconState, device.value);
         unansweredIcons.delete(icon);
       }
     });

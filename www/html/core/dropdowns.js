@@ -168,6 +168,9 @@ export function removeDynMenus() {
 // The indicator type of a row whose item is running: a green play in the dot's place
 // and at its size. An LED menu's running effect has it (ledEffectIndicator()).
 export const PLAYING_INDICATOR = 'playind';
+// The indicator type of a row whose item is on its way to running: the same play,
+// pulsing, as a player's status icon does while it starts (a relax sound's row).
+export const STARTING_INDICATOR = 'startind';
 
 // The dot class each indicator type draws. indicator() in utils.js answers the green
 // and the black one for an on / off row.
@@ -176,17 +179,19 @@ const INDICATOR_CLASSES = {
   'grnind': 'ind_dot_green',
   'ylwind': 'ind_dot_yellow',
   'redind': 'ind_dot_red',
-  [PLAYING_INDICATOR]: 'ind_dot_play'
+  [PLAYING_INDICATOR]: 'ind_dot_play',
+  [STARTING_INDICATOR]: 'ind_dot_starting'
 };
 
 // the glyph an indicator type holds, which its class draws in the dot's place (dropdowns.css)
 const INDICATOR_GLYPHS = {
-  [PLAYING_INDICATOR]: 'fas fa-play'
+  [PLAYING_INDICATOR]: 'fas fa-play',
+  [STARTING_INDICATOR]: 'fas fa-play'
 };
 
 // Draws an indicator at the end of a row: a dot in the type's colour, or the type's
-// glyph in the dot's place (PLAYING_INDICATOR). A type that is no indicator type draws
-// nothing.
+// glyph in the dot's place (PLAYING_INDICATOR, STARTING_INDICATOR). A type that is no
+// indicator type draws nothing.
 // appendIndicator(rowElement, 'grnind', 'Maze')
 function appendIndicator(rowElement, indicatorType, rowLabel) {
   if (!Object.prototype.hasOwnProperty.call(INDICATOR_CLASSES, indicatorType)) {

@@ -1,16 +1,17 @@
 // Automate - bedroom: button grid and what it opens (bed adjustment window, bed
 // lights menu, relax sounds menu, power menus, the amp's volume and inputs).
 
-import { onDemandModule } from '../core/utils.js';
+import { onDemandModule, replyFields, indicator } from '../core/utils.js';
 import { sendCmd, requestThrottle, isOfflineReply } from '../core/api.js';
 import { registerListeners, promptWindow, onButtons, gridButtonTemplate,
   closeButtonTemplate, windowTitleTemplate, spinnerIds } from '../core/buttons.js';
-import { statusIcon, statusIconState, showStatusIcon } from '../core/status.js';
+import { statusIcon, statusIconReading, showStatusIcon } from '../core/status.js';
 import { reportException, reportNotConnected } from '../core/error.js';
 import { RELAX_SOUNDS } from '../core/opts.js';
 import { ledState, ledsShowColor, LED_STATE_UNKNOWN, ledPowerRows,
   ledEffectIndicator } from '../core/leds.js';
-import { removeDropdowns, openDropdown, drawMenu } from '../core/dropdowns.js';
+import { removeDropdowns, openDropdown, drawMenu, PLAYING_INDICATOR,
+  STARTING_INDICATOR } from '../core/dropdowns.js';
 import { openDeviceMenu, menuErrorRow, showInputMenu,
   INPUT_ICONS } from '../core/devicemenus.js';
 import { roomGridTemplate, registerRoomGrid } from '../core/rooms.js';
@@ -113,6 +114,20 @@ const RELAX_MENU = 'relaxmenu';
 const RELAX_STATUS_ID = 'relax';
 const RELAX_OK = 'OK';
 const RELAX_STOP_ICON = 'fad fa-stop icon-red';
+
+// What the first field of the player's reading says the player does (the room status's
+// relax device, as the Bedroom Pi answers it): a sound playing, one on its way, or nothing.
+// '1~rain', 'starting~rain' or '0'
+const RELAX_PLAYING = '1';
+const RELAX_STARTING = 'starting';
+const RELAX_STOPPED = '0';
+
+// The indicator of the row of the sound the player's state names, by what the player
+// does with it: a green play while it plays, the play pulsing while it starts
+const RELAX_SOUND_INDICATORS = {
+  [RELAX_PLAYING]: PLAYING_INDICATOR,
+  [RELAX_STARTING]: STARTING_INDICATOR
+};
 
 // the Bed button's icon, which its window's title repeats
 const BED_ICON = 'fad fa-bed-alt';
@@ -339,25 +354,69 @@ function relaxStatusIcon() {
 }
 
 // Shows what a row asks of the player on the Relax button's status icon the moment it
-// is picked, 'starting' for a play and 'off' for a stop, ahead of the room status, which
-// is read again soon after the pick and shows what the player did:
-// showRelaxPick('starting')
-function showRelaxPick(state) {
+// is picked, with the reading the player will give, ahead of the room status, which is
+// read again soon after the pick and shows what the player did.
+// showRelaxPick('starting', 'starting~rain'); showRelaxPick('off', '0')
+function showRelaxPick(state, reading) {
   const icon = relaxStatusIcon();
   if (icon) {
-    showStatusIcon(icon, state);
+    showStatusIcon(icon, state, reading);
   }
 }
 
-// Is there a sound to stop, by the Relax button's status icon: one playing or starting.
-// With nothing read yet, or an error, the page cannot tell, so it says yes.
-function relaxSoundToStop() {
+// The player's reading the Relax button's status icon was last shown with, the room
+// status's or a pick's, or null with none (nothing read yet, a failed read).
+// relaxReading() -> '1~rain'
+function relaxReading() {
   const icon = relaxStatusIcon();
   if (!icon) {
+    return null;
+  }
+  return statusIconReading(icon);
+}
+
+// The player's state from its reading, or null for one that is no state: what the
+// player does (RELAX_PLAYING, RELAX_STARTING or RELAX_STOPPED) and with which sound.
+// relaxState('1~rain') -> { player: '1', sound: 'rain' }; relaxState('0') -> { player: '0', sound: '' }
+function relaxState(reading) {
+  const [player, soundField] = replyFields(reading);
+  const playerStates = [RELAX_PLAYING, RELAX_STARTING, RELAX_STOPPED];
+  if (!playerStates.includes(player)) {
+    return null;
+  }
+  let sound = '';
+  if (soundField !== undefined) {
+    sound = soundField;
+  }
+  return {
+    player: player,
+    sound: sound
+  };
+}
+
+// Is there a sound to stop, by the player's state: one playing or starting. With no
+// state (null) the page cannot tell, so it says yes.
+function relaxSoundToStop(state) {
+  if (state === null) {
     return true;
   }
-  const iconState = statusIconState(icon);
-  return iconState !== 'off';
+  return state.player !== RELAX_STOPPED;
+}
+
+// The indicator type of a sound's row, from the player's state: a green play on the sound
+// playing, the play pulsing on one starting and a black dot on every other. With no
+// state (null) it is null, for a row with no indicator.
+// relaxSoundIndicator({ player: '1', sound: 'rain' }, 'rain') -> 'playind'
+function relaxSoundIndicator(state, sound) {
+  if (state === null) {
+    return null;
+  }
+  const isRowsSound = state.sound === sound;
+  const hasIndicator = Object.prototype.hasOwnProperty.call(RELAX_SOUND_INDICATORS, state.player);
+  if (isRowsSound && hasIndicator) {
+    return RELAX_SOUND_INDICATORS[state.player];
+  }
+  return indicator(false);
 }
 
 // The Relax menu's Stop row, which stops whatever is playing
@@ -367,39 +426,54 @@ function relaxStopRow() {
     label: 'Stop',
     endIcon: RELAX_STOP_ICON,
     onPick: () => {
-      showRelaxPick('off');
+      showRelaxPick('off', RELAX_STOPPED);
       sendRelax('stop');
     }
   };
 }
 
-// One sound's row of the Relax menu, which plays it: relaxSoundRow('rain', 'Rain')
-function relaxSoundRow(sound, soundName) {
-  return {
+// One sound's row of the Relax menu, which plays it. rowIndicator is the row's indicator
+// type, or null for none.
+// relaxSoundRow('rain', 'Rain', PLAYING_INDICATOR)
+function relaxSoundRow(sound, soundName, rowIndicator) {
+  const row = {
     kind: 'item',
     label: soundName,
     onPick: () => {
-      showRelaxPick('starting');
+      showRelaxPick('starting', `${RELAX_STARTING}~${sound}`);
       sendRelax('play', { sound: sound });
     }
   };
+  if (rowIndicator !== null) {
+    row.indicator = rowIndicator;
+  }
+  return row;
 }
 
-// Relax: one row per sound in RELAX_SOUNDS (opts.js), which plays it, under a Stop row
-// while there is a sound to stop (relaxSoundToStop()). Nothing is read to draw the menu,
-// as what the player does is on the Relax button's status icon.
+// The Relax menu's rows for a player's state (relaxState()), or null for one not known:
+// a Stop row while there is a sound to stop, then one row per sound in RELAX_SOUNDS
+// (opts.js), each with its indicator (relaxSoundIndicator()).
+function relaxMenuRows(state) {
+  const rows = [];
+  if (relaxSoundToStop(state)) {
+    rows.push(relaxStopRow());
+  }
+  RELAX_SOUNDS.forEach(([sound, soundName]) => {
+    const rowIndicator = relaxSoundIndicator(state, sound);
+    rows.push(relaxSoundRow(sound, soundName, rowIndicator));
+  });
+  return rows;
+}
+
+// Relax: drawn with no request, from the player's reading on the Relax button's status
+// icon (relaxReading()), so the menu marks the sound that icon says is playing. With no
+// reading the rows have no indicator, under a Stop row.
 function showRelaxMenu() {
   if (!openDropdown(RELAX_MENU)) {
     return;
   }
-  const rows = [];
-  if (relaxSoundToStop()) {
-    rows.push(relaxStopRow());
-  }
-  RELAX_SOUNDS.forEach(([sound, soundName]) => {
-    rows.push(relaxSoundRow(sound, soundName));
-  });
-  drawMenu(rows, RELAX_MENU);
+  const state = relaxState(relaxReading());
+  drawMenu(relaxMenuRows(state), RELAX_MENU);
 }
 
 // Inputs: the amp's inputs, green on the live one
